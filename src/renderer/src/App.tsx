@@ -12,6 +12,7 @@ import { NewTabPage } from './pages/newtab/NewTabPage'
 import { ShortcutsPage } from './pages/shortcuts/ShortcutsPage'
 import { CommandsPage } from './pages/commands/CommandsPage'
 import { ExtensionsPage } from './pages/extensions/ExtensionsPage'
+import { ThemesPage } from './pages/themes/ThemesPage'
 
 // ===== Types (mirrored from shared/types for renderer use) =====
 interface TabState {
@@ -389,7 +390,7 @@ type SidePanelType =
   | 'webpanel'
   | 'sniffer'
 
-type SuperMenuPage = SidePanelType | 'shortcuts' | 'commands' | 'extensions' | 'notes'
+type SuperMenuPage = SidePanelType | 'shortcuts' | 'commands' | 'extensions' | 'themes' | 'notes'
 
 const SIDE_PANEL_TYPES = new Set<SidePanelType>([
   'bookmarks',
@@ -409,7 +410,7 @@ function isSidePanelType(value: unknown): value is SidePanelType {
 }
 
 function getSuperMenuPageFromUrl(url?: string): SuperMenuPage {
-  const page = url?.match(/^zhi:\/\/(all|settings|bookmarks|history|downloads|shortcuts|commands|extensions)\/?$/i)?.[1]?.toLowerCase()
+  const page = url?.match(/^zhi:\/\/(all|settings|bookmarks|history|downloads|shortcuts|commands|extensions|themes)\/?$/i)?.[1]?.toLowerCase()
   if (page === 'all') return 'settings'
   if (page === 'settings') return 'settings'
   if (page === 'bookmarks') return 'bookmarks'
@@ -418,6 +419,7 @@ function getSuperMenuPageFromUrl(url?: string): SuperMenuPage {
   if (page === 'shortcuts') return 'shortcuts'
   if (page === 'commands') return 'commands'
   if (page === 'extensions') return 'extensions'
+  if (page === 'themes') return 'themes'
   return 'settings'
 }
 
@@ -3780,7 +3782,7 @@ function BrowserApp(): React.ReactElement {
           />
         )}
         {activeTab?.url &&
-          /^zhi:\/\/(all|settings|bookmarks|history|downloads|shortcuts|commands|extensions)\/?$/i.test(
+          /^zhi:\/\/(all|settings|bookmarks|history|downloads|shortcuts|commands|extensions|themes)\/?$/i.test(
             activeTab.url
           ) && (
             <App_PanelOnly
@@ -5071,6 +5073,13 @@ function App_PanelOnly({
       ]
     },
     {
+      title: '个性化',
+      items: [
+        { id: 'themes', label: '主题中心', hint: `当前：${document.documentElement.getAttribute('data-active-zhi-theme') || 'lumen-native'}` },
+        { id: 'settings', label: '配色与字体', hint: '外观设置' }
+      ]
+    },
+    {
       title: '浏览器',
       items: [{ id: 'about', label: '关于', hint: '版本与数据目录' }]
     }
@@ -5495,6 +5504,12 @@ function App_PanelOnly({
         {panelType === 'extensions' && (
           <div className="all-embedded-page">
             <ExtensionsPage />
+          </div>
+        )}
+
+        {panelType === 'themes' && (
+          <div className="all-embedded-page">
+            <ThemesPage />
           </div>
         )}
 

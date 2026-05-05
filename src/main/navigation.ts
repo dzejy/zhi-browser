@@ -30,7 +30,8 @@ export function classifyInput(input: string): ClassifiedUrl {
       page === 'downloads' ||
       page === 'shortcuts' ||
       page === 'commands' ||
-      page === 'extensions'
+      page === 'extensions' ||
+      page === 'themes'
     ) {
       return { type: 'url', value: `zhi://${page}` }
     }

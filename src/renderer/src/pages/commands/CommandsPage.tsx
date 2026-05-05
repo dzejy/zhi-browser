@@ -44,6 +44,7 @@ const builtInCommands: CommandItem[] = [
   createBuiltin('dl', '下载页', 'zhi://downloads', 'system'),
   createBuiltin('all', '超级菜单', 'zhi://all', 'system'),
   createBuiltin('st', '设置页', 'zhi://settings', 'system'),
+  createBuiltin('th', '主题中心', 'zhi://themes', 'system'),
   createBuiltin('kb', '快捷键页', 'zhi://shortcuts', 'system')
 ]
 

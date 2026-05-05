@@ -61,6 +61,7 @@ type InternalPage =
   | 'shortcuts'
   | 'commands'
   | 'extensions'
+  | 'themes'
 
 const INTERNAL_PAGE_TITLES: Record<Exclude<InternalPage, ''>, string> = {
   all: '超级菜单 - Zhi Browser',
@@ -70,11 +71,12 @@ const INTERNAL_PAGE_TITLES: Record<Exclude<InternalPage, ''>, string> = {
   downloads: '下载管理 - Zhi Browser',
   shortcuts: '快捷键 - Zhi Browser',
   commands: '命令 DIY - Zhi Browser',
-  extensions: '扩展程序 - Zhi Browser'
+  extensions: '扩展程序 - Zhi Browser',
+  themes: '主题中心 - Zhi Browser'
 }
 
 function getInternalPageFromUrl(url?: string): InternalPage {
-  const match = url?.match(/^zhi:\/\/(all|settings|bookmarks|history|downloads|shortcuts|commands|extensions)\/?$/i)
+  const match = url?.match(/^zhi:\/\/(all|settings|bookmarks|history|downloads|shortcuts|commands|extensions|themes)\/?$/i)
   return (match?.[1]?.toLowerCase() as InternalPage) || ''
 }
 
