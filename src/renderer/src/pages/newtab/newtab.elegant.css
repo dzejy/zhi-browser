@@ -22,7 +22,11 @@
 /* ========== Background ========== */
 .newtab-page .bg-layer {
   position: absolute; inset: 0; z-index: 0;
-  background: url('../../assets/images/snow.jpg') center/cover no-repeat;
+  background-color: var(--theme-bg-newtab, var(--bg-newtab, var(--bg-base)));
+  background-image: var(--theme-ntp-background-image, none), url('../../assets/images/snow.jpg');
+  background-position: var(--theme-ntp-background-position, center center), center;
+  background-size: cover, cover;
+  background-repeat: var(--theme-ntp-background-repeat, no-repeat), no-repeat;
   animation: bgBreath 25s ease-in-out infinite;
 }
 .newtab-page .bg-overlay {
