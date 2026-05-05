@@ -4,7 +4,7 @@ export interface ElectronExtension {
   version: string
   path: string
   url: string
-  manifest: Record<string, any>
+  manifest: Record<string, unknown>
 }
 
 export interface RegistryEntry {

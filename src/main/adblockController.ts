@@ -2,6 +2,7 @@ import type { Session } from 'electron'
 import type { AdBlockBlockRecord, AdBlockState } from '../shared/types'
 import type { DeepPartial, Preferences } from '../shared/preferences'
 import { BUILTIN_ADBLOCK_RULES, matchesAdRule } from './adblockRules'
+import { getWebRequestRouter } from './web-request-router'
 
 interface AdBlockControllerOptions {
   session: Session
@@ -17,7 +18,7 @@ export class AdBlockController {
   private readonly updatePrefs: (partial: DeepPartial<Preferences>) => Preferences
   private readonly sendToUI: (channel: string, payload: unknown) => void
   private readonly ignoredWebContentsIds: number[]
-  private listenerRegistered = false
+  private removeBeforeRequestHandler: (() => void) | null = null
   private blockedCountBuffer = 0
   private blockedHistoryBuffer: AdBlockBlockRecord[] = []
   private flushTimer: ReturnType<typeof setTimeout> | null = null
@@ -31,52 +32,45 @@ export class AdBlockController {
   }
 
   start(): void {
-    if (this.listenerRegistered) return
-    this.listenerRegistered = true
+    if (this.removeBeforeRequestHandler) return
 
-    this.session.webRequest.onBeforeRequest((details, callback) => {
+    this.removeBeforeRequestHandler = getWebRequestRouter(this.session).addBeforeRequestHandler((details) => {
       try {
         if (
           typeof details.webContentsId === 'number' &&
           this.ignoredWebContentsIds.includes(details.webContentsId)
         ) {
-          callback({ cancel: false })
-          return
+          return null
         }
         const prefs = this.getPrefs()
         if (!prefs.adblock.enabled) {
-          callback({ cancel: false })
-          return
+          return null
         }
 
         if (!details.url.startsWith('http://') && !details.url.startsWith('https://')) {
-          callback({ cancel: false })
-          return
+          return null
         }
 
         if (this.isRequestFromWhitelistedSite(details, prefs.adblock.whitelist)) {
-          callback({ cancel: false })
-          return
+          return null
         }
 
         const matched = matchesAdRule(details.url, details.resourceType, BUILTIN_ADBLOCK_RULES)
         if (matched) {
           this.recordBlockedRequest(details)
-          callback({ cancel: true })
-          return
+          return { cancel: true }
         }
 
-        callback({ cancel: false })
+        return null
       } catch {
-        callback({ cancel: false })
+        return null
       }
     })
   }
 
   stop(): void {
-    if (!this.listenerRegistered) return
-    this.session.webRequest.onBeforeRequest(null)
-    this.listenerRegistered = false
+    this.removeBeforeRequestHandler?.()
+    this.removeBeforeRequestHandler = null
   }
 
   getState(): AdBlockState {

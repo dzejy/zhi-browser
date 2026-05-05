@@ -1,5 +1,6 @@
 import type { Session } from 'electron'
 import type { SniffedResource } from './types'
+import { getWebRequestRouter } from '../web-request-router'
 
 const MEDIA_CONTENT_TYPES = [
   'video/mp4',
@@ -71,9 +72,7 @@ export class ResourceSnifferService {
     if (this.installed) return
     this.installed = true
 
-    session.webRequest.onHeadersReceived((details, callback) => {
-      callback({ cancel: false })
-
+    getWebRequestRouter(session).addHeadersReceivedHandler((details) => {
       if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') return
 
       const url = details.url
@@ -117,6 +116,7 @@ export class ResourceSnifferService {
       existing.push(resource)
       this.resources.set(tabId, existing)
       this.listeners.forEach((listener) => listener(tabId, existing.length))
+      return null
     })
   }
 

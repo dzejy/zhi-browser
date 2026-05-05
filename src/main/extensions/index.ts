@@ -4,20 +4,28 @@ import { session } from 'electron'
 import { ExtensionInstaller } from './installer'
 import { ExtensionRegistry } from './registry'
 import { registerExtensionIpcHandlers } from './ipc-handlers'
+import { DeclarativeNetRequestPolyfill } from './polyfills/declarative-net-request'
+import { ServiceWorkerKeepalive } from './polyfills/sw-keepalive'
 import type { ElectronExtension, ExtensionInfo, RegistryEntry } from './types'
 
 export class ExtensionSystem {
   private registry: ExtensionRegistry
   private installer: ExtensionInstaller
+  private dnr: DeclarativeNetRequestPolyfill
+  private swKeepalive: ServiceWorkerKeepalive
   private ses: Electron.Session
 
   constructor() {
     this.registry = new ExtensionRegistry()
     this.installer = new ExtensionInstaller()
     this.ses = session.defaultSession
+    this.dnr = new DeclarativeNetRequestPolyfill(this.ses)
+    this.swKeepalive = new ServiceWorkerKeepalive()
   }
 
   async initialize(): Promise<void> {
+    this.dnr.initialize(this.installer.getExtensionsDir())
+
     this.ses.extensions.on('extension-loaded', (_event, extension) => {
       console.log(`[Extensions] Loaded: ${extension.name} (${extension.id})`)
     })
@@ -39,6 +47,7 @@ export class ExtensionSystem {
     const ext = (await this.ses.extensions.loadExtension(extensionPath, {
       allowFileAccess: true
     })) as ElectronExtension
+    this.registerRuntimePolyfills(ext)
 
     this.registry.add({
       id: ext.id,
@@ -62,6 +71,7 @@ export class ExtensionSystem {
     const ext = (await this.ses.extensions.loadExtension(unpackedPath, {
       allowFileAccess: true
     })) as ElectronExtension
+    this.registerRuntimePolyfills(ext)
 
     this.registry.add({
       id: ext.id,
@@ -75,6 +85,7 @@ export class ExtensionSystem {
   }
 
   uninstall(extensionId: string): void {
+    this.unregisterRuntimePolyfills(extensionId)
     this.removeLoadedExtension(extensionId)
     this.registry.remove(extensionId)
   }
@@ -88,15 +99,19 @@ export class ExtensionSystem {
         allowFileAccess: true
       })) as ElectronExtension
       if (ext.id !== entry.id) {
+        this.unregisterRuntimePolyfills(entry.id)
+        this.registerRuntimePolyfills(ext)
         this.registry.remove(entry.id)
         this.registry.add({ ...entry, id: ext.id, enabled: true })
         return
       }
+      this.registerRuntimePolyfills(ext)
     }
     this.registry.setEnabled(extensionId, true)
   }
 
   disable(extensionId: string): void {
+    this.unregisterRuntimePolyfills(extensionId)
     this.removeLoadedExtension(extensionId)
     this.registry.setEnabled(extensionId, false)
   }
@@ -107,7 +122,10 @@ export class ExtensionSystem {
 
     this.removeLoadedExtension(extensionId)
     if (entry.enabled) {
-      await this.ses.extensions.loadExtension(entry.path, { allowFileAccess: true })
+      const ext = (await this.ses.extensions.loadExtension(entry.path, {
+        allowFileAccess: true
+      })) as ElectronExtension
+      this.registerRuntimePolyfills(ext)
     }
   }
 
@@ -131,7 +149,7 @@ export class ExtensionSystem {
   }
 
   destroy(): void {
-    // Electron owns the loaded extension lifecycle for this session.
+    this.swKeepalive.destroy()
   }
 
   private async loadRegisteredExtensions(): Promise<void> {
@@ -147,9 +165,11 @@ export class ExtensionSystem {
           allowFileAccess: true
         })) as ElectronExtension
         if (ext.id !== entry.id) {
+          this.unregisterRuntimePolyfills(entry.id)
           this.registry.remove(entry.id)
           this.registry.add({ ...entry, id: ext.id })
         }
+        this.registerRuntimePolyfills(ext)
       } catch (error) {
         console.error(`[Extensions] Failed to load ${entry.path}:`, error)
       }
@@ -158,46 +178,53 @@ export class ExtensionSystem {
 
   private toExtensionInfo(ext: ElectronExtension, entry?: RegistryEntry): ExtensionInfo {
     const manifest = ext.manifest || {}
+    const action = getRecord(manifest.action)
+    const browserAction = getRecord(manifest.browser_action)
+    const optionsUi = getRecord(manifest.options_ui)
     return {
       id: ext.id,
-      name: ext.name || manifest.name || '未知扩展',
-      version: ext.version || manifest.version || '0.0.0',
-      description: manifest.description || '',
+      name: ext.name || getString(manifest.name) || '未知扩展',
+      version: ext.version || getString(manifest.version) || '0.0.0',
+      description: getString(manifest.description),
       enabled: true,
       path: ext.path,
       url: ext.url,
-      icons: manifest.icons || {},
-      hasPopup: Boolean(manifest.action?.default_popup || manifest.browser_action?.default_popup),
-      hasOptions: Boolean(manifest.options_ui?.page || manifest.options_page),
-      permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
-      hostPermissions: Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [],
+      icons: getStringRecord(manifest.icons),
+      hasPopup: Boolean(getString(action.default_popup) || getString(browserAction.default_popup)),
+      hasOptions: Boolean(getString(optionsUi.page) || getString(manifest.options_page)),
+      permissions: getStringArray(manifest.permissions),
+      hostPermissions: getStringArray(manifest.host_permissions),
       installedAt: entry?.installedAt || Date.now(),
       source: entry?.source || 'local'
     }
   }
 
   private toDisabledInfo(entry: RegistryEntry): ExtensionInfo {
-    let manifest: Record<string, any> = {}
+    let manifest: Record<string, unknown> = {}
     try {
       const raw = fs.readFileSync(path.join(entry.path, 'manifest.json'), 'utf-8')
-      manifest = JSON.parse(raw)
+      const parsed = JSON.parse(raw) as unknown
+      manifest = isRecord(parsed) ? parsed : {}
     } catch {
       manifest = {}
     }
 
+    const action = getRecord(manifest.action)
+    const browserAction = getRecord(manifest.browser_action)
+    const optionsUi = getRecord(manifest.options_ui)
     return {
       id: entry.id,
-      name: manifest.name || '未知扩展',
-      version: manifest.version || '0.0.0',
-      description: manifest.description || '',
+      name: getString(manifest.name) || '未知扩展',
+      version: getString(manifest.version) || '0.0.0',
+      description: getString(manifest.description),
       enabled: false,
       path: entry.path,
       url: `chrome-extension://${entry.id}/`,
-      icons: manifest.icons || {},
-      hasPopup: Boolean(manifest.action?.default_popup || manifest.browser_action?.default_popup),
-      hasOptions: Boolean(manifest.options_ui?.page || manifest.options_page),
-      permissions: Array.isArray(manifest.permissions) ? manifest.permissions : [],
-      hostPermissions: Array.isArray(manifest.host_permissions) ? manifest.host_permissions : [],
+      icons: getStringRecord(manifest.icons),
+      hasPopup: Boolean(getString(action.default_popup) || getString(browserAction.default_popup)),
+      hasOptions: Boolean(getString(optionsUi.page) || getString(manifest.options_page)),
+      permissions: getStringArray(manifest.permissions),
+      hostPermissions: getStringArray(manifest.host_permissions),
       installedAt: entry.installedAt,
       source: entry.source
     }
@@ -215,6 +242,41 @@ export class ExtensionSystem {
       console.warn(`[Extensions] Failed to remove ${extensionId}:`, error)
     }
   }
+
+  private registerRuntimePolyfills(ext: ElectronExtension): void {
+    this.dnr.registerExtension(ext.id, ext.path, ext.manifest)
+    this.swKeepalive.registerExtension(ext.id, ext.path, ext.manifest)
+  }
+
+  private unregisterRuntimePolyfills(extensionId: string): void {
+    this.dnr.unregisterExtension(extensionId)
+    this.swKeepalive.unregisterExtension(extensionId)
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function getRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {}
+}
+
+function getString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function getStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+}
+
+function getStringRecord(value: unknown): Record<string, string> {
+  if (!isRecord(value)) return {}
+  const result: Record<string, string> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item === 'string') result[key] = item
+  }
+  return result
 }
 
 let instance: ExtensionSystem | null = null
