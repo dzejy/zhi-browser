@@ -153,6 +153,7 @@ const UI_FONTS: Array<{ id: UIFontId; label: string; preview: string }> = [
 interface BrowserSettings {
   _schemaVersion: number
   showBookmarkBar: boolean
+  displayLanguage: 'system' | 'zh' | 'en'
   themeColor: ThemeColorId
   uiFont: UIFontId
   webDarkMode: boolean
@@ -6236,6 +6237,24 @@ function App_PanelOnly({
                       <option value="dark">深色</option>
                       <option value="light">浅色</option>
                       <option value="system">跟随系统</option>
+                    </select>
+                  </div>
+                  <div className="settings-row">
+                    <div className="settings-copy">
+                      <label>显示语言</label>
+                      <p>影响主题中心、商店注入文案和 Chrome 主题元数据。</p>
+                    </div>
+                    <select
+                      value={settings.displayLanguage}
+                      onChange={(e) =>
+                        handleUpdateSettings({
+                          displayLanguage: e.target.value as BrowserSettings['displayLanguage']
+                        })
+                      }
+                    >
+                      <option value="system">跟随系统</option>
+                      <option value="zh">中文</option>
+                      <option value="en">English</option>
                     </select>
                   </div>
                   <div className="settings-row">

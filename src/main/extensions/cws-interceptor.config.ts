@@ -9,10 +9,37 @@ export const CWS_INSTALL_BUTTON_SELECTORS = [
   'div[role="button"]'
 ]
 
-export const CWS_INJECTED_TEXT = {
-  install: '安装到 Zhi',
-  installing: '正在安装...',
-  installed: '已安装到 Zhi',
-  failed: '安装失败，打开扩展页重试',
-  subtitle: 'Zhi 已接管 Chrome Web Store 安装流程'
+export function getCwsInjectedText(displayLanguage: DisplayLanguage, systemLanguage: string): {
+  install: string
+  installing: string
+  installed: string
+  failed: string
+  subtitle: string
+} {
+  return t(getUiLanguage(displayLanguage, systemLanguage)).cws
 }
+
+export function getCwsTranslationMap(displayLanguage: DisplayLanguage, systemLanguage: string): Record<string, string> {
+  if (getUiLanguage(displayLanguage, systemLanguage) !== 'zh') return {}
+  return {
+    'Add to Chrome': '安装到 Zhi',
+    'Remove from Chrome': '从 Zhi 移除',
+    Featured: '精选',
+    Trending: '热门',
+    Themes: '主题',
+    Extensions: '扩展',
+    Search: '搜索',
+    Categories: '分类',
+    Productivity: '效率',
+    Accessibility: '无障碍',
+    'Dark & Black Themes': '深色与黑色主题',
+    'Minimalist Themes': '极简主题',
+    'Published by': '发布者',
+    Overview: '概览',
+    Reviews: '评价',
+    Support: '支持',
+    Related: '相关'
+  }
+}
+import { getUiLanguage, t } from '../../shared/i18n'
+import type { DisplayLanguage } from '../../shared/i18n'

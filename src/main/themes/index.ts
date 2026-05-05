@@ -1,4 +1,7 @@
 import { ipcMain } from 'electron'
+import { app } from 'electron'
+import { getPreferences } from '../settings'
+import { getUiLanguage } from '../../shared/i18n'
 import { registerThemeAssetProtocol } from './asset-server'
 import { ThemeInstaller } from './installer'
 import { ThemeRegistry } from './registry'
@@ -10,7 +13,7 @@ interface ThemeSystemOptions {
 
 export class ThemeSystem {
   private readonly registry = new ThemeRegistry()
-  private readonly installer = new ThemeInstaller(this.registry.getThemesDir())
+  private readonly installer = new ThemeInstaller(this.registry.getThemesDir(), () => this.getLocale())
   private initialized = false
   private sendToRenderers: ThemeSystemOptions['sendToRenderers'] = () => undefined
 
@@ -23,10 +26,12 @@ export class ThemeSystem {
   }
 
   listThemes(): ThemeSummary[] {
+    this.registry.refreshLocale(this.getLocale())
     return this.registry.getSummaries()
   }
 
   getActiveSnapshot(): ThemeSnapshot {
+    this.registry.refreshLocale(this.getLocale())
     return this.registry.getActiveSnapshot()
   }
 
@@ -61,6 +66,10 @@ export class ThemeSystem {
       this.installFromWebStore(urlOrId)
     )
     ipcMain.handle('themes:remove', (_event, themeId: string) => this.remove(themeId))
+  }
+
+  private getLocale(): string {
+    return getUiLanguage(getPreferences().displayLanguage, app.getLocale())
   }
 }
 

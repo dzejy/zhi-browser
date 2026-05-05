@@ -66,6 +66,7 @@ export function resetPreferenceGroup(group: string): BrowserSettings {
     'webPanels',
     'advanced',
     'adblock',
+    'displayLanguage',
     'themeColor',
     'uiFont',
     'ai'
@@ -203,6 +204,7 @@ function toPreferencePatch(partial: BrowserSettingsPatch): DeepPartial<Preferenc
   const preferenceKeys: Array<keyof Preferences> = [
     '_schemaVersion',
     'showBookmarkBar',
+    'displayLanguage',
     'webDarkMode',
     'startup',
     'search',

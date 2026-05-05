@@ -7,9 +7,11 @@ import type { ThemeSpec } from './types'
 export class ThemeInstaller {
   private readonly extensionInstaller = new ExtensionInstaller()
   private readonly themesDir: string
+  private readonly getLocale: () => string
 
-  constructor(themesDir: string) {
+  constructor(themesDir: string, getLocale: () => string) {
     this.themesDir = themesDir
+    this.getLocale = getLocale
   }
 
   async installFromWebStore(urlOrId: string): Promise<ThemeSpec> {
@@ -31,6 +33,6 @@ export class ThemeInstaller {
     fs.mkdirSync(targetPath, { recursive: true })
     fs.cpSync(unpackedPath, targetPath, { recursive: true })
     if (removeSource) fs.rmSync(unpackedPath, { recursive: true, force: true })
-    return parseChromeTheme(themeId, targetPath, source)
+    return parseChromeTheme(themeId, targetPath, source, this.getLocale())
   }
 }

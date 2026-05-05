@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { getUiLanguage, t, type DisplayLanguage, type UiLanguage } from '../../../../shared/i18n'
 import './themes.css'
 
 type ThemeTab = 'mine' | 'store' | 'create'
@@ -30,6 +31,7 @@ export function ThemesPage(): React.JSX.Element {
   const [themes, setThemes] = useState<ThemeSummary[]>([])
   const [tab, setTab] = useState<ThemeTab>('mine')
   const [installInput, setInstallInput] = useState('')
+  const [language, setLanguage] = useState<UiLanguage>(() => getUiLanguage('system', navigator.language))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -42,11 +44,26 @@ export function ThemesPage(): React.JSX.Element {
 
   useEffect(() => {
     loadThemes().catch((err) => setError(err instanceof Error ? err.message : String(err)))
+    window.api
+      .getSettings()
+      .then((settings) => {
+        setLanguage(getUiLanguage(settings.displayLanguage as DisplayLanguage, navigator.language))
+      })
+      .catch(() => undefined)
     const unsubscribe = window.api.onThemeChanged(() => {
       loadThemes().catch(() => undefined)
     })
-    return () => unsubscribe()
+    const unsubscribeSettings = window.api.onSettings((settings) => {
+      setLanguage(getUiLanguage(settings.displayLanguage as DisplayLanguage, navigator.language))
+      loadThemes().catch(() => undefined)
+    })
+    return () => {
+      unsubscribe()
+      unsubscribeSettings()
+    }
   }, [loadThemes])
+
+  const copy = t(language).themes
 
   async function activateTheme(themeId: string): Promise<void> {
     setError('')
@@ -81,10 +98,10 @@ export function ThemesPage(): React.JSX.Element {
     <div className="themes-page">
       <header className="themes-header">
         <div>
-          <span className="themes-eyebrow">个性化</span>
-          <h1>主题中心</h1>
+          <span className="themes-eyebrow">{copy.personalization}</span>
+          <h1>{copy.title}</h1>
           <p>
-            已安装 {themes.length} 个 · 当前：{activeTheme?.name || 'Lumen 原生'}
+            {copy.installedPrefix} {themes.length} · {copy.current}：{activeTheme?.name || 'Lumen 原生'}
           </p>
         </div>
         <div className="themes-current-chip" aria-label="当前主题缩略图">
@@ -95,9 +112,9 @@ export function ThemesPage(): React.JSX.Element {
 
       <nav className="themes-tabs">
         {([
-          ['mine', '我的主题'],
-          ['store', '商店'],
-          ['create', '创建']
+          ['mine', copy.myThemes],
+          ['store', copy.store],
+          ['create', copy.create]
         ] as Array<[ThemeTab, string]>).map(([value, label]) => (
           <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
             {label}
@@ -128,10 +145,10 @@ export function ThemesPage(): React.JSX.Element {
                 </div>
                 <div className="theme-tile-actions">
                   <button disabled={theme.active} onClick={() => activateTheme(theme.id).catch(console.error)}>
-                    应用
+                    {copy.apply}
                   </button>
                   {theme.source !== 'builtin' && (
-                    <button onClick={() => removeTheme(theme.id).catch(console.error)}>删除</button>
+                    <button onClick={() => removeTheme(theme.id).catch(console.error)}>{copy.remove}</button>
                   )}
                 </div>
               </article>
@@ -148,26 +165,26 @@ export function ThemesPage(): React.JSX.Element {
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') installFromStore().catch(console.error)
                 }}
-                placeholder="粘贴 Chrome Web Store 主题链接或 32 位 ID"
+                placeholder={copy.installInput}
               />
               <button disabled={busy || !installInput.trim()} onClick={() => installFromStore().catch(console.error)}>
-                {busy ? '安装中...' : '安装并应用'}
+                {busy ? copy.installing : copy.install}
               </button>
               <button onClick={() => window.api.openUrl('https://chromewebstore.google.com/category/themes', true)}>
-                打开主题商店
+                {copy.openStore}
               </button>
             </div>
             <div className="themes-store-panel">
-              <strong>Chrome Web Store 主题</strong>
-              <p>在商店中复制主题链接，粘贴后会走 Zhi 的 CRX 主题安装管线并立即应用。</p>
+              <strong>{copy.storeTitle}</strong>
+              <p>{copy.storeHint}</p>
             </div>
           </section>
         )}
 
         {tab === 'create' && (
           <section className="themes-create-placeholder">
-            <strong>创建主题</strong>
-            <p>自创主题编辑器会在 B5 接入，当前先保留入口和预览结构。</p>
+            <strong>{copy.createTitle}</strong>
+            <p>{copy.createHint}</p>
           </section>
         )}
       </main>

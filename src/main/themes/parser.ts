@@ -7,6 +7,7 @@ import type {
   ThemeSource,
   ThemeSpec
 } from './types'
+import { resolveManifestMessage } from '../extensions/i18n-router'
 
 const MANIFEST_MAX_BYTES = 2 * 1024 * 1024
 
@@ -14,6 +15,7 @@ export function parseChromeTheme(
   id: string,
   themePath: string,
   source: ThemeSource,
+  preferredLocale = '',
   installedAt = Date.now()
 ): ThemeSpec {
   const manifestPath = path.join(themePath, 'manifest.json')
@@ -29,9 +31,20 @@ export function parseChromeTheme(
 
   return {
     id,
-    name: readString(parsed.name) || '未命名主题',
+    name:
+      resolveManifestMessage(
+        themePath,
+        readString(parsed.name) || '未命名主题',
+        preferredLocale,
+        readString(parsed.default_locale)
+      ) || '未命名主题',
     version: readString(parsed.version) || '0.0.0',
-    description: readString(parsed.description),
+    description: resolveManifestMessage(
+      themePath,
+      readString(parsed.description),
+      preferredLocale,
+      readString(parsed.default_locale)
+    ),
     source,
     installedAt,
     path: themePath,

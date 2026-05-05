@@ -7,6 +7,7 @@ export type DeepPartial<T> = T extends readonly unknown[]
     : T
 
 export type ThemeMode = 'dark' | 'light' | 'system'
+export type DisplayLanguage = 'system' | 'zh' | 'en'
 export type UIDensity = 'compact' | 'normal' | 'spacious'
 export type StartupBehavior = 'homepage' | 'newtab' | 'restoreSession' | 'specificPages'
 export type SearchEngineId = 'google' | 'bing' | 'baidu' | 'duckduckgo' | 'custom'
@@ -90,6 +91,7 @@ export interface ProxyPreferences {
 export interface Preferences {
   _schemaVersion: number
   showBookmarkBar: boolean
+  displayLanguage: DisplayLanguage
   themeColor: ThemeColorId
   uiFont: UIFontId
   webDarkMode: boolean
@@ -203,6 +205,7 @@ export const DENSITY_VALUES = {
 export const DEFAULT_PREFERENCES: Preferences = {
   _schemaVersion: PREFERENCES_SCHEMA_VERSION,
   showBookmarkBar: true,
+  displayLanguage: 'system',
   themeColor: 'crimson',
   uiFont: 'harmony',
   webDarkMode: false,
@@ -442,6 +445,7 @@ function sanitizePreferences(prefs: Preferences): Preferences {
   const focusModes: NewTabFocus[] = ['foreground', 'background']
   const activateModes: CloseTabActivate[] = ['left', 'right', 'recent']
   const aiSearchModes: AISearchMode[] = ['none', 'xiaomi_web_search', 'gemini_google_search']
+  const displayLanguages: DisplayLanguage[] = ['system', 'zh', 'en']
   const themeColors: ThemeColorId[] = [
     'indigo',
     'violet',
@@ -466,6 +470,7 @@ function sanitizePreferences(prefs: Preferences): Preferences {
   ]
 
   if (!startupBehaviors.includes(prefs.startup.behavior)) prefs.startup.behavior = defaults.startup.behavior
+  if (!displayLanguages.includes(prefs.displayLanguage)) prefs.displayLanguage = defaults.displayLanguage
   if (!themeColors.includes(prefs.themeColor)) prefs.themeColor = defaults.themeColor
   if (!uiFonts.includes(prefs.uiFont)) prefs.uiFont = defaults.uiFont
   if (typeof prefs.startup.homepageUrl !== 'string') {

@@ -1,7 +1,10 @@
 import type { WebContents } from 'electron'
+import { app } from 'electron'
+import { getPreferences } from '../settings'
 import {
   CWS_DETAIL_URL_PATTERN,
-  CWS_INJECTED_TEXT,
+  getCwsInjectedText,
+  getCwsTranslationMap,
   CWS_INSTALL_BUTTON_SELECTORS
 } from './cws-interceptor.config'
 
@@ -80,10 +83,13 @@ function createCwsInstallCss(): string {
 }
 
 function createCwsInstallScript(extensionId: string): string {
+  const text = getCwsInjectedText(getPreferences().displayLanguage, app.getLocale())
+  const translationMap = getCwsTranslationMap(getPreferences().displayLanguage, app.getLocale())
   return `
 (() => {
   const extensionId = ${JSON.stringify(extensionId)};
-  const text = ${JSON.stringify(CWS_INJECTED_TEXT)};
+  const text = ${JSON.stringify(text)};
+  const translationMap = ${JSON.stringify(translationMap)};
   const selectors = ${JSON.stringify(CWS_INSTALL_BUTTON_SELECTORS)};
   if (window.__zhiCwsInstallInjected === extensionId) return;
   window.__zhiCwsInstallInjected = extensionId;
@@ -138,9 +144,26 @@ function createCwsInstallScript(extensionId: string): string {
     }
   }
 
+  function localizeStoreText() {
+    if (!Object.keys(translationMap).length) return;
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (nodes.length < 300) {
+      const node = walker.nextNode();
+      if (!node) break;
+      nodes.push(node);
+    }
+    for (const node of nodes) {
+      const value = (node.nodeValue || '').trim();
+      const replacement = translationMap[value];
+      if (replacement) node.nodeValue = node.nodeValue.replace(value, replacement);
+    }
+  }
+
   ensureBar();
+  localizeStoreText();
   patchNativeButtons();
-  const observer = new MutationObserver(() => patchNativeButtons());
+  const observer = new MutationObserver(() => { localizeStoreText(); patchNativeButtons(); });
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
 `

@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
 import type { ThemeRegistryState, ThemeSnapshot, ThemeSpec, ThemeSummary } from './types'
-import { createBuiltinTheme } from './parser'
+import { createBuiltinTheme, parseChromeTheme } from './parser'
 import { mapThemeToSnapshot } from './token-mapper'
 import { DEFAULT_THEME_COLORS } from './token-mapper.config'
 
@@ -51,6 +51,30 @@ export class ThemeRegistry {
         active: theme.id === activeId
       }
     })
+  }
+
+  refreshLocale(preferredLocale: string): void {
+    let changed = false
+    this.state.themes = this.state.themes.map((theme) => {
+      if (!theme.path) return theme
+      try {
+        const localized = parseChromeTheme(
+          theme.id,
+          theme.path,
+          theme.source,
+          preferredLocale,
+          theme.installedAt
+        )
+        changed = changed || localized.name !== theme.name || localized.description !== theme.description
+        return localized
+      } catch {
+        return theme
+      }
+    })
+    if (changed) {
+      this.save()
+      this.writeActiveSnapshot()
+    }
   }
 
   add(theme: ThemeSpec): void {
