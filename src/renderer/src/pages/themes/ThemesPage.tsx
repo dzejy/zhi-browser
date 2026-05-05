@@ -4,6 +4,19 @@ import './themes.css'
 
 type ThemeTab = 'mine' | 'store' | 'create'
 type ThemeSource = 'builtin' | 'cws' | 'local' | 'user'
+type ThemeCopyKey = keyof ReturnType<typeof t>['themes']
+type CustomColorSlot =
+  | 'frame'
+  | 'toolbar'
+  | 'tab_text'
+  | 'tab_background_text'
+  | 'bookmark_text'
+  | 'ntp_background'
+  | 'ntp_text'
+  | 'ntp_link'
+  | 'button_background'
+
+type CustomThemeColors = Record<CustomColorSlot, string>
 
 interface ThemeSummary {
   id: string
@@ -20,6 +33,32 @@ interface ThemeSummary {
   active: boolean
 }
 
+const CUSTOM_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+
+const DEFAULT_CUSTOM_THEME_COLORS: CustomThemeColors = {
+  frame: '#20242c',
+  toolbar: '#27313f',
+  tab_text: '#f3f6ff',
+  tab_background_text: '#aab1c0',
+  bookmark_text: '#edf2ff',
+  ntp_background: '#151922',
+  ntp_text: '#f6f7fb',
+  ntp_link: '#79b8ff',
+  button_background: '#ffffff'
+}
+
+const CUSTOM_COLOR_SLOTS: Array<{ id: CustomColorSlot; label: ThemeCopyKey }> = [
+  { id: 'frame', label: 'frame' },
+  { id: 'toolbar', label: 'toolbar' },
+  { id: 'tab_text', label: 'tabText' },
+  { id: 'tab_background_text', label: 'inactiveTabText' },
+  { id: 'bookmark_text', label: 'bookmarkText' },
+  { id: 'ntp_background', label: 'ntpBackground' },
+  { id: 'ntp_text', label: 'ntpText' },
+  { id: 'ntp_link', label: 'ntpLink' },
+  { id: 'button_background', label: 'buttonBackground' }
+]
+
 function getSourceLabel(source: ThemeSource): string {
   if (source === 'cws') return 'Chrome Web Store'
   if (source === 'user') return '自创'
@@ -34,6 +73,9 @@ export function ThemesPage(): React.JSX.Element {
   const [language, setLanguage] = useState<UiLanguage>(() => getUiLanguage('system', navigator.language))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [customName, setCustomName] = useState('')
+  const [customColors, setCustomColors] = useState<CustomThemeColors>(DEFAULT_CUSTOM_THEME_COLORS)
+  const [customBackground, setCustomBackground] = useState<string | undefined>()
 
   const activeTheme = useMemo(() => themes.find((theme) => theme.active) || themes[0], [themes])
 
@@ -92,6 +134,36 @@ export function ThemesPage(): React.JSX.Element {
     setError('')
     await window.api.themesRemove(themeId)
     await loadThemes()
+  }
+
+  async function loadCustomBackground(files: FileList | null): Promise<void> {
+    const file = files?.[0]
+    if (!file) return
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > CUSTOM_IMAGE_MAX_BYTES) {
+      setError('背景图仅支持 PNG/JPEG/WebP，且不能超过 5MB')
+      return
+    }
+    setCustomBackground(await readFileAsDataUrl(file))
+  }
+
+  async function createCustomTheme(): Promise<void> {
+    setBusy(true)
+    setError('')
+    try {
+      await window.api.themesCreateCustom({
+        name: customName.trim() || copy.customNamePlaceholder,
+        colors: customColors,
+        backgroundDataUrl: customBackground
+      })
+      setCustomName('')
+      setCustomBackground(undefined)
+      await loadThemes()
+      setTab('mine')
+    } catch (err) {
+      setError(`创建失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -182,12 +254,85 @@ export function ThemesPage(): React.JSX.Element {
         )}
 
         {tab === 'create' && (
-          <section className="themes-create-placeholder">
-            <strong>{copy.createTitle}</strong>
-            <p>{copy.createHint}</p>
+          <section className="themes-create">
+            <div className="themes-create-editor">
+              <label className="themes-field">
+                <span>{copy.customName}</span>
+                <input
+                  value={customName}
+                  maxLength={80}
+                  onChange={(event) => setCustomName(event.target.value)}
+                  placeholder={copy.customNamePlaceholder}
+                />
+              </label>
+
+              <div className="themes-color-grid">
+                {CUSTOM_COLOR_SLOTS.map((slot) => (
+                  <label className="themes-color-field" key={slot.id}>
+                    <span>{copy[slot.label]}</span>
+                    <input
+                      type="color"
+                      value={customColors[slot.id]}
+                      onChange={(event) =>
+                        setCustomColors((current) => ({ ...current, [slot.id]: event.target.value }))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+
+              <div className="themes-background-row">
+                <label className="themes-file-field">
+                  <span>{copy.backgroundImage}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(event) => loadCustomBackground(event.currentTarget.files).catch(console.error)}
+                  />
+                </label>
+                {customBackground && (
+                  <button onClick={() => setCustomBackground(undefined)}>{copy.clearImage}</button>
+                )}
+              </div>
+
+              <button className="themes-create-submit" disabled={busy} onClick={() => createCustomTheme().catch(console.error)}>
+                {busy ? copy.installing : copy.createAndApply}
+              </button>
+            </div>
+
+            <aside className="themes-create-preview">
+              <div
+                className="themes-create-ntp"
+                style={{
+                  backgroundColor: customColors.ntp_background,
+                  backgroundImage: customBackground ? `url("${customBackground}")` : undefined
+                }}
+              >
+                <span style={{ color: customColors.ntp_text }}>{customName || copy.customNamePlaceholder}</span>
+                <i style={{ background: customColors.ntp_link }} />
+              </div>
+              <div className="themes-create-chrome">
+                <span style={{ background: customColors.frame }} />
+                <span style={{ background: customColors.toolbar }} />
+                <strong style={{ color: customColors.tab_text }}>{copy.createTitle}</strong>
+                <em style={{ color: customColors.tab_background_text }}>{copy.createHint}</em>
+              </div>
+            </aside>
           </section>
         )}
       </main>
     </div>
   )
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') resolve(reader.result)
+      else reject(new Error('图片读取失败'))
+    }
+    reader.onerror = () => reject(reader.error || new Error('图片读取失败'))
+    reader.readAsDataURL(file)
+  })
 }

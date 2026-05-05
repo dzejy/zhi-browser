@@ -3,6 +3,7 @@ import { app } from 'electron'
 import { getPreferences } from '../settings'
 import { getUiLanguage } from '../../shared/i18n'
 import { registerThemeAssetProtocol } from './asset-server'
+import { createCustomTheme, type CustomThemeInput } from './custom-theme'
 import { ThemeInstaller } from './installer'
 import { ThemeRegistry } from './registry'
 import type { ThemeSnapshot, ThemeSummary } from './types'
@@ -47,6 +48,13 @@ export class ThemeSystem {
     return this.activate(theme.id)
   }
 
+  createFromInput(input: unknown): ThemeSnapshot {
+    if (!isCustomThemeInput(input)) throw new Error('自创主题输入无效')
+    const theme = createCustomTheme(this.registry.getThemesDir(), input, this.getLocale())
+    this.registry.add(theme)
+    return this.activate(theme.id)
+  }
+
   remove(themeId: string): ThemeSnapshot {
     this.registry.remove(themeId)
     const snapshot = this.registry.getActiveSnapshot()
@@ -65,6 +73,7 @@ export class ThemeSystem {
     ipcMain.handle('themes:install-from-cws', (_event, urlOrId: string) =>
       this.installFromWebStore(urlOrId)
     )
+    ipcMain.handle('themes:create-custom', (_event, input: unknown) => this.createFromInput(input))
     ipcMain.handle('themes:remove', (_event, themeId: string) => this.remove(themeId))
   }
 
@@ -78,4 +87,20 @@ let instance: ThemeSystem | null = null
 export function getThemeSystem(): ThemeSystem {
   if (!instance) instance = new ThemeSystem()
   return instance
+}
+
+function isCustomThemeInput(value: unknown): value is CustomThemeInput {
+  if (!isRecord(value) || typeof value.name !== 'string' || !isRecord(value.colors)) return false
+  if (value.name.length > 120) return false
+  if (
+    value.backgroundDataUrl !== undefined &&
+    (typeof value.backgroundDataUrl !== 'string' || value.backgroundDataUrl.length > 8_000_000)
+  ) {
+    return false
+  }
+  return Object.values(value.colors).every((item) => typeof item === 'string' && item.length <= 16)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
 }

@@ -315,6 +315,11 @@ webPanelRelayout: () => ipcRenderer.invoke('webpanel:relayout'),
   themesGetActive: () => ipcRenderer.invoke('themes:get-active'),
   themesActivate: (themeId: string) => ipcRenderer.invoke('themes:activate', themeId),
   themesInstallFromCws: (urlOrId: string) => ipcRenderer.invoke('themes:install-from-cws', urlOrId),
+  themesCreateCustom: (input: {
+    name: string
+    colors: Record<string, string>
+    backgroundDataUrl?: string
+  }) => ipcRenderer.invoke('themes:create-custom', input),
   themesRemove: (themeId: string) => ipcRenderer.invoke('themes:remove', themeId),
   onThemeChanged: (callback: (snapshot: unknown) => void): (() => void) => {
     const handler = (_event: unknown, snapshot: unknown): void => callback(snapshot)

@@ -16,7 +16,22 @@ export const zh = {
     storeTitle: 'Chrome Web Store 主题',
     storeHint: '在商店中复制主题链接，粘贴后会走 Zhi 的 CRX 主题安装管线并立即应用。',
     createTitle: '创建主题',
-    createHint: '自创主题编辑器会在 B5 接入，当前先保留入口和预览结构。'
+    createHint: '挑选 9 个 Chrome 主题色，按需导入新标签页背景图，Zhi 会生成本地主题并立即应用。',
+    customName: '主题名称',
+    customNamePlaceholder: '我的 Zhi 主题',
+    backgroundImage: '新标签页背景',
+    chooseImage: '选择图片',
+    clearImage: '移除图片',
+    createAndApply: '创建并应用',
+    frame: '窗口框架',
+    toolbar: '工具栏',
+    tabText: '当前标签文字',
+    inactiveTabText: '非当前标签文字',
+    bookmarkText: '书签文字',
+    ntpBackground: '新标签页背景色',
+    ntpText: '新标签页文字',
+    ntpLink: '链接/强调色',
+    buttonBackground: '按钮背景'
   },
   cws: {
     install: '安装到 Zhi',

@@ -16,7 +16,22 @@ export const en = {
     storeTitle: 'Chrome Web Store themes',
     storeHint: 'Copy a theme link from the store, then paste it here to install through Zhi.',
     createTitle: 'Create Theme',
-    createHint: 'The custom theme editor lands in B5. This tab is reserved for the editor shell.'
+    createHint: 'Pick the 9 Chrome theme colors, optionally import a new-tab background, and Zhi will create and apply a local theme.',
+    customName: 'Theme name',
+    customNamePlaceholder: 'My Zhi theme',
+    backgroundImage: 'New-tab background',
+    chooseImage: 'Choose image',
+    clearImage: 'Remove image',
+    createAndApply: 'Create and apply',
+    frame: 'Window frame',
+    toolbar: 'Toolbar',
+    tabText: 'Active tab text',
+    inactiveTabText: 'Inactive tab text',
+    bookmarkText: 'Bookmark text',
+    ntpBackground: 'New-tab background',
+    ntpText: 'New-tab text',
+    ntpLink: 'Link/accent',
+    buttonBackground: 'Button background'
   },
   cws: {
     install: 'Install to Zhi',

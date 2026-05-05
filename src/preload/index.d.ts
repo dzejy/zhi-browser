@@ -128,6 +128,12 @@ interface ThemeSummary {
   active: boolean
 }
 
+interface CustomThemeInput {
+  name: string
+  colors: Record<string, string>
+  backgroundDataUrl?: string
+}
+
 type BuiltinDownloadTask = Record<string, unknown>
 type DownloadProgress = Record<string, unknown>
 
@@ -448,6 +454,7 @@ export interface PreloadAPI {
   themesGetActive(): Promise<ThemeSnapshot>
   themesActivate(themeId: string): Promise<ThemeSnapshot>
   themesInstallFromCws(urlOrId: string): Promise<ThemeSnapshot>
+  themesCreateCustom(input: CustomThemeInput): Promise<ThemeSnapshot>
   themesRemove(themeId: string): Promise<ThemeSnapshot>
   onThemeChanged(callback: (snapshot: ThemeSnapshot) => void): () => void
 
