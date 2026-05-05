@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { BrowserWindow, session } from 'electron'
+import { createChromeApiBridgeScript } from './chrome-api-bridge'
 
 interface ExtensionManifest {
   background?: {
@@ -45,6 +46,7 @@ export class ServiceWorkerKeepalive {
           nodeIntegration: false,
           sandbox: true,
           backgroundThrottling: false,
+          preload: path.join(__dirname, '../../../preload/index.js'),
           session: session.defaultSession
         }
       })
@@ -53,6 +55,9 @@ export class ServiceWorkerKeepalive {
       win
         .loadURL(`chrome-extension://${extensionId}/${GENERATED_BACKGROUND_PAGE}`)
         .catch((error) => console.warn(`[Extensions:SW] keepalive load failed ${extensionId}:`, error))
+      win.webContents.once('dom-ready', () => {
+        win.webContents.executeJavaScript(createChromeApiBridgeScript(), true).catch(() => {})
+      })
 
       const timer = setInterval(() => {
         if (win.isDestroyed()) return

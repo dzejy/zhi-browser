@@ -3,6 +3,12 @@ import type { ExtensionInfo } from './types'
 import type { PermissionDetails } from './crx-validator'
 import type { ExtensionUpdateCandidate } from './updater'
 
+interface ChromeApiCallPayload {
+  method: string
+  extensionId: string
+  args: unknown[]
+}
+
 export interface ExtensionIpcController {
   getAllInfo(): ExtensionInfo[]
   installFromLocal(dirPath: string): Promise<ExtensionInfo>
@@ -12,6 +18,7 @@ export interface ExtensionIpcController {
   getPermissionsDetail(extensionId: string): PermissionDetails | null
   checkUpdates(): Promise<ExtensionUpdateCandidate[]>
   applyUpdate(extensionId: string): Promise<ExtensionInfo>
+  handleChromeApiCall(payload: ChromeApiCallPayload, sender: Electron.WebContents): Promise<unknown>
   uninstall(extensionId: string): void
   enable(extensionId: string): Promise<void>
   disable(extensionId: string): void
@@ -60,6 +67,10 @@ export function registerExtensionIpcHandlers(system: ExtensionIpcController): vo
     return system.applyUpdate(id)
   })
 
+  ipcMain.handle('ext:chromeApiCall', async (event, payload: ChromeApiCallPayload) => {
+    return system.handleChromeApiCall(normalizeChromeApiPayload(payload), event.sender)
+  })
+
   ipcMain.handle('ext:uninstall', (_event, id: string) => {
     system.uninstall(id)
     return { success: true }
@@ -79,4 +90,16 @@ export function registerExtensionIpcHandlers(system: ExtensionIpcController): vo
     await system.reload(id)
     return { success: true }
   })
+}
+
+function normalizeChromeApiPayload(payload: unknown): ChromeApiCallPayload {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { method: '', extensionId: '', args: [] }
+  }
+  const record = payload as Record<string, unknown>
+  return {
+    method: typeof record.method === 'string' ? record.method : '',
+    extensionId: typeof record.extensionId === 'string' ? record.extensionId : '',
+    args: Array.isArray(record.args) ? record.args : []
+  }
 }

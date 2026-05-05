@@ -5,6 +5,7 @@ import { setupScriptInjection } from './userscript/injector'
 import { setupInstallInterceptor } from './userscript/install-interceptor'
 import { setupCwsInterceptor } from './extensions/cws-interceptor'
 import { getExtensionSystem } from './extensions'
+import { setupChromeApiBridge } from './extensions/polyfills/chrome-api-bridge'
 
 let splitMode = false
 let rightView: WebContentsView | null = null
@@ -47,6 +48,7 @@ export function registerSplitViewHandlers(
         })
         setupScriptInjection(rightView.webContents)
         setupCwsInterceptor(rightView.webContents)
+        setupChromeApiBridge(rightView.webContents)
         setupInstallInterceptor(
           rightView.webContents,
           getMainWindow,

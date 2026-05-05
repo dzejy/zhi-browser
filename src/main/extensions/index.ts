@@ -1,9 +1,22 @@
 import fs from 'fs'
 import path from 'path'
-import { session } from 'electron'
+import { app, session } from 'electron'
+import {
+  addManagedBookmark,
+  getManagedBookmarks,
+  removeBookmark,
+  updateBookmark,
+  searchBookmarks
+} from '../bookmarks'
+import { clearHistory, getHistory, removeHistoryEntry } from '../history'
+import { getThemeSystem } from '../themes'
+import { getPreferences } from '../settings'
+import { getUiLanguage } from '../../shared/i18n'
 import { ExtensionInstaller } from './installer'
 import { ExtensionRegistry } from './registry'
 import { registerExtensionIpcHandlers } from './ipc-handlers'
+import { resolveManifestMessage } from './i18n-router'
+import { CHROME_BRIDGE_METHODS } from './polyfills/chrome-api-bridge.config'
 import { getPermissionDetails, readInstallManifest, scorePermissionRisk } from './crx-validator'
 import { confirmExtensionInstall } from './permission-prompt'
 import {
@@ -15,6 +28,12 @@ import { DeclarativeNetRequestPolyfill } from './polyfills/declarative-net-reque
 import { ServiceWorkerKeepalive } from './polyfills/sw-keepalive'
 import type { ElectronExtension, ExtensionInfo, RegistryEntry } from './types'
 import type { PermissionDetails } from './crx-validator'
+
+interface ChromeApiCallPayload {
+  method: string
+  extensionId: string
+  args: unknown[]
+}
 
 export class ExtensionSystem {
   private registry: ExtensionRegistry
@@ -210,6 +229,93 @@ export class ExtensionSystem {
       fs.rmSync(entry.path, { recursive: true, force: true })
     }
     return this.toExtensionInfo(ext, this.registry.get(ext.id))
+  }
+
+  async handleChromeApiCall(
+    payload: ChromeApiCallPayload,
+    sender: Electron.WebContents
+  ): Promise<unknown> {
+    if (!CHROME_BRIDGE_METHODS.has(payload.method)) {
+      throw new Error(`Unsupported chrome API: ${payload.method}`)
+    }
+    switch (payload.method) {
+      case 'bookmarks.getTree':
+        return [
+          {
+            id: '0',
+            title: 'Zhi',
+            children: getManagedBookmarks().map((bookmark) => ({
+              id: bookmark.id || bookmark.url,
+              title: bookmark.title,
+              url: bookmark.url,
+              dateAdded: bookmark.createdAt
+            }))
+          }
+        ]
+      case 'bookmarks.search':
+        return searchBookmarks(readString(payload.args[0])).map((bookmark) => ({
+          id: bookmark.id || bookmark.url,
+          title: bookmark.title,
+          url: bookmark.url,
+          dateAdded: bookmark.createdAt
+        }))
+      case 'bookmarks.create': {
+        const input = readRecord(payload.args[0])
+        const url = readString(input.url)
+        if (!url) throw new Error('bookmarks.create requires url')
+        const bookmark = addManagedBookmark({
+          url,
+          title: readString(input.title) || url,
+          folder: readString(input.parentId) || '扩展'
+        })
+        return { id: bookmark.id || bookmark.url, title: bookmark.title, url: bookmark.url }
+      }
+      case 'bookmarks.remove':
+        removeBookmark(readString(payload.args[0]))
+        return true
+      case 'bookmarks.update': {
+        const id = readString(payload.args[0])
+        const input = readRecord(payload.args[1])
+        updateBookmark(id, { title: readString(input.title), url: readString(input.url) })
+        return true
+      }
+      case 'history.search': {
+        const input = readRecord(payload.args[0])
+        return getHistory(readNumber(input.maxResults) || 100, readString(input.text)).map((item) => ({
+          id: item.id || item.url,
+          url: item.url,
+          title: item.title,
+          lastVisitTime: item.visitedAt
+        }))
+      }
+      case 'history.deleteUrl': {
+        const input = readRecord(payload.args[0])
+        removeHistoryEntry(readString(input.url))
+        return true
+      }
+      case 'history.deleteAll':
+        clearHistory()
+        return true
+      case 'tabs.query':
+        return [this.senderToTabInfo(sender)]
+      case 'tabs.create':
+      case 'tabs.remove':
+        // Zhi tab ownership lives in TabManager; the bridge returns a no-op result here.
+        return payload.method === 'tabs.create' ? this.senderToTabInfo(sender) : true
+      case 'i18n.getMessage':
+        return this.handleI18nGetMessage(payload)
+      case 'theme.getCurrent':
+        return getThemeSystem().getActiveSnapshot()
+      case 'declarativeNetRequest.getDynamicRules':
+        return this.dnr.getDynamicRules(payload.extensionId)
+      case 'declarativeNetRequest.updateDynamicRules': {
+        const entry = this.registry.get(payload.extensionId)
+        if (!entry) throw new Error('扩展不在注册表中')
+        return this.dnr.updateDynamicRules(payload.extensionId, entry.path, readRecord(payload.args[0]))
+      }
+      default:
+        return null
+    }
   }
 
   uninstall(extensionId: string): void {
@@ -414,6 +520,32 @@ export class ExtensionSystem {
     }
   }
 
+  private senderToTabInfo(sender: Electron.WebContents): Record<string, unknown> {
+    return {
+      id: sender.id,
+      active: true,
+      highlighted: true,
+      url: sender.getURL(),
+      title: sender.getTitle(),
+      windowId: 1
+    }
+  }
+
+  private handleI18nGetMessage(payload: ChromeApiCallPayload): string {
+    const extensionId = payload.extensionId
+    const entry = extensionId ? this.registry.get(extensionId) : undefined
+    if (!entry) return ''
+    const key = readString(payload.args[0])
+    if (!key) return ''
+    const manifest = readManifestRecord(entry.path)
+    return resolveManifestMessage(
+      entry.path,
+      `__MSG_${key}__`,
+      getLocale(),
+      readString(manifest.default_locale)
+    )
+  }
+
   private async confirmPreparedInstall(unpackedPath: string, sourceLabel: string): Promise<void> {
     const manifest = readInstallManifest(unpackedPath)
     const risk = scorePermissionRisk(manifest)
@@ -448,6 +580,31 @@ function getStringRecord(value: unknown): Record<string, string> {
     if (typeof item === 'string') result[key] = item
   }
   return result
+}
+
+function readString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function readNumber(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+function readRecord(value: unknown): Record<string, unknown> {
+  return isRecord(value) ? value : {}
+}
+
+function readManifestRecord(extensionPath: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(extensionPath, 'manifest.json'), 'utf-8')) as unknown
+    return isRecord(parsed) ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function getLocale(): string {
+  return getUiLanguage(getPreferences().displayLanguage, app.getLocale())
 }
 
 let instance: ExtensionSystem | null = null

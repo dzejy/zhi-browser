@@ -31,6 +31,7 @@ import { setupScriptInjection } from './userscript/injector'
 import { setupInstallInterceptor } from './userscript/install-interceptor'
 import { setupCwsInterceptor } from './extensions/cws-interceptor'
 import { getExtensionSystem } from './extensions'
+import { setupChromeApiBridge } from './extensions/polyfills/chrome-api-bridge'
 import { resourceSniffer } from './sniffer'
 import { clearTabPreview } from './tab-preview'
 import { noteIncognitoTabCreated, noteIncognitoTabClosed } from './incognito'
@@ -348,6 +349,7 @@ export class TabManager {
     this.setupContextMenu(tab)
     setupScriptInjection(view.webContents)
     setupCwsInterceptor(view.webContents)
+    setupChromeApiBridge(view.webContents)
     bindPasswordDetection(view.webContents)
     bindInputAssist(view.webContents)
     setupInstallInterceptor(

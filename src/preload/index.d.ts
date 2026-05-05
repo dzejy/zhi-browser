@@ -334,6 +334,11 @@ export interface PreloadAPI {
   extensionsGetPermissionsDetail(id: string): Promise<ExtensionPermissionDetails | null>
   extensionsCheckUpdates(): Promise<ExtensionUpdateCandidate[]>
   extensionsApplyUpdate(id: string): Promise<ExtensionInfo>
+  extensionsChromeApiCall(payload: {
+    method: string
+    extensionId?: string
+    args?: unknown[]
+  }): Promise<unknown>
   extensionsUninstall(id: string): Promise<{ success: boolean }>
   extensionsEnable(id: string): Promise<{ success: boolean }>
   extensionsDisable(id: string): Promise<{ success: boolean }>

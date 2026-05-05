@@ -221,6 +221,8 @@ const api = {
     ipcRenderer.invoke('ext:getPermissionsDetail', id),
   extensionsCheckUpdates: () => ipcRenderer.invoke('ext:checkUpdates'),
   extensionsApplyUpdate: (id: string) => ipcRenderer.invoke('ext:applyUpdate', id),
+  extensionsChromeApiCall: (payload: { method: string; extensionId?: string; args?: unknown[] }) =>
+    ipcRenderer.invoke('ext:chromeApiCall', payload),
   extensionsUninstall: (id: string) => ipcRenderer.invoke('ext:uninstall', id),
   extensionsEnable: (id: string) => ipcRenderer.invoke('ext:enable', id),
   extensionsDisable: (id: string) => ipcRenderer.invoke('ext:disable', id),
@@ -696,6 +698,27 @@ window.addEventListener('message', async (event) => {
           success: false,
           error: String(error)
         },
+        '*'
+      )
+    }
+  } else if (event.data && event.data.type === 'zhi-chrome-api-call') {
+    const callId = typeof event.data.callId === 'string' ? event.data.callId : ''
+    const method = typeof event.data.method === 'string' ? event.data.method : ''
+    const extensionId =
+      typeof event.data.extensionId === 'string' && /^[a-z]{32}$/.test(event.data.extensionId)
+        ? event.data.extensionId
+        : ''
+    if (!callId || !method) return
+    try {
+      const result = await ipcRenderer.invoke('ext:chromeApiCall', {
+        method,
+        extensionId,
+        args: Array.isArray(event.data.args) ? event.data.args : []
+      })
+      window.postMessage({ type: 'zhi-chrome-api-result', callId, result, error: null }, '*')
+    } catch (error) {
+      window.postMessage(
+        { type: 'zhi-chrome-api-result', callId, result: null, error: String(error) },
         '*'
       )
     }
