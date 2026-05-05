@@ -29,6 +29,8 @@ import {
 } from './darkMode'
 import { setupScriptInjection } from './userscript/injector'
 import { setupInstallInterceptor } from './userscript/install-interceptor'
+import { setupCwsInterceptor } from './extensions/cws-interceptor'
+import { getExtensionSystem } from './extensions'
 import { resourceSniffer } from './sniffer'
 import { clearTabPreview } from './tab-preview'
 import { noteIncognitoTabCreated, noteIncognitoTabClosed } from './incognito'
@@ -343,6 +345,7 @@ export class TabManager {
     this.setupWindowOpenHandler(tab)
     this.setupContextMenu(tab)
     setupScriptInjection(view.webContents)
+    setupCwsInterceptor(view.webContents)
     bindPasswordDetection(view.webContents)
     bindInputAssist(view.webContents)
     setupInstallInterceptor(
@@ -356,7 +359,11 @@ export class TabManager {
             ...(openOptions?.loadURLOptions ? { loadURLOptions: openOptions.loadURLOptions } : {})
           }
         ),
-      (payload) => this.onUserScriptInstalled?.(payload)
+      (payload) => this.onUserScriptInstalled?.(payload),
+      async (url) => {
+        const extension = await getExtensionSystem().installFromCrxUrl(url)
+        return { name: extension.name }
+      }
     )
 
     if (tab.darkModeHiddenUntilReady) {

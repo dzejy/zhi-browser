@@ -214,7 +214,11 @@ const api = {
   // ===== Extensions =====
   extensionsGetAll: () => ipcRenderer.invoke('ext:getAll'),
   extensionsInstallLocal: () => ipcRenderer.invoke('ext:installLocal'),
+  extensionsInstallCrxFile: () => ipcRenderer.invoke('ext:installCrxFile'),
   extensionsInstallWebStore: (urlOrId: string) => ipcRenderer.invoke('ext:installWebStore', urlOrId),
+  extensionsInstallCrxUrl: (url: string) => ipcRenderer.invoke('ext:installCrxUrl', url),
+  extensionsGetPermissionsDetail: (id: string) =>
+    ipcRenderer.invoke('ext:getPermissionsDetail', id),
   extensionsUninstall: (id: string) => ipcRenderer.invoke('ext:uninstall', id),
   extensionsEnable: (id: string) => ipcRenderer.invoke('ext:enable', id),
   extensionsDisable: (id: string) => ipcRenderer.invoke('ext:disable', id),
@@ -658,6 +662,26 @@ window.addEventListener('message', async (event) => {
           scriptId,
           callId,
           result: null,
+          error: String(error)
+        },
+        '*'
+      )
+    }
+  } else if (event.data && event.data.type === 'zhi-cws-install-request') {
+    const extensionId =
+      typeof event.data.extensionId === 'string' && /^[a-z]{32}$/.test(event.data.extensionId)
+        ? event.data.extensionId
+        : ''
+    if (!extensionId) return
+    try {
+      await ipcRenderer.invoke('ext:installWebStore', extensionId)
+      window.postMessage({ type: 'zhi-cws-install-result', extensionId, success: true }, '*')
+    } catch (error) {
+      window.postMessage(
+        {
+          type: 'zhi-cws-install-result',
+          extensionId,
+          success: false,
           error: String(error)
         },
         '*'

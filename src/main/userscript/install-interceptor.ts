@@ -10,12 +10,16 @@ export function setupInstallInterceptor(
   webContents: WebContents,
   getMainWindow: () => BaseWindow | null,
   openInTab?: (url: string, options?: OpenInTabOptions) => void,
-  onInstalled?: (payload: { name: string }) => void
+  onInstalled?: (payload: { name: string }) => void,
+  installCrxUrl?: (url: string) => Promise<{ name: string }>
 ): void {
   webContents.on('will-navigate', async (event, url) => {
     if (isUserScriptUrl(url)) {
       event.preventDefault()
       await handleUserScriptInstall(url, getMainWindow, onInstalled)
+    } else if (isCrxUrl(url) && installCrxUrl) {
+      event.preventDefault()
+      await handleCrxInstall(url, installCrxUrl, onInstalled)
     }
   })
 
@@ -23,6 +27,11 @@ export function setupInstallInterceptor(
     const { url } = details
     if (isUserScriptUrl(url)) {
       handleUserScriptInstall(url, getMainWindow, onInstalled).catch(() => {})
+      return { action: 'deny' }
+    }
+
+    if (isCrxUrl(url) && installCrxUrl) {
+      handleCrxInstall(url, installCrxUrl, onInstalled).catch(() => {})
       return { action: 'deny' }
     }
 
@@ -56,6 +65,28 @@ export function setupInstallInterceptor(
 
 function isUserScriptUrl(url: string): boolean {
   return url.endsWith('.user.js') || url.includes('.user.js?')
+}
+
+function isCrxUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' && parsed.pathname.toLowerCase().endsWith('.crx')
+  } catch {
+    return false
+  }
+}
+
+async function handleCrxInstall(
+  url: string,
+  installCrxUrl: (url: string) => Promise<{ name: string }>,
+  onInstalled?: (payload: { name: string }) => void
+): Promise<void> {
+  try {
+    const extension = await installCrxUrl(url)
+    onInstalled?.({ name: extension.name })
+  } catch (error) {
+    console.error('[Extensions] Install from CRX URL failed:', error)
+  }
 }
 
 async function handleUserScriptInstall(

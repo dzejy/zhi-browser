@@ -49,6 +49,16 @@ export function ExtensionsPage(): React.JSX.Element {
     }
   }
 
+  async function installCrxFile(): Promise<void> {
+    setError('')
+    try {
+      const result = await window.api.extensionsInstallCrxFile()
+      if (result) await loadExtensions()
+    } catch (err) {
+      setError(`安装失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   async function installWebStore(): Promise<void> {
     if (!webStoreInput.trim()) return
     setInstalling(true)
@@ -104,7 +114,10 @@ export function ExtensionsPage(): React.JSX.Element {
           <h1>扩展程序</h1>
           <p>{extensions.length} 个已安装，底层由 Chromium 扩展加载器接管。</p>
         </div>
-        <button className="ext-primary-btn" onClick={() => installLocal().catch(() => undefined)}>加载已解压的扩展</button>
+        <div className="ext-header-actions">
+          <button className="ext-secondary-btn" onClick={() => installCrxFile().catch(() => undefined)}>安装 CRX 文件</button>
+          <button className="ext-primary-btn" onClick={() => installLocal().catch(() => undefined)}>加载已解压的扩展</button>
+        </div>
       </header>
 
       <section className="ext-install-bar">

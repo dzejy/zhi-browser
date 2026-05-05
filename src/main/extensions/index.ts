@@ -4,9 +4,12 @@ import { session } from 'electron'
 import { ExtensionInstaller } from './installer'
 import { ExtensionRegistry } from './registry'
 import { registerExtensionIpcHandlers } from './ipc-handlers'
+import { getPermissionDetails, readInstallManifest, scorePermissionRisk } from './crx-validator'
+import { confirmExtensionInstall } from './permission-prompt'
 import { DeclarativeNetRequestPolyfill } from './polyfills/declarative-net-request'
 import { ServiceWorkerKeepalive } from './polyfills/sw-keepalive'
 import type { ElectronExtension, ExtensionInfo, RegistryEntry } from './types'
+import type { PermissionDetails } from './crx-validator'
 
 export class ExtensionSystem {
   private registry: ExtensionRegistry
@@ -68,6 +71,7 @@ export class ExtensionSystem {
 
     const crxPath = await this.installer.downloadCrx(extensionId)
     const unpackedPath = await this.installer.unpackCrx(crxPath, extensionId)
+    await this.confirmPreparedInstall(unpackedPath, 'Chrome Web Store')
     const ext = (await this.ses.extensions.loadExtension(unpackedPath, {
       allowFileAccess: true
     })) as ElectronExtension
@@ -82,6 +86,63 @@ export class ExtensionSystem {
     })
 
     return this.toExtensionInfo(ext)
+  }
+
+  async installFromCrxFile(filePath: string): Promise<ExtensionInfo> {
+    const crxPath = this.installer.getLocalCrxPath(filePath)
+    const unpackedPath = await this.installer.unpackCrx(
+      crxPath,
+      `crx-${Date.now().toString(36)}`,
+      false
+    )
+    await this.confirmPreparedInstall(unpackedPath, 'CRX 文件')
+    const ext = (await this.ses.extensions.loadExtension(unpackedPath, {
+      allowFileAccess: true
+    })) as ElectronExtension
+    this.registerRuntimePolyfills(ext)
+
+    this.registry.add({
+      id: ext.id,
+      path: unpackedPath,
+      enabled: true,
+      installedAt: Date.now(),
+      source: 'crx'
+    })
+
+    return this.toExtensionInfo(ext)
+  }
+
+  async installFromCrxUrl(url: string): Promise<ExtensionInfo> {
+    const crxPath = await this.installer.downloadCrxFromUrl(url)
+    const unpackedPath = await this.installer.unpackCrx(
+      crxPath,
+      `crx-${Date.now().toString(36)}`
+    )
+    await this.confirmPreparedInstall(unpackedPath, 'CRX 直链')
+    const ext = (await this.ses.extensions.loadExtension(unpackedPath, {
+      allowFileAccess: true
+    })) as ElectronExtension
+    this.registerRuntimePolyfills(ext)
+
+    this.registry.add({
+      id: ext.id,
+      path: unpackedPath,
+      enabled: true,
+      installedAt: Date.now(),
+      source: 'crx'
+    })
+
+    return this.toExtensionInfo(ext)
+  }
+
+  getPermissionsDetail(extensionId: string): PermissionDetails | null {
+    const entry = this.registry.get(extensionId)
+    const loaded = (this.ses.extensions.getAllExtensions() as ElectronExtension[]).find(
+      (extension) => extension.id === extensionId
+    )
+    const extensionPath = loaded?.path || entry?.path
+    if (!extensionPath) return null
+    return getPermissionDetails(extensionPath)
   }
 
   uninstall(extensionId: string): void {
@@ -251,6 +312,16 @@ export class ExtensionSystem {
   private unregisterRuntimePolyfills(extensionId: string): void {
     this.dnr.unregisterExtension(extensionId)
     this.swKeepalive.unregisterExtension(extensionId)
+  }
+
+  private async confirmPreparedInstall(unpackedPath: string, sourceLabel: string): Promise<void> {
+    const manifest = readInstallManifest(unpackedPath)
+    const risk = scorePermissionRisk(manifest)
+    const accepted = await confirmExtensionInstall({ manifest, risk, sourceLabel })
+    if (!accepted) {
+      fs.rmSync(unpackedPath, { recursive: true, force: true })
+      throw new Error('用户取消安装')
+    }
   }
 }
 

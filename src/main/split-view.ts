@@ -3,6 +3,8 @@ import { join } from 'path'
 import { classifyInput } from './navigation'
 import { setupScriptInjection } from './userscript/injector'
 import { setupInstallInterceptor } from './userscript/install-interceptor'
+import { setupCwsInterceptor } from './extensions/cws-interceptor'
+import { getExtensionSystem } from './extensions'
 
 let splitMode = false
 let rightView: WebContentsView | null = null
@@ -44,7 +46,17 @@ export function registerSplitViewHandlers(
           }
         })
         setupScriptInjection(rightView.webContents)
-        setupInstallInterceptor(rightView.webContents, getMainWindow, openInTab)
+        setupCwsInterceptor(rightView.webContents)
+        setupInstallInterceptor(
+          rightView.webContents,
+          getMainWindow,
+          openInTab,
+          undefined,
+          async (targetUrl) => {
+            const extension = await getExtensionSystem().installFromCrxUrl(targetUrl)
+            return { name: extension.name }
+          }
+        )
         mainWindow.contentView.addChildView(rightView)
       }
 

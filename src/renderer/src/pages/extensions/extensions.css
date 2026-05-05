@@ -48,6 +48,12 @@
   font-size: 12px;
 }
 
+.ext-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .ext-eyebrow {
   display: block;
   margin-bottom: 5px;
@@ -283,7 +289,7 @@
 .ext-card-title-row span,
 .ext-tags span {
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--page-radius-sm);
   background: color-mix(in srgb, var(--page-accent) 13%, transparent);
   color: var(--page-text-secondary);
   font-size: 12px;
@@ -411,6 +417,23 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.ext-risk {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--page-border);
+  border-radius: var(--page-radius-md);
+  background: color-mix(in srgb, var(--page-bg-tertiary) 88%, var(--page-accent));
+  color: var(--page-text-primary);
+}
+
+.ext-risk-high {
+  border-color: color-mix(in srgb, var(--page-danger) 35%, transparent);
 }
 
 .ext-detail-actions {

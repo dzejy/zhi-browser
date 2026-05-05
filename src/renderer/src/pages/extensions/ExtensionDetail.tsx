@@ -1,4 +1,15 @@
+import { useEffect, useState } from 'react'
 import type { ExtensionInfo } from './ExtensionCard'
+
+interface ExtensionPermissionDetails {
+  risk: {
+    level: 'low' | 'medium' | 'high'
+    score: number
+    warnings: string[]
+  }
+  optionalPermissions: string[]
+  optionalHostPermissions: string[]
+}
 
 interface ExtensionDetailProps {
   extension: ExtensionInfo
@@ -14,6 +25,23 @@ function getSourceLabel(source: ExtensionInfo['source']): string {
 }
 
 export function ExtensionDetail({ extension, onClose, onReload, onUninstall }: ExtensionDetailProps): React.JSX.Element {
+  const [permissionDetails, setPermissionDetails] = useState<ExtensionPermissionDetails | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    window.api
+      .extensionsGetPermissionsDetail(extension.id)
+      .then((details) => {
+        if (!cancelled) setPermissionDetails(details)
+      })
+      .catch(() => {
+        if (!cancelled) setPermissionDetails(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [extension.id])
+
   return (
     <aside className="ext-detail">
       <div className="ext-detail-top">
@@ -56,6 +84,21 @@ export function ExtensionDetail({ extension, onClose, onReload, onUninstall }: E
           <div className="ext-tags">
             {extension.hostPermissions.map((permission) => <span key={permission}>{permission}</span>)}
           </div>
+        </section>
+      )}
+
+      {permissionDetails && (
+        <section className="ext-detail-section">
+          <h3>权限风险</h3>
+          <div className={`ext-risk ext-risk-${permissionDetails.risk.level}`}>
+            <strong>{permissionDetails.risk.level.toUpperCase()}</strong>
+            <span>评分 {permissionDetails.risk.score}</span>
+          </div>
+          {permissionDetails.risk.warnings.length > 0 && (
+            <div className="ext-tags">
+              {permissionDetails.risk.warnings.map((warning) => <span key={warning}>{warning}</span>)}
+            </div>
+          )}
         </section>
       )}
 

@@ -4,6 +4,12 @@ import { app, net } from 'electron'
 import AdmZip from 'adm-zip'
 
 const EXTENSIONS_DIR = path.join(app.getPath('userData'), 'extensions')
+const CRX_MAX_BYTES = 200 * 1024 * 1024
+const TRUSTED_CRX_HOSTS = new Set([
+  'clients2.google.com',
+  'chrome.google.com',
+  'chromewebstore.google.com'
+])
 
 export class ExtensionInstaller {
   constructor() {
@@ -29,14 +35,29 @@ export class ExtensionInstaller {
   }
 
   async downloadCrx(extensionId: string): Promise<string> {
-    const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=120.0&acceptformat=crx2,crx3&x=id%3D${extensionId}%26uc`
+    const prodVersion = process.versions.chrome || '120.0'
+    const crxUrl = `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${prodVersion}&acceptformat=crx2,crx3&x=id%3D${extensionId}%26uc`
     const crxPath = path.join(EXTENSIONS_DIR, `${extensionId}.crx`)
     const buffer = await this.downloadBuffer(crxUrl, 0)
     fs.writeFileSync(crxPath, buffer)
     return crxPath
   }
 
-  async unpackCrx(crxPath: string, extensionId: string): Promise<string> {
+  async downloadCrxFromUrl(url: string): Promise<string> {
+    const parsed = new URL(url)
+    if (!TRUSTED_CRX_HOSTS.has(parsed.hostname)) {
+      throw new Error('CRX 直链来源不在 Zhi 信任列表中')
+    }
+    if (!parsed.pathname.toLowerCase().endsWith('.crx')) {
+      throw new Error('链接不是 CRX 文件')
+    }
+    const crxPath = path.join(EXTENSIONS_DIR, `direct-${Date.now().toString(36)}.crx`)
+    const buffer = await this.downloadBuffer(url, 0)
+    fs.writeFileSync(crxPath, buffer)
+    return crxPath
+  }
+
+  async unpackCrx(crxPath: string, extensionId: string, removeSource = true): Promise<string> {
     const outputDir = path.join(EXTENSIONS_DIR, extensionId)
 
     if (fs.existsSync(outputDir)) {
@@ -69,12 +90,20 @@ export class ExtensionInstaller {
     const zip = new AdmZip(zipPath)
     zip.extractAllTo(outputDir, true)
 
-    fs.rmSync(crxPath, { force: true })
+    if (removeSource) {
+      fs.rmSync(crxPath, { force: true })
+    }
     fs.rmSync(zipPath, { force: true })
     return outputDir
   }
 
   getLocalExtensionPath(sourcePath: string): string {
+    return sourcePath
+  }
+
+  getLocalCrxPath(sourcePath: string): string {
+    const ext = path.extname(sourcePath).toLowerCase()
+    if (ext !== '.crx') throw new Error('请选择 .crx 文件')
     return sourcePath
   }
 
@@ -102,7 +131,16 @@ export class ExtensionInstaller {
         }
 
         const chunks: Buffer[] = []
-        response.on('data', (chunk: Buffer) => chunks.push(chunk))
+        let received = 0
+        response.on('data', (chunk: Buffer) => {
+          received += chunk.length
+          if (received > CRX_MAX_BYTES) {
+            request.abort()
+            reject(new Error('CRX 文件超过大小限制'))
+            return
+          }
+          chunks.push(chunk)
+        })
         response.on('end', () => resolve(Buffer.concat(chunks)))
       })
       request.on('error', reject)

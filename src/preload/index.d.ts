@@ -80,6 +80,23 @@ interface ExtensionInfo {
   source: 'local' | 'crx' | 'webstore'
 }
 
+interface ExtensionPermissionDetails {
+  manifestVersion: number
+  name: string
+  version: string
+  description: string
+  permissions: string[]
+  hostPermissions: string[]
+  optionalPermissions: string[]
+  optionalHostPermissions: string[]
+  hasTheme: boolean
+  risk: {
+    level: 'low' | 'medium' | 'high'
+    score: number
+    warnings: string[]
+  }
+}
+
 type BuiltinDownloadTask = Record<string, unknown>
 type DownloadProgress = Record<string, unknown>
 
@@ -280,7 +297,10 @@ export interface PreloadAPI {
   // Extensions
   extensionsGetAll(): Promise<ExtensionInfo[]>
   extensionsInstallLocal(): Promise<ExtensionInfo | null>
+  extensionsInstallCrxFile(): Promise<ExtensionInfo | null>
   extensionsInstallWebStore(urlOrId: string): Promise<ExtensionInfo>
+  extensionsInstallCrxUrl(url: string): Promise<ExtensionInfo>
+  extensionsGetPermissionsDetail(id: string): Promise<ExtensionPermissionDetails | null>
   extensionsUninstall(id: string): Promise<{ success: boolean }>
   extensionsEnable(id: string): Promise<{ success: boolean }>
   extensionsDisable(id: string): Promise<{ success: boolean }>
