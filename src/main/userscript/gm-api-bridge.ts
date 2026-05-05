@@ -7,7 +7,8 @@ export function generateGMApiScript(
     description: string
     author: string
     namespace: string
-  }
+  },
+  resources: Record<string, { text: string; dataUrl: string }> = {}
 ): string {
   const grants = new Set(meta.grant)
   const hasNone = grants.has('none') || grants.size === 0
@@ -62,12 +63,34 @@ export function generateGMApiScript(
     scriptHandler: 'Zhi Browser',
     version: '1.0.0'
   };
+  const __resources = ${JSON.stringify(resources)};
 
   function GM_addStyle(css) {
     const style = document.createElement('style');
     style.textContent = css;
     (document.head || document.documentElement).appendChild(style);
     return style;
+  }
+
+  function GM_addElement(parentOrTag, tagOrAttributes, maybeAttributes) {
+    const parent = typeof parentOrTag === 'string' ? document.body : parentOrTag;
+    const tag = typeof parentOrTag === 'string' ? parentOrTag : tagOrAttributes;
+    const attrs = (typeof parentOrTag === 'string' ? tagOrAttributes : maybeAttributes) || {};
+    const element = document.createElement(tag || 'div');
+    Object.keys(attrs).forEach((key) => {
+      if (key === 'textContent') element.textContent = attrs[key];
+      else element.setAttribute(key, String(attrs[key]));
+    });
+    (parent || document.body || document.documentElement).appendChild(element);
+    return element;
+  }
+
+  function GM_getResourceText(name) {
+    return (__resources[name] && __resources[name].text) || '';
+  }
+
+  function GM_getResourceURL(name) {
+    return (__resources[name] && __resources[name].dataUrl) || '';
   }
 
   async function GM_getValue(key, defaultValue) {
@@ -103,7 +126,22 @@ export function generateGMApiScript(
       if (details.onerror) details.onerror({ error: error.message });
     });
 
-    return { abort: () => {} };
+    return { abort: () => { __sendGM('abortRequest', {}).catch(() => {}); } };
+  }
+
+  function GM_download(detailsOrUrl, filename) {
+    const details = typeof detailsOrUrl === 'string'
+      ? { url: detailsOrUrl, name: filename || '' }
+      : (detailsOrUrl || {});
+    __sendGM('download', { url: details.url, name: details.name || details.filename || '' })
+      .then(() => { if (details.onload) details.onload(); })
+      .catch((error) => { if (details.onerror) details.onerror({ error: error.message }); });
+  }
+
+  function GM_cookie(action, details, callback) {
+    const promise = __sendGM('cookie', { action, details: details || {} });
+    if (callback) promise.then(callback).catch(() => callback(null));
+    return promise;
   }
 
   function GM_notification(textOrDetails, title, image, onclick) {
@@ -155,6 +193,11 @@ export function generateGMApiScript(
     openInTab: GM_openInTab,
     registerMenuCommand: GM_registerMenuCommand,
     addStyle: GM_addStyle,
+    addElement: GM_addElement,
+    getResourceText: GM_getResourceText,
+    getResourceUrl: GM_getResourceURL,
+    download: GM_download,
+    cookie: GM_cookie,
     log: GM_log
   };
 
@@ -169,6 +212,11 @@ export function generateGMApiScript(
   window.GM_deleteValue = GM_deleteValue;
   window.GM_listValues = GM_listValues;
   window.GM_xmlhttpRequest = GM_xmlhttpRequest;
+  window.GM_download = GM_download;
+  window.GM_cookie = GM_cookie;
+  window.GM_addElement = GM_addElement;
+  window.GM_getResourceText = GM_getResourceText;
+  window.GM_getResourceURL = GM_getResourceURL;
   window.GM_notification = GM_notification;
   window.GM_setClipboard = GM_setClipboard;
   window.GM_openInTab = GM_openInTab;

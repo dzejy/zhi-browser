@@ -1,6 +1,6 @@
 import { WebContents } from 'electron'
 import { UserScript } from './metadata-parser'
-import { getAllScripts } from './store'
+import { getAllScripts, getCachedRequireCode, getCachedResources } from './store'
 import { shouldInjectScript } from './url-match'
 import { generateGMApiScript } from './gm-api-bridge'
 
@@ -43,20 +43,26 @@ function injectScriptsForTiming(
 function injectSingleScript(webContents: WebContents, script: UserScript): void {
   try {
     if (webContents.isDestroyed()) return
-    const gmApi = generateGMApiScript(script.id, script.meta)
-    webContents.executeJavaScript(gmApi, true).catch(() => {})
+    const resources = getCachedResources(script)
+    const requireCode = getCachedRequireCode(script).join('\n;\n')
+    const gmApi = generateGMApiScript(script.id, script.meta, resources)
 
     const wrappedCode = `
 (function() {
   'use strict';
   try {
+    ${requireCode}
     ${script.code}
   } catch(e) {
     console.error('[Zhi UserScript Error] ${script.meta.name}:', e);
   }
 })();
 `
-    webContents.executeJavaScript(wrappedCode, true).catch((err) => {
+    const isolatedSources: Electron.WebSource[] = [
+      { code: gmApi, url: `zhi-userscript://${script.id}/gm-api.js` },
+      { code: wrappedCode, url: `zhi-userscript://${script.id}/script.user.js` }
+    ]
+    webContents.executeJavaScriptInIsolatedWorld(999, isolatedSources, true).catch((err) => {
       console.error(`[UserScript] Failed to inject "${script.meta.name}":`, err.message)
     })
   } catch (err) {

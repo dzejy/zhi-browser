@@ -1,15 +1,21 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { app } from 'electron'
+import * as crypto from 'crypto'
+import { app, net } from 'electron'
 import { UserScript, parseMetadata, generateScriptId } from './metadata-parser'
 
 const SCRIPTS_DIR = path.join(app.getPath('userData'), 'userscripts')
 const SCRIPTS_CONFIG = path.join(SCRIPTS_DIR, 'scripts.json')
+const LIBS_DIR = path.join(SCRIPTS_DIR, '_libs')
+const RESOURCES_DIR = path.join(SCRIPTS_DIR, '_resources')
+const ASSET_MAX_BYTES = 5 * 1024 * 1024
 
 function ensureDir(): void {
   if (!fs.existsSync(SCRIPTS_DIR)) {
     fs.mkdirSync(SCRIPTS_DIR, { recursive: true })
   }
+  if (!fs.existsSync(LIBS_DIR)) fs.mkdirSync(LIBS_DIR, { recursive: true })
+  if (!fs.existsSync(RESOURCES_DIR)) fs.mkdirSync(RESOURCES_DIR, { recursive: true })
 }
 
 function loadConfig(): Record<string, { enabled: boolean; installTime: number; updateTime: number }> {
@@ -90,6 +96,45 @@ export function installScript(code: string): UserScript {
   return { id, meta, code, enabled: true, installTime: config[id].installTime, updateTime: now }
 }
 
+export async function cacheExternalAssets(script: UserScript): Promise<void> {
+  ensureDir()
+  await Promise.all([
+    ...script.meta.require.map((url) => cacheUrl(url, LIBS_DIR, '.js')),
+    ...Object.values(script.meta.resource).map((url) => cacheUrl(url, RESOURCES_DIR, '.bin'))
+  ])
+}
+
+export function getCachedRequireCode(script: UserScript): string[] {
+  ensureDir()
+  return script.meta.require.flatMap((url) => {
+    const filePath = path.join(LIBS_DIR, `${hashUrl(url)}.js`)
+    try {
+      return fs.existsSync(filePath) ? [fs.readFileSync(filePath, 'utf-8')] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+export function getCachedResources(script: UserScript): Record<string, { text: string; dataUrl: string }> {
+  ensureDir()
+  const resources: Record<string, { text: string; dataUrl: string }> = {}
+  for (const [name, url] of Object.entries(script.meta.resource)) {
+    const filePath = path.join(RESOURCES_DIR, `${hashUrl(url)}.bin`)
+    try {
+      if (!fs.existsSync(filePath)) continue
+      const buffer = fs.readFileSync(filePath)
+      resources[name] = {
+        text: buffer.toString('utf-8'),
+        dataUrl: `data:application/octet-stream;base64,${buffer.toString('base64')}`
+      }
+    } catch {
+      /* skip broken cache entries */
+    }
+  }
+  return resources
+}
+
 export function removeScript(id: string): void {
   const filePath = path.join(SCRIPTS_DIR, `${id}.user.js`)
   if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
@@ -137,4 +182,19 @@ export function deleteScriptStorage(scriptId: string, key: string): void {
 
 export function listScriptStorageKeys(scriptId: string): string[] {
   return Object.keys(getScriptStorage(scriptId))
+}
+
+async function cacheUrl(url: string, targetDir: string, extension: string): Promise<void> {
+  if (!/^https?:\/\//i.test(url)) return
+  const targetPath = path.join(targetDir, `${hashUrl(url)}${extension}`)
+  if (fs.existsSync(targetPath)) return
+  const response = await net.fetch(url)
+  if (!response.ok) throw new Error(`资源下载失败：${response.status}`)
+  const buffer = Buffer.from(await response.arrayBuffer())
+  if (buffer.length > ASSET_MAX_BYTES) throw new Error('用户脚本外部资源超过大小限制')
+  fs.writeFileSync(targetPath, buffer)
+}
+
+function hashUrl(url: string): string {
+  return crypto.createHash('sha256').update(url).digest('hex')
 }

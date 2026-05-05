@@ -1,6 +1,6 @@
 import { BaseWindow, WebContents, dialog, net } from 'electron'
 import { parseMetadata } from './metadata-parser'
-import { installScript } from './store'
+import { cacheExternalAssets, installScript } from './store'
 
 export interface OpenInTabOptions {
   loadURLOptions?: Electron.LoadURLOptions
@@ -125,7 +125,10 @@ async function handleUserScriptInstall(
       : await dialog.showMessageBox(options)
 
     if (result.response === 0) {
-      installScript(code)
+      const script = installScript(code)
+      await cacheExternalAssets(script).catch((error) => {
+        console.warn('[UserScript] Cache external assets failed:', error)
+      })
       onInstalled?.({ name: meta.name })
     }
   } catch (error) {

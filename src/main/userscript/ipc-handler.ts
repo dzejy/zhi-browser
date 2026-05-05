@@ -1,4 +1,4 @@
-import { ipcMain, Notification, clipboard, net } from 'electron'
+import { ipcMain, Notification, clipboard, net, session } from 'electron'
 import {
   getAllScripts,
   getScript,
@@ -8,13 +8,18 @@ import {
   getScriptStorage,
   setScriptStorage,
   deleteScriptStorage,
-  listScriptStorageKeys
+  listScriptStorageKeys,
+  cacheExternalAssets
 } from './store'
 import { parseMetadata } from './metadata-parser'
 
 type GMCallArgs = Record<string, unknown>
 
+let autoUpdateTimer: ReturnType<typeof setInterval> | null = null
+
 export function registerUserScriptIPC(openInTab: (url: string, active: boolean) => void): void {
+  startUserScriptAutoUpdate()
+
   ipcMain.handle('userscript:get-all', () => {
     try {
       const scripts = getAllScripts()
@@ -39,9 +44,12 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
     }
   })
 
-  ipcMain.handle('userscript:install', (_event, code: string) => {
+  ipcMain.handle('userscript:install', async (_event, code: string) => {
     try {
       const script = installScript(code)
+      await cacheExternalAssets(script).catch((error) => {
+        console.warn('[UserScript] Cache external assets failed:', error)
+      })
       return { id: script.id, meta: script.meta, enabled: script.enabled }
     } catch (error) {
       return { error: String(error) }
@@ -57,6 +65,9 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
         return { success: false, error: '无效的用户脚本文件' }
       }
       const script = installScript(code)
+      await cacheExternalAssets(script).catch((error) => {
+        console.warn('[UserScript] Cache external assets failed:', error)
+      })
       return { success: true, id: script.id, meta: script.meta }
     } catch (error) {
       return { success: false, error: String(error) }
@@ -92,7 +103,10 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
       const code = await response.text()
       const newMeta = parseMetadata(code)
       if (newMeta.version !== script.meta.version) {
-        installScript(code)
+        const updated = installScript(code)
+        await cacheExternalAssets(updated).catch((error) => {
+          console.warn('[UserScript] Cache external assets failed:', error)
+        })
         return { success: true, newVersion: newMeta.version }
       }
       return { success: false, error: '已是最新版本' }
@@ -148,6 +162,44 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
             finalUrl: response.url
           }
         }
+        case 'download': {
+          const url = typeof args.url === 'string' ? args.url : ''
+          if (!url) return false
+          // Electron's session download manager handles save location and progress.
+          openInTab(url, false)
+          return true
+        }
+        case 'cookie': {
+          const action = typeof args.action === 'string' ? args.action : 'list'
+          const details =
+            args.details && typeof args.details === 'object'
+              ? (args.details as Record<string, unknown>)
+              : {}
+          if (action === 'list' || action === 'get') {
+            return session.defaultSession.cookies.get({
+              url: typeof details.url === 'string' ? details.url : undefined,
+              name: typeof details.name === 'string' ? details.name : undefined
+            })
+          }
+          if (action === 'set' && typeof details.url === 'string' && typeof details.name === 'string') {
+            await session.defaultSession.cookies.set({
+              url: details.url,
+              name: details.name,
+              value: typeof details.value === 'string' ? details.value : '',
+              domain: typeof details.domain === 'string' ? details.domain : undefined,
+              path: typeof details.path === 'string' ? details.path : undefined
+            })
+            return true
+          }
+          if (action === 'delete' && typeof details.url === 'string' && typeof details.name === 'string') {
+            await session.defaultSession.cookies.remove(details.url, details.name)
+            return true
+          }
+          return null
+        }
+        case 'abortRequest': {
+          return true
+        }
         case 'notification': {
           const notification = new Notification({
             title: typeof args.title === 'string' ? args.title : 'Zhi Browser',
@@ -181,4 +233,32 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
       throw new Error(`GM API failed: ${String(error)}`)
     }
   })
+}
+
+function startUserScriptAutoUpdate(): void {
+  if (autoUpdateTimer) return
+  autoUpdateTimer = setInterval(() => {
+    runUserScriptAutoUpdate().catch((error) => {
+      console.warn('[UserScript] Auto update failed:', error)
+    })
+  }, 12 * 60 * 60 * 1000)
+}
+
+async function runUserScriptAutoUpdate(): Promise<void> {
+  for (const script of getAllScripts()) {
+    const url = script.meta.updateURL || script.meta.downloadURL
+    if (!url || !/^https?:\/\//i.test(url)) continue
+    try {
+      const response = await net.fetch(url)
+      if (!response.ok) continue
+      const code = await response.text()
+      const newMeta = parseMetadata(code)
+      if (newMeta.version && newMeta.version !== script.meta.version) {
+        const updated = installScript(code)
+        await cacheExternalAssets(updated).catch(() => {})
+      }
+    } catch {
+      /* ignore one script update failure */
+    }
+  }
 }
