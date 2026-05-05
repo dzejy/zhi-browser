@@ -6,6 +6,11 @@ import { ExtensionRegistry } from './registry'
 import { registerExtensionIpcHandlers } from './ipc-handlers'
 import { getPermissionDetails, readInstallManifest, scorePermissionRisk } from './crx-validator'
 import { confirmExtensionInstall } from './permission-prompt'
+import {
+  checkWebStoreUpdate,
+  diffPermissions,
+  type ExtensionUpdateCandidate
+} from './updater'
 import { DeclarativeNetRequestPolyfill } from './polyfills/declarative-net-request'
 import { ServiceWorkerKeepalive } from './polyfills/sw-keepalive'
 import type { ElectronExtension, ExtensionInfo, RegistryEntry } from './types'
@@ -17,6 +22,7 @@ export class ExtensionSystem {
   private dnr: DeclarativeNetRequestPolyfill
   private swKeepalive: ServiceWorkerKeepalive
   private ses: Electron.Session
+  private updateTimer: ReturnType<typeof setInterval> | null = null
 
   constructor() {
     this.registry = new ExtensionRegistry()
@@ -39,6 +45,7 @@ export class ExtensionSystem {
 
     await this.loadRegisteredExtensions()
     registerExtensionIpcHandlers(this)
+    this.startAutoUpdates()
 
     console.log(
       `[Extensions] System initialized. ${this.ses.extensions.getAllExtensions().length} extensions loaded.`
@@ -145,6 +152,66 @@ export class ExtensionSystem {
     return getPermissionDetails(extensionPath)
   }
 
+  async checkUpdates(): Promise<ExtensionUpdateCandidate[]> {
+    const candidates: ExtensionUpdateCandidate[] = []
+    for (const entry of this.registry.getAll()) {
+      const version = this.getEntryVersion(entry)
+      const candidate = await checkWebStoreUpdate(entry, version)
+      if (candidate) candidates.push(candidate)
+    }
+    return candidates
+  }
+
+  async applyUpdate(extensionId: string): Promise<ExtensionInfo> {
+    const entry = this.registry.get(extensionId)
+    if (!entry) throw new Error('扩展不在注册表中')
+    if (entry.source !== 'webstore') throw new Error('只有 Chrome Web Store 扩展支持自动更新')
+
+    const oldManifest = readInstallManifest(entry.path)
+    const crxPath = await this.installer.downloadCrx(extensionId)
+    const updatePath = await this.installer.unpackCrx(
+      crxPath,
+      `${extensionId}-update-${Date.now().toString(36)}`
+    )
+    const newManifest = readInstallManifest(updatePath)
+    const added = diffPermissions(
+      oldManifest.permissions,
+      oldManifest.hostPermissions,
+      newManifest.permissions,
+      newManifest.hostPermissions
+    )
+    if (added.permissions.length || added.hostPermissions.length) {
+      const accepted = await confirmExtensionInstall({
+        manifest: newManifest,
+        risk: scorePermissionRisk(newManifest),
+        sourceLabel: '扩展更新权限变更'
+      })
+      if (!accepted) {
+        fs.rmSync(updatePath, { recursive: true, force: true })
+        throw new Error('用户拒绝权限变更')
+      }
+    }
+
+    this.unregisterRuntimePolyfills(extensionId)
+    this.removeLoadedExtension(extensionId)
+    const ext = (await this.ses.extensions.loadExtension(updatePath, {
+      allowFileAccess: true
+    })) as ElectronExtension
+    this.registerRuntimePolyfills(ext)
+    this.registry.add({
+      ...entry,
+      id: ext.id,
+      path: updatePath,
+      enabled: true
+    })
+    const oldPath = path.resolve(entry.path)
+    const extensionsRoot = path.resolve(this.installer.getExtensionsDir())
+    if (entry.path !== updatePath && oldPath.startsWith(extensionsRoot)) {
+      fs.rmSync(entry.path, { recursive: true, force: true })
+    }
+    return this.toExtensionInfo(ext, this.registry.get(ext.id))
+  }
+
   uninstall(extensionId: string): void {
     this.unregisterRuntimePolyfills(extensionId)
     this.removeLoadedExtension(extensionId)
@@ -210,6 +277,7 @@ export class ExtensionSystem {
   }
 
   destroy(): void {
+    if (this.updateTimer) clearInterval(this.updateTimer)
     this.swKeepalive.destroy()
   }
 
@@ -312,6 +380,38 @@ export class ExtensionSystem {
   private unregisterRuntimePolyfills(extensionId: string): void {
     this.dnr.unregisterExtension(extensionId)
     this.swKeepalive.unregisterExtension(extensionId)
+  }
+
+  private startAutoUpdates(): void {
+    if (this.updateTimer) return
+    this.updateTimer = setInterval(() => {
+      this.runSilentUpdatePass().catch((error) => {
+        console.warn('[Extensions] Auto update pass failed:', error)
+      })
+    }, 12 * 60 * 60 * 1000)
+  }
+
+  private async runSilentUpdatePass(): Promise<void> {
+    const candidates = await this.checkUpdates()
+    for (const candidate of candidates) {
+      try {
+        await this.applyUpdate(candidate.id)
+      } catch (error) {
+        console.warn(`[Extensions] Skipped update for ${candidate.id}:`, error)
+      }
+    }
+  }
+
+  private getEntryVersion(entry: RegistryEntry): string {
+    const loaded = (this.ses.extensions.getAllExtensions() as ElectronExtension[]).find(
+      (extension) => extension.id === entry.id
+    )
+    if (loaded?.version) return loaded.version
+    try {
+      return readInstallManifest(entry.path).version
+    } catch {
+      return '0.0.0'
+    }
   }
 
   private async confirmPreparedInstall(unpackedPath: string, sourceLabel: string): Promise<void> {

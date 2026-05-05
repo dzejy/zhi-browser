@@ -5,6 +5,11 @@ import './extensions.css'
 import './extensions.elegant.css'
 
 type ExtensionFilter = 'all' | 'enabled' | 'disabled'
+interface ExtensionUpdateCandidate {
+  id: string
+  currentVersion: string
+  availableVersion: string
+}
 
 export function ExtensionsPage(): React.JSX.Element {
   const [extensions, setExtensions] = useState<ExtensionInfo[]>([])
@@ -13,6 +18,8 @@ export function ExtensionsPage(): React.JSX.Element {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [webStoreInput, setWebStoreInput] = useState('')
   const [installing, setInstalling] = useState(false)
+  const [checkingUpdates, setCheckingUpdates] = useState(false)
+  const [updates, setUpdates] = useState<ExtensionUpdateCandidate[]>([])
   const [error, setError] = useState('')
 
   const loadExtensions = useCallback(async () => {
@@ -106,6 +113,30 @@ export function ExtensionsPage(): React.JSX.Element {
     }
   }
 
+  async function checkUpdates(): Promise<void> {
+    setCheckingUpdates(true)
+    setError('')
+    try {
+      const result = await window.api.extensionsCheckUpdates()
+      setUpdates(result || [])
+    } catch (err) {
+      setError(`检查失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setCheckingUpdates(false)
+    }
+  }
+
+  async function applyUpdate(id: string): Promise<void> {
+    setError('')
+    try {
+      await window.api.extensionsApplyUpdate(id)
+      setUpdates((current) => current.filter((item) => item.id !== id))
+      await loadExtensions()
+    } catch (err) {
+      setError(`更新失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
   return (
     <div className="ext-page">
       <header className="ext-header">
@@ -115,6 +146,7 @@ export function ExtensionsPage(): React.JSX.Element {
           <p>{extensions.length} 个已安装，底层由 Chromium 扩展加载器接管。</p>
         </div>
         <div className="ext-header-actions">
+          <button className="ext-secondary-btn" disabled={checkingUpdates} onClick={() => checkUpdates().catch(() => undefined)}>{checkingUpdates ? '检查中...' : '检查更新'}</button>
           <button className="ext-secondary-btn" onClick={() => installCrxFile().catch(() => undefined)}>安装 CRX 文件</button>
           <button className="ext-primary-btn" onClick={() => installLocal().catch(() => undefined)}>加载已解压的扩展</button>
         </div>
@@ -142,6 +174,17 @@ export function ExtensionsPage(): React.JSX.Element {
           <span>{error}</span>
           <button onClick={() => setError('')}>×</button>
         </div>
+      )}
+
+      {updates.length > 0 && (
+        <section className="ext-updates">
+          {updates.map((update) => (
+            <div key={update.id}>
+              <span>{update.id}：{update.currentVersion} → {update.availableVersion}</span>
+              <button onClick={() => applyUpdate(update.id).catch(() => undefined)}>更新</button>
+            </div>
+          ))}
+        </section>
       )}
 
       <nav className="ext-filters">

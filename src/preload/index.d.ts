@@ -97,6 +97,13 @@ interface ExtensionPermissionDetails {
   }
 }
 
+interface ExtensionUpdateCandidate {
+  id: string
+  currentVersion: string
+  availableVersion: string
+  codebase: string
+}
+
 interface ThemeSnapshot {
   id: string
   name: string
@@ -325,6 +332,8 @@ export interface PreloadAPI {
   extensionsInstallWebStore(urlOrId: string): Promise<ExtensionInfo>
   extensionsInstallCrxUrl(url: string): Promise<ExtensionInfo>
   extensionsGetPermissionsDetail(id: string): Promise<ExtensionPermissionDetails | null>
+  extensionsCheckUpdates(): Promise<ExtensionUpdateCandidate[]>
+  extensionsApplyUpdate(id: string): Promise<ExtensionInfo>
   extensionsUninstall(id: string): Promise<{ success: boolean }>
   extensionsEnable(id: string): Promise<{ success: boolean }>
   extensionsDisable(id: string): Promise<{ success: boolean }>

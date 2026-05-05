@@ -1,6 +1,7 @@
 import { dialog, ipcMain } from 'electron'
 import type { ExtensionInfo } from './types'
 import type { PermissionDetails } from './crx-validator'
+import type { ExtensionUpdateCandidate } from './updater'
 
 export interface ExtensionIpcController {
   getAllInfo(): ExtensionInfo[]
@@ -9,6 +10,8 @@ export interface ExtensionIpcController {
   installFromCrxFile(filePath: string): Promise<ExtensionInfo>
   installFromCrxUrl(url: string): Promise<ExtensionInfo>
   getPermissionsDetail(extensionId: string): PermissionDetails | null
+  checkUpdates(): Promise<ExtensionUpdateCandidate[]>
+  applyUpdate(extensionId: string): Promise<ExtensionInfo>
   uninstall(extensionId: string): void
   enable(extensionId: string): Promise<void>
   disable(extensionId: string): void
@@ -47,6 +50,14 @@ export function registerExtensionIpcHandlers(system: ExtensionIpcController): vo
 
   ipcMain.handle('ext:getPermissionsDetail', (_event, id: string) => {
     return system.getPermissionsDetail(id)
+  })
+
+  ipcMain.handle('ext:checkUpdates', () => {
+    return system.checkUpdates()
+  })
+
+  ipcMain.handle('ext:applyUpdate', async (_event, id: string) => {
+    return system.applyUpdate(id)
   })
 
   ipcMain.handle('ext:uninstall', (_event, id: string) => {

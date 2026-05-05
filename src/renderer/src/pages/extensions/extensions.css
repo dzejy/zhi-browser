@@ -176,6 +176,35 @@
   font-size: 18px;
 }
 
+.ext-updates {
+  display: grid;
+  gap: 8px;
+  margin: 12px 36px 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--page-accent) 28%, transparent);
+  border-radius: var(--page-radius-md);
+  background: color-mix(in srgb, var(--page-accent) 10%, transparent);
+}
+
+.ext-updates div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--page-text-secondary);
+  font-size: 12px;
+}
+
+.ext-updates button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--page-border);
+  border-radius: var(--page-radius-sm);
+  background: var(--page-bg-tertiary);
+  color: var(--page-text-primary);
+  cursor: pointer;
+}
+
 .ext-filters {
   display: flex;
   gap: 6px;

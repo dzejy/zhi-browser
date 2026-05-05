@@ -219,6 +219,8 @@ const api = {
   extensionsInstallCrxUrl: (url: string) => ipcRenderer.invoke('ext:installCrxUrl', url),
   extensionsGetPermissionsDetail: (id: string) =>
     ipcRenderer.invoke('ext:getPermissionsDetail', id),
+  extensionsCheckUpdates: () => ipcRenderer.invoke('ext:checkUpdates'),
+  extensionsApplyUpdate: (id: string) => ipcRenderer.invoke('ext:applyUpdate', id),
   extensionsUninstall: (id: string) => ipcRenderer.invoke('ext:uninstall', id),
   extensionsEnable: (id: string) => ipcRenderer.invoke('ext:enable', id),
   extensionsDisable: (id: string) => ipcRenderer.invoke('ext:disable', id),
