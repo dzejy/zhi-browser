@@ -307,6 +307,16 @@ webPanelRelayout: () => ipcRenderer.invoke('webpanel:relayout'),
     themes: Array<{ id: string; name: string; color: string }>
     appTheme?: string
   }) => ipcRenderer.invoke('theme:menu-open', payload),
+  themesList: () => ipcRenderer.invoke('themes:list'),
+  themesGetActive: () => ipcRenderer.invoke('themes:get-active'),
+  themesActivate: (themeId: string) => ipcRenderer.invoke('themes:activate', themeId),
+  themesInstallFromCws: (urlOrId: string) => ipcRenderer.invoke('themes:install-from-cws', urlOrId),
+  themesRemove: (themeId: string) => ipcRenderer.invoke('themes:remove', themeId),
+  onThemeChanged: (callback: (snapshot: unknown) => void): (() => void) => {
+    const handler = (_event: unknown, snapshot: unknown): void => callback(snapshot)
+    ipcRenderer.on('theme:changed', handler)
+    return () => ipcRenderer.removeListener('theme:changed', handler)
+  },
 
 // Proxy
 proxyToggle: (enable: boolean) => ipcRenderer.invoke('proxy:toggle', enable),

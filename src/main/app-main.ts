@@ -117,6 +117,7 @@ import { registerHibernationHandlers, initHibernation, hibernateOthers } from '.
 import { initQuickNote, registerQuickNoteHandlers, toggleQuickNote } from './quick-note'
 import { registerPasswordHandlers as registerPasswordAutoHandlers } from './password'
 import { getExtensionSystem } from './extensions'
+import { getThemeSystem } from './themes'
 
 const IS_DEV_VARIANT = process.env['ZHI_BROWSER_VARIANT'] === 'dev'
 const APP_DISPLAY_NAME = process.env['ZHI_BROWSER_APP_NAME'] || (IS_DEV_VARIANT ? 'Zhi Browser Dev' : 'Zhi Browser')
@@ -653,6 +654,13 @@ function createWindow(): void {
   })
   panelView.webContents.on('did-start-loading', () => {
     panelReady = false
+  })
+
+  getThemeSystem().initialize({
+    sendToRenderers: (channel, payload) => {
+      sendToUi(channel, payload)
+      sendToPanel(channel, payload)
+    }
   })
 
   const adBlockController = new AdBlockController({

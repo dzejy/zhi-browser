@@ -97,6 +97,30 @@ interface ExtensionPermissionDetails {
   }
 }
 
+interface ThemeSnapshot {
+  id: string
+  name: string
+  source: 'builtin' | 'cws' | 'local' | 'user'
+  tokens: Record<string, string>
+  colors: Record<string, string | undefined>
+  images: Record<string, string | undefined>
+}
+
+interface ThemeSummary {
+  id: string
+  name: string
+  version: string
+  source: 'builtin' | 'cws' | 'local' | 'user'
+  installedAt: number
+  preview: {
+    frame: string
+    toolbar: string
+    accent: string
+    image?: string
+  }
+  active: boolean
+}
+
 type BuiltinDownloadTask = Record<string, unknown>
 type DownloadProgress = Record<string, unknown>
 
@@ -406,6 +430,12 @@ export interface PreloadAPI {
     themes: Array<{ id: string; name: string; color: string }>
     appTheme?: string
   }): Promise<string | null>
+  themesList(): Promise<ThemeSummary[]>
+  themesGetActive(): Promise<ThemeSnapshot>
+  themesActivate(themeId: string): Promise<ThemeSnapshot>
+  themesInstallFromCws(urlOrId: string): Promise<ThemeSnapshot>
+  themesRemove(themeId: string): Promise<ThemeSnapshot>
+  onThemeChanged(callback: (snapshot: ThemeSnapshot) => void): () => void
 
   // Proxy
   proxyToggle(enable: boolean): Promise<{ success: boolean; error?: string }>

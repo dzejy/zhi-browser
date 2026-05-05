@@ -1,0 +1,72 @@
+import { ipcMain } from 'electron'
+import { registerThemeAssetProtocol } from './asset-server'
+import { ThemeInstaller } from './installer'
+import { ThemeRegistry } from './registry'
+import type { ThemeSnapshot, ThemeSummary } from './types'
+
+interface ThemeSystemOptions {
+  sendToRenderers: (channel: string, payload: unknown) => void
+}
+
+export class ThemeSystem {
+  private readonly registry = new ThemeRegistry()
+  private readonly installer = new ThemeInstaller(this.registry.getThemesDir())
+  private initialized = false
+  private sendToRenderers: ThemeSystemOptions['sendToRenderers'] = () => undefined
+
+  initialize(options: ThemeSystemOptions): void {
+    this.sendToRenderers = options.sendToRenderers
+    if (this.initialized) return
+    this.initialized = true
+    registerThemeAssetProtocol(this.registry)
+    this.registerIpc()
+  }
+
+  listThemes(): ThemeSummary[] {
+    return this.registry.getSummaries()
+  }
+
+  getActiveSnapshot(): ThemeSnapshot {
+    return this.registry.getActiveSnapshot()
+  }
+
+  activate(themeId: string): ThemeSnapshot {
+    const snapshot = this.registry.activate(themeId)
+    this.broadcast(snapshot)
+    return snapshot
+  }
+
+  async installFromWebStore(urlOrId: string): Promise<ThemeSnapshot> {
+    const theme = await this.installer.installFromWebStore(urlOrId)
+    this.registry.add(theme)
+    return this.activate(theme.id)
+  }
+
+  remove(themeId: string): ThemeSnapshot {
+    this.registry.remove(themeId)
+    const snapshot = this.registry.getActiveSnapshot()
+    this.broadcast(snapshot)
+    return snapshot
+  }
+
+  private broadcast(snapshot: ThemeSnapshot): void {
+    this.sendToRenderers('theme:changed', snapshot)
+  }
+
+  private registerIpc(): void {
+    ipcMain.handle('themes:list', () => this.listThemes())
+    ipcMain.handle('themes:get-active', () => this.getActiveSnapshot())
+    ipcMain.handle('themes:activate', (_event, themeId: string) => this.activate(themeId))
+    ipcMain.handle('themes:install-from-cws', (_event, urlOrId: string) =>
+      this.installFromWebStore(urlOrId)
+    )
+    ipcMain.handle('themes:remove', (_event, themeId: string) => this.remove(themeId))
+  }
+}
+
+let instance: ThemeSystem | null = null
+
+export function getThemeSystem(): ThemeSystem {
+  if (!instance) instance = new ThemeSystem()
+  return instance
+}

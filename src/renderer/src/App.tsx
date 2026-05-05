@@ -93,6 +93,12 @@ interface ToastMessage {
   text: string
   duration: number
 }
+interface ThemeSnapshot {
+  id: string
+  name: string
+  source: 'builtin' | 'cws' | 'local' | 'user'
+  tokens: Record<string, string>
+}
 type AISearchMode = 'none' | 'xiaomi_web_search' | 'gemini_google_search'
 type ThemeColorId = 'indigo' | 'violet' | 'rose' | 'teal' | 'amber' | 'emerald' | 'sky' | 'crimson'
 type UIFontId =
@@ -726,6 +732,18 @@ function applyAppearance(settings: BrowserSettings | null): (() => void) | undef
 
   setTheme(settings.appearance.themeMode)
   return undefined
+}
+
+function applyThemeSnapshot(snapshot: ThemeSnapshot | null): void {
+  if (!snapshot) return
+  const root = document.documentElement
+  root.setAttribute('data-active-zhi-theme', snapshot.id)
+  for (const [token, value] of Object.entries(snapshot.tokens)) {
+    if (!token.startsWith('--theme-') && !token.startsWith('--bg-') && !token.startsWith('--fg-') && !token.startsWith('--text-') && !token.startsWith('--color-') && !token.startsWith('--border-') && !token.startsWith('--lumen-') && token !== '--accent') {
+      continue
+    }
+    root.style.setProperty(token, value)
+  }
 }
 
 function scaleUiSize(value: number): number {
@@ -1802,6 +1820,23 @@ function BrowserApp(): React.ReactElement {
   useEffect(() => {
     return applyAppearance(settings)
   }, [settings])
+
+  useEffect(() => {
+    let mounted = true
+    window.api
+      .themesGetActive()
+      .then((snapshot) => {
+        if (mounted) applyThemeSnapshot(snapshot)
+      })
+      .catch(() => {})
+    const unsubscribe = window.api.onThemeChanged((snapshot) => {
+      applyThemeSnapshot(snapshot)
+    })
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [])
 
   // Listeners
   useEffect(() => {
@@ -4183,6 +4218,23 @@ function App_PanelOnly({
   useEffect(() => {
     return applyAppearance(settings)
   }, [settings])
+
+  useEffect(() => {
+    let mounted = true
+    window.api
+      .themesGetActive()
+      .then((snapshot) => {
+        if (mounted) applyThemeSnapshot(snapshot)
+      })
+      .catch(() => {})
+    const unsubscribe = window.api.onThemeChanged((snapshot) => {
+      applyThemeSnapshot(snapshot)
+    })
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [])
 
   useEffect(() => {
     window.api.getCurrentSiteForAdBlock().then(setCurrentAdBlockSite).catch(console.error)
