@@ -1,235 +1,140 @@
 import { net } from 'electron'
 import fs from 'fs'
 import path from 'path'
-import { ChunkInfo } from './types'
+import { Readable } from 'stream'
+import { pipeline } from 'stream/promises'
+import type { ChunkInfo } from './types'
 
-// 探测文件信息
-export async function probeFile(
-  url: string,
-  headers?: Record<string, string>
-): Promise<{
-  totalSize: number
-  supportsRange: boolean
-  filename: string
-  contentType: string
-}> {
-  return new Promise((resolve, reject) => {
-    const request = net.request({
-      method: 'HEAD',
-      url
-    })
+const INACTIVITY_MS = 30_000
 
-    if (headers) {
-      for (const [key, value] of Object.entries(headers)) {
-        request.setHeader(key, value)
-      }
-    }
-
-    request.on('response', (response) => {
-      const totalSize = parseInt((response.headers['content-length'] as string) || '0', 10)
-      const acceptRanges = response.headers['accept-ranges']
-      const supportsRange = acceptRanges === 'bytes' || totalSize > 0
-      const contentType = (response.headers['content-type'] as string) || ''
-
-      // 从 Content-Disposition 或 URL 提取文件名
-      let filename = ''
-      const disposition = response.headers['content-disposition'] as string
-      if (disposition) {
-        const match = disposition.match(/filename\*?=(?:UTF-8''|"?)([^";]+)/i)
-        if (match) {
-          filename = decodeURIComponent(match[1].replace(/"/g, ''))
-        }
-      }
-      if (!filename) {
-        const urlPath = new URL(url).pathname
-        filename = path.basename(urlPath) || 'download'
-      }
-
-      resolve({ totalSize, supportsRange, filename, contentType })
-    })
-
-    request.on('error', (error) => {
-      reject(error)
-    })
-
-    request.end()
-  })
+function lengthOf(response: Response): number | null {
+  const length = response.headers.get('content-length')
+  if (!length || !/^\d+$/.test(length)) return null
+  const bytes = Number(length)
+  return Number.isSafeInteger(bytes) ? bytes : null
 }
 
-// 分割任务为多个 chunk
-export function createChunks(totalSize: number, threads: number, tempDir: string): ChunkInfo[] {
-  const chunkSize = Math.ceil(totalSize / threads)
-  const chunks: ChunkInfo[] = []
+function unencoded(response: Response): boolean {
+  const encoding = response.headers.get('content-encoding')
+  return !encoding || encoding.toLowerCase() === 'identity'
+}
 
-  for (let i = 0; i < threads; i++) {
-    const start = i * chunkSize
-    const end = Math.min(start + chunkSize - 1, totalSize - 1)
+export async function probeFile(url: string, headers: Record<string, string>): Promise<{
+  totalSize: number; supportsRange: boolean; validator: string; filename: string
+}> {
+  const response = await net.fetch(url, {
+    method: 'HEAD', headers, signal: AbortSignal.timeout(INACTIVITY_MS)
+  })
+  const disposition = response.headers.get('content-disposition') || ''
+  const match = /filename\*?=(?:UTF-8''|"?)([^";]+)/i.exec(disposition)
+  let filename = match?.[1] || new URL(url).pathname.split('/').pop() || 'download'
+  try { filename = decodeURIComponent(filename) } catch { /* use the literal name */ }
+  const size = response.ok && unencoded(response) ? lengthOf(response) || 0 : 0
+  const etag = response.headers.get('etag')
+  return {
+    totalSize: size,
+    // A successful HEAD and a length alone do not imply Range support.
+    supportsRange: size > 0 && response.headers.get('accept-ranges')?.toLowerCase() === 'bytes',
+    validator: (etag && !etag.startsWith('W/') ? etag : response.headers.get('last-modified')) || '',
+    filename: path.basename(filename.replace(/\\/g, '/')) || 'download'
+  }
+}
+
+export function createChunks(totalSize: number, threads: number, tempDir: string): ChunkInfo[] {
+  const count = Math.min(threads, Math.max(1, totalSize))
+  const size = Math.ceil(totalSize / count)
+  const chunks: ChunkInfo[] = []
+  for (let index = 0; index < count && (index === 0 || index * size < totalSize); index++) {
     chunks.push({
-      index: i,
-      start,
-      end,
-      downloaded: 0,
-      status: 'pending',
-      tempPath: path.join(tempDir, `chunk_${i}.tmp`)
+      index, start: index * size, end: Math.min((index + 1) * size, totalSize) - 1,
+      downloaded: 0, status: 'pending', tempPath: path.join(tempDir, `chunk_${index}.tmp`)
     })
   }
-
   return chunks
 }
 
-// 下载单个 chunk
-export function downloadChunk(
+export class RangeIgnored extends Error {}
+
+interface ByteRange { start: number; end: number; total: number; validator: string }
+
+// This also covers time spent waiting for headers or for the next body chunk.
+// pipeline handles write backpressure, errors, and closing the file before publication.
+export async function downloadPart(
   url: string,
-  chunk: ChunkInfo,
   headers: Record<string, string>,
-  onProgress: (downloaded: number) => void,
-  abortSignal: { aborted: boolean }
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const startByte = chunk.start + chunk.downloaded
-    const endByte = chunk.end
-
-    if (startByte > endByte) {
-      chunk.status = 'completed'
-      resolve()
-      return
+  destination: string,
+  signal: AbortSignal,
+  onBytes: (count: number, total: number | null) => void,
+  range?: ByteRange,
+  append = false
+): Promise<number> {
+  const timeout = new AbortController()
+  const timer = setTimeout(() => timeout.abort(new Error('下载长时间无响应')), INACTIVITY_MS)
+  const attempt = AbortSignal.any([signal, timeout.signal])
+  let response: Response | undefined
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  try {
+    const requestHeaders = { ...headers }
+    if (range) {
+      requestHeaders.Range = `bytes=${range.start}-${range.end}`
+      if (range.validator) requestHeaders['If-Range'] = range.validator
     }
-
-    const request = net.request({ method: 'GET', url })
-
-    for (const [key, value] of Object.entries(headers)) {
-      request.setHeader(key, value)
+    response = await net.fetch(url, { headers: requestHeaders, signal: attempt })
+    if (range && response.status === 200) throw new RangeIgnored()
+    const expectedStatus = range ? 206 : 200
+    if (response.status !== expectedStatus) throw new Error(`下载失败：HTTP ${response.status}`)
+    if (range && (!unencoded(response) ||
+      response.headers.get('content-range') !== `bytes ${range.start}-${range.end}/${range.total}`)) {
+      throw new Error('服务器返回的分片范围不匹配')
     }
-    request.setHeader('Range', `bytes=${startByte}-${endByte}`)
-
-    const writeStream = fs.createWriteStream(chunk.tempPath, {
-      flags: chunk.downloaded > 0 ? 'a' : 'w'
-    })
-
-    request.on('response', (response) => {
-      if (response.statusCode !== 206 && response.statusCode !== 200) {
-        reject(new Error(`HTTP ${response.statusCode}`))
-        return
-      }
-
-      response.on('data', (data: Buffer) => {
-        if (abortSignal.aborted) {
-          request.abort()
-          writeStream.close()
-          chunk.status = 'paused'
-          resolve()
-          return
-        }
-
-        writeStream.write(data)
-        chunk.downloaded += data.length
-        onProgress(data.length)
-      })
-
-      response.on('end', () => {
-        writeStream.close()
-        chunk.status = 'completed'
-        resolve()
-      })
-
-      response.on('error', (err) => {
-        writeStream.close()
-        chunk.status = 'error'
-        reject(err)
-      })
-    })
-
-    request.on('error', (err) => {
-      writeStream.close()
-      chunk.status = 'error'
-      reject(err)
-    })
-
-    request.end()
-  })
-}
-
-// 单线程下载（不支持 Range 的回退方案）
-export function downloadSingleThread(
-  url: string,
-  savePath: string,
-  headers: Record<string, string>,
-  onProgress: (downloaded: number, total: number) => void,
-  abortSignal: { aborted: boolean }
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const request = net.request({ method: 'GET', url })
-
-    for (const [key, value] of Object.entries(headers)) {
-      request.setHeader(key, value)
-    }
-
-    const writeStream = fs.createWriteStream(savePath)
-    let downloaded = 0
-
-    request.on('response', (response) => {
-      const total = parseInt((response.headers['content-length'] as string) || '0', 10)
-
-      response.on('data', (data: Buffer) => {
-        if (abortSignal.aborted) {
-          request.abort()
-          writeStream.close()
-          resolve()
-          return
-        }
-
-        writeStream.write(data)
-        downloaded += data.length
-        onProgress(downloaded, total)
-      })
-
-      response.on('end', () => {
-        writeStream.close()
-        resolve()
-      })
-
-      response.on('error', (err) => {
-        writeStream.close()
-        reject(err)
-      })
-    })
-
-    request.on('error', (err) => {
-      writeStream.close()
-      reject(err)
-    })
-
-    request.end()
-  })
-}
-
-// 合并所有 chunk 到最终文件
-export async function mergeChunks(chunks: ChunkInfo[], savePath: string): Promise<void> {
-  const writeStream = fs.createWriteStream(savePath)
-
-  for (const chunk of chunks.sort((a, b) => a.index - b.index)) {
-    if (!fs.existsSync(chunk.tempPath)) {
-      throw new Error(`分片文件不存在: ${chunk.tempPath}`)
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      const readStream = fs.createReadStream(chunk.tempPath)
-      readStream.pipe(writeStream, { end: false })
-      readStream.on('end', resolve)
-      readStream.on('error', reject)
-    })
-  }
-
-  writeStream.close()
-
-  // 清理临时文件
-  for (const chunk of chunks) {
+    const expected = range ? range.end - range.start + 1 : unencoded(response) ? lengthOf(response) : null
+    let received = 0
+    reader = response.body?.getReader()
+    if (!reader) throw new Error('服务器响应没有数据流')
+    const bodyReader = reader
+    const cancelBody = (): void => { void bodyReader.cancel().catch(() => {}) }
+    attempt.addEventListener('abort', cancelBody, { once: true })
     try {
-      if (fs.existsSync(chunk.tempPath)) {
-        fs.unlinkSync(chunk.tempPath)
+      attempt.throwIfAborted()
+      const body = async function* (): AsyncGenerator<Uint8Array> {
+        while (true) {
+          const { done, value } = await bodyReader.read()
+          attempt.throwIfAborted()
+          if (done) break
+          timer.refresh()
+          received += value.byteLength
+          if (expected !== null && received > expected) throw new Error('下载的数据超出预期大小')
+          onBytes(value.byteLength, expected)
+          yield value
+        }
+        if (expected !== null && received !== expected) throw new Error('下载不完整')
       }
-    } catch {
-      // ignore
+      await pipeline(Readable.from(body()), fs.createWriteStream(destination, { flags: append ? 'a' : 'w' }), { signal: attempt })
+      return received
+    } finally {
+      attempt.removeEventListener('abort', cancelBody)
+    }
+  } catch (error) {
+    if (timeout.signal.aborted) throw timeout.signal.reason
+    throw error
+  } finally {
+    clearTimeout(timer)
+    if (reader) {
+      await reader.cancel().catch(() => {})
+      reader.releaseLock()
+    } else if (response?.body) {
+      await response.body.cancel().catch(() => {})
     }
   }
+}
+
+export async function mergeChunks(chunks: ChunkInfo[], destination: string, signal: AbortSignal): Promise<void> {
+  const data = async function* (): AsyncGenerator<Buffer> {
+    for (const chunk of chunks) {
+      signal.throwIfAborted()
+      if (fs.statSync(chunk.tempPath).size !== chunk.end - chunk.start + 1) throw new Error('分片大小不匹配')
+      yield* fs.createReadStream(chunk.tempPath)
+    }
+  }
+  await pipeline(Readable.from(data()), fs.createWriteStream(destination, { flags: 'w' }), { signal })
 }

@@ -2,7 +2,7 @@ import type { AIMessage } from '../../shared/aiTypes'
 import { getPreferences } from '../settings'
 import { callAI } from '../aiProvider'
 
-export async function translateText(text: string, targetLang: string): Promise<string> {
+export async function translateText(text: string, targetLang: string, signal?: AbortSignal): Promise<string> {
   const prefs = getPreferences()
   if (!prefs.ai.enabled) {
     throw new Error('AI 功能未启用')
@@ -21,7 +21,7 @@ export async function translateText(text: string, targetLang: string): Promise<s
     { role: 'user', content: text }
   ]
 
-  const result = await callAI(prefs, messages)
+  const result = await callAI(prefs, messages, { signal })
   if (!result.success) {
     throw new Error(result.error || '翻译失败')
   }

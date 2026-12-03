@@ -8,6 +8,7 @@ export interface ShortcutItem {
   currentKey: string
   enabled: boolean
   scope: ShortcutScope
+  registrationError?: string
 }
 
 export interface ShortcutConfig {

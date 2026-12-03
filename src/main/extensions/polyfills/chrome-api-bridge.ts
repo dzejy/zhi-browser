@@ -2,7 +2,7 @@ import type { WebContents } from 'electron'
 
 export function setupChromeApiBridge(webContents: WebContents): void {
   const inject = (): void => {
-    if (webContents.isDestroyed()) return
+    if (webContents.isDestroyed() || !webContents.getURL().startsWith('chrome-extension:')) return
     webContents.executeJavaScript(createChromeApiBridgeScript(), true).catch(() => {})
   }
   webContents.on('dom-ready', inject)
@@ -11,6 +11,7 @@ export function setupChromeApiBridge(webContents: WebContents): void {
 export function createChromeApiBridgeScript(): string {
   return `
 (() => {
+  if (location.protocol !== 'chrome-extension:') return;
   if (window.__zhiChromeBridgeInstalled) return;
   window.__zhiChromeBridgeInstalled = true;
   const chromeObject = window.chrome || {};

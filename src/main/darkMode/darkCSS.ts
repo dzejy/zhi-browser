@@ -13,18 +13,6 @@ import {
   DARK_TEXT_MUTED
 } from './constants'
 
-// Lightweight CSS injected at navigation start to mask the Chromium white-frame
-// before the page paints. Replaced (or removed for already-dark sites) on dom-ready.
-export const DARK_MODE_INSTANT_CSS = `
-:root {
-}
-
-html,
-body {
-  background-color: ${DARK_BG_COLOR} !important;
-}
-`
-
 // Layered force CSS for sites that don't ship their own dark theme.
 // Goal: keep the page's structural hierarchy readable, not flatten everything to one shade.
 export const DARK_MODE_FORCE_CSS = `

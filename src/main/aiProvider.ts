@@ -3,6 +3,8 @@ import type { Preferences } from '../shared/preferences'
 import type { AIMessage, AIResponse } from '../shared/aiTypes'
 
 export interface AICallOptions {
+  signal?: AbortSignal
+  timeoutMs?: number
   extraBody?: Record<string, unknown>
   webSearchEnabled?: boolean
 }
@@ -34,6 +36,27 @@ function redactSecret(value: string, secret: string): string {
   return value.split(secret).join('***')
 }
 
+async function readBoundedResponse(response: Response, limit: number): Promise<string> {
+  const reader = response.body?.getReader()
+  if (!reader) return ''
+  const chunks: Uint8Array[] = []
+  let received = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return Buffer.concat(chunks, received).toString('utf8')
+      received += value.byteLength
+      if (received > limit) {
+        await reader.cancel()
+        throw new Error('AI 服务返回的内容过大，请缩短请求后重试')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 export async function callAI(
   prefs: Preferences,
   messages: AIMessage[],
@@ -54,10 +77,16 @@ export async function callAI(
     ...(options.extraBody ?? {})
   }
   const body = JSON.stringify(requestBody)
+  const controller = new AbortController()
+  const abort = (): void => controller.abort()
+  if (options.signal?.aborted) abort()
+  else options.signal?.addEventListener('abort', abort, { once: true })
+  const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 60_000)
 
   try {
     const response = await net.fetch(endpoint, {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`
@@ -69,34 +98,45 @@ export async function callAI(
       const statusText = response.statusText || '未知错误'
       let detail = ''
       try {
-        const errBody = (await response.json()) as {
+        const rawBody = await readBoundedResponse(response, 64 * 1024)
+        let errBody: {
           error?: { message?: string }
           message?: string
+        } = {}
+        try {
+          errBody = JSON.parse(rawBody)
+        } catch {
+          /* plain-text provider error */
         }
-        if (errBody?.error?.message) {
+        if (typeof errBody?.error?.message === 'string') {
           detail = redactSecret(errBody.error.message, apiKey)
-        } else if (errBody?.message) {
+        } else if (typeof errBody?.message === 'string') {
           detail = redactSecret(errBody.message, apiKey)
+        } else {
+          detail = redactSecret(rawBody, apiKey).slice(0, 2000)
         }
       } catch {
-        try {
-          detail = redactSecret(await response.text(), apiKey)
-        } catch {
-          // Some providers return empty or unreadable errors.
-        }
+        if (controller.signal.aborted) throw new Error('请求超时')
       }
 
-      const searchHint = options.webSearchEnabled
-        ? '当前 Provider 不支持所选联网搜索模式，请在 AI 设置中切换搜索模式或更换 API。'
-        : ''
-      const errorText = `AI 请求失败 (${response.status} ${statusText})${detail ? `：${detail}` : ''}`
+      detail = detail.slice(0, 2000)
+      const searchHint =
+        options.webSearchEnabled &&
+        [400, 422, 501].includes(response.status) &&
+        /tool|web.?search|grounding|联网|工具/i.test(detail)
+          ? '当前 Provider 不支持所选联网搜索模式，请在 AI 设置中切换搜索模式或更换 API。'
+          : ''
+      const errorText = redactSecret(
+        `AI 请求失败 (${response.status} ${statusText})${detail ? `：${detail}` : ''}`,
+        apiKey
+      )
       return {
         success: false,
         error: searchHint ? `${searchHint}\n${errorText}` : errorText
       }
     }
 
-    const data = (await response.json()) as {
+    const data = JSON.parse(await readBoundedResponse(response, 16 * 1024 * 1024)) as {
       choices?: Array<{
         message?: { content?: string; annotations?: unknown; citations?: unknown }
       }>
@@ -107,21 +147,29 @@ export async function callAI(
 
     const message = data?.choices?.[0]?.message
     const text = message?.content
-    if (typeof text !== 'string') {
+    if (typeof text !== 'string' || !text.trim()) {
       return { success: false, error: 'AI 返回格式异常，未获取到文本内容' }
     }
 
     return { success: true, text: appendReferences(text, data) }
   } catch (err: unknown) {
+    if (options.signal?.aborted) return { success: false, error: 'AI 请求已取消' }
+    if (controller.signal.aborted)
+      return { success: false, error: 'AI 请求超时，请稍后重试或检查 API 服务。' }
     const msg = err instanceof Error ? err.message : '未知网络错误'
     return { success: false, error: `AI 请求异常：${redactSecret(msg, apiKey)}` }
+  } finally {
+    clearTimeout(timeout)
+    options.signal?.removeEventListener('abort', abort)
   }
 }
 
 export async function testAIConnection(
   prefs: Preferences
 ): Promise<{ success: boolean; error?: string }> {
-  const result = await callAI(prefs, [{ role: 'user', content: '请回复“连接成功”' }])
+  const result = await callAI(prefs, [{ role: 'user', content: '请回复“连接成功”' }], {
+    timeoutMs: 15_000
+  })
   if (result.success) return { success: true }
   return { success: false, error: result.error }
 }

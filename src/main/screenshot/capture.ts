@@ -15,9 +15,9 @@ function isNearlyBlack(image: Electron.NativeImage): boolean {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+export function withCaptureTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('capture-timeout')), ms)
+    const timer = setTimeout(() => reject(new Error('截图超时，请重试')), ms)
     promise
       .then((value) => {
         clearTimeout(timer)
@@ -33,7 +33,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 async function captureActivePage(wc?: WebContents | null): Promise<ScreenshotData | null> {
   if (!wc || wc.isDestroyed()) return null
   try {
-    const image = await withTimeout(wc.capturePage(), 1500)
+    const image = await withCaptureTimeout(wc.capturePage(), 1500)
     if (image.isEmpty()) return null
     const display = screen.getPrimaryDisplay()
     const size = image.getSize()
@@ -61,7 +61,7 @@ export async function captureFullScreen(wc?: WebContents | null): Promise<Screen
   const scaleFactor = display.scaleFactor
 
   try {
-    const sources = await withTimeout(
+    const sources = await withCaptureTimeout(
       desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: {

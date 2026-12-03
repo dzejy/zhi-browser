@@ -105,6 +105,21 @@
   cursor: not-allowed;
 }
 
+.ext-install-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  -webkit-app-region: no-drag;
+}
+
+.ext-icon-small-btn {
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+
 .ext-danger-btn {
   border: 1px solid transparent;
   background: var(--page-danger);
@@ -115,6 +130,7 @@
   justify-content: flex-start;
   padding-top: 14px;
   padding-bottom: 14px;
+  -webkit-app-region: no-drag;
 }
 
 .ext-search {
@@ -129,6 +145,7 @@
   background: var(--page-bg-tertiary);
   color: var(--page-text-secondary);
   transition: all 0.2s ease;
+  -webkit-app-region: no-drag;
 }
 
 .ext-search:focus-within {
@@ -139,11 +156,15 @@
 .ext-search input {
   flex: 1;
   min-width: 0;
+  width: 100%;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--page-text-primary);
   font-size: 14px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  pointer-events: auto;
 }
 
 .ext-search input::placeholder {

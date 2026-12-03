@@ -57,8 +57,8 @@ export function mapThemeToSnapshot(theme: ThemeSpec): ThemeSnapshot {
   tokens['--theme-lit'] = `${Math.round(hsl.l)}%`
 
   if (theme.images.ntpBackground) {
-    tokens['--theme-ntp-background-image'] =
-      `url("zhi-theme://${theme.id}/${encodeURI(theme.images.ntpBackground)}")`
+    const resourcePath = theme.images.ntpBackground.split('/').map(encodeURIComponent).join('/')
+    tokens['--theme-ntp-background-image'] = `url("zhi-theme://${theme.id}/${resourcePath}")`
   } else {
     tokens['--theme-ntp-background-image'] = 'none'
   }

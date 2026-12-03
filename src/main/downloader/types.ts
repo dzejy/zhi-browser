@@ -30,6 +30,10 @@ export interface BuiltinDownloadTask {
   error: string | null
   referer: string
   userAgent: string
+  /** Strong ETag or Last-Modified from the original response, used for safe range resumption. */
+  validator?: string
+  /** Identity of a destination explicitly selected for replacement (null when originally absent). */
+  destinationStamp?: string | null
 }
 
 export interface ChunkInfo {

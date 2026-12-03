@@ -68,7 +68,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
-    if (e.key === 'Enter') handleSearch();
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSearch();
   };
 
   return (

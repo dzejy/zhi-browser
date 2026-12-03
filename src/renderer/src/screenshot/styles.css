@@ -195,3 +195,14 @@
   border-color: var(--lumen-cool, #6c9bd2);
   box-shadow: var(--glow-1, 0 0 12px rgba(108, 155, 210, 0.2));
 }
+.shot-error {
+  position: fixed;
+  z-index: 10;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 14px;
+  border-radius: 8px;
+  color: #fff;
+  background: #563338;
+}

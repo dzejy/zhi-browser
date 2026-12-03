@@ -2,7 +2,6 @@ import { Annotation } from './types'
 
 export function drawMosaic(
   ctx: CanvasRenderingContext2D,
-  source: HTMLImageElement | HTMLCanvasElement,
   ann: Annotation,
   blockSize = 12
 ): void {
@@ -17,12 +16,10 @@ export function drawMosaic(
       for (let j = 0; j < cells; j++) {
         const sx = x0 + i * blockSize
         const sy = y0 + j * blockSize
-        try {
-          ctx.drawImage(source, sx, sy, blockSize, blockSize, sx, sy, blockSize, blockSize)
-          const sample = ctx.getImageData(sx, sy, 1, 1).data
-          ctx.fillStyle = `rgb(${sample[0]}, ${sample[1]}, ${sample[2]})`
-          ctx.fillRect(sx, sy, blockSize, blockSize)
-        } catch {}
+        if (sx < 0 || sy < 0 || sx >= ctx.canvas.width || sy >= ctx.canvas.height) continue
+        const sample = ctx.getImageData(sx, sy, 1, 1).data
+        ctx.fillStyle = `rgb(${sample[0]}, ${sample[1]}, ${sample[2]})`
+        ctx.fillRect(sx, sy, blockSize, blockSize)
       }
     }
   }

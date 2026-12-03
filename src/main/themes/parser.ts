@@ -115,7 +115,7 @@ function readColor(value: unknown): string | undefined {
 function readSafeAssetPath(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim() || value.length > 4096) return undefined
   const normalized = value.replace(/\\/g, '/').replace(/^\/+/, '')
-  if (normalized.includes('..') || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(normalized)) return undefined
+  if (normalized.split('/').includes('..') || /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(normalized)) return undefined
   return normalized
 }
 

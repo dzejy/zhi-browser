@@ -2,7 +2,7 @@
 
 **Zhi Browser** 是一个面向个人长期自用的 Windows AI 浏览器项目，基于 **Electron + React + TypeScript + WebContentsView** 构建。
 
-当前版本：**Zhi Browser 3.2.0**
+当前工作区版本为 **3.3.0**，与 `package.json` 一致。
 
 项目主页：
 
@@ -28,7 +28,7 @@ Zhi Browser 不是一个普通的 WebView 外壳，而是一个长期迭代的�
 
 ---
 
-## 2. 当前版本：3.2.0
+## 2. 3.2.0 版本记录
 
 Zhi Browser 3.2.0 是 3.1.0 之后的小版本更新，重点是主页与发布体验调整。
 
@@ -45,9 +45,7 @@ Zhi Browser 3.2.0 是 3.1.0 之后的小版本更新，重点是主页与发布�
 
 ## 3. 下载
 
-Windows 用户请在 GitHub Release 页面下载最新版安装包：
-
-`Zhi Browser Setup 3.2.0.exe`
+Windows 安装包附在对应版本的 GitHub Release 页面，文件名为 `Zhi Browser Setup <版本号>.exe`。
 
 Release 页面：
 
@@ -318,7 +316,7 @@ dist/
 例如：
 
 ```text
-dist/Zhi Browser Setup 3.2.0.exe
+dist/Zhi Browser Setup <版本号>.exe
 ```
 
 ---

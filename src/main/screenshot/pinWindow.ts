@@ -1,3 +1,4 @@
+import { registerAppRenderer, rendererArguments } from '../trusted-renderer'
 import { BrowserWindow, Menu } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
@@ -24,10 +25,12 @@ export function createPinWindow(options: PinImageOptions): BrowserWindow {
     hasShadow: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: rendererArguments,
       sandbox: false,
       contextIsolation: true
     }
   })
+  registerAppRenderer(win.webContents)
 
   win.setMenu(null)
   pinWindows.add(win)

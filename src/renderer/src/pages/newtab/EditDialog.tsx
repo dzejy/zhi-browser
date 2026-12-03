@@ -15,7 +15,6 @@ interface EditDialogProps {
   // For engines
   engines?: Engine[]
   onSaveEngines?: (engines: Engine[]) => void
-  onResetEngines?: () => void
 }
 
 export const EditDialog: React.FC<EditDialogProps> = ({
@@ -28,8 +27,7 @@ export const EditDialog: React.FC<EditDialogProps> = ({
   onSaveCategory,
   onResetLink,
   engines = [],
-  onSaveEngines,
-  onResetEngines
+  onSaveEngines
 }) => {
   const [name, setName] = useState(initialName)
   const [url, setUrl] = useState(initialUrl)
@@ -158,7 +156,6 @@ export const EditDialog: React.FC<EditDialogProps> = ({
               onClick={() => {
                 const defaults = JSON.parse(JSON.stringify(DEFAULT_ENGINES))
                 setTempEngines(defaults)
-                onResetEngines?.()
               }}
             >
               恢复默认

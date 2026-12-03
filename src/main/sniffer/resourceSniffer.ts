@@ -1,4 +1,4 @@
-import type { Session } from 'electron'
+import type { Session, WebContents } from 'electron'
 import type { SniffedResource } from './types'
 import { getWebRequestRouter } from '../web-request-router'
 
@@ -42,7 +42,7 @@ function classifyResource(contentType: string, url: string): SniffedResource['re
   if (contentType.startsWith('audio/') || /\.(mp3|flac|ogg|wav|aac|m4a)/i.test(url)) {
     return 'audio'
   }
-  if (contentType.includes('pdf')) return 'document'
+  if (contentType.includes('pdf') || /\.pdf(?:[?#]|$)/i.test(url)) return 'document'
   if (/zip|rar|7z|torrent/.test(contentType) || /\.(zip|rar|7z|torrent)/i.test(url)) {
     return 'archive'
   }
@@ -68,12 +68,19 @@ export class ResourceSnifferService {
   private listeners: Set<(tabId: number, count: number) => void> = new Set()
   private installed = false
 
+  trackTab(contents: WebContents): void {
+    const id = contents.id
+    contents.on('did-navigate', () => this.clearResourcesForTab(id))
+    contents.once('destroyed', () => this.clearResourcesForTab(id))
+  }
+
   setup(session: Session): void {
     if (this.installed) return
     this.installed = true
 
     getWebRequestRouter(session).addHeadersReceivedHandler((details) => {
-      if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame') return
+      if (details.resourceType === 'mainFrame' || details.resourceType === 'subFrame' ||
+          details.statusCode < 200 || details.statusCode >= 300) return
 
       const url = details.url
       if (!url.startsWith('http://') && !url.startsWith('https://')) return
@@ -125,7 +132,7 @@ export class ResourceSnifferService {
   }
 
   clearResourcesForTab(tabId: number): void {
-    this.resources.delete(tabId)
+    if (this.resources.delete(tabId)) this.listeners.forEach(listener => listener(tabId, 0))
   }
 
   getAllResources(): Map<number, SniffedResource[]> {

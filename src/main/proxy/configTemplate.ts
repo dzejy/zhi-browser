@@ -6,26 +6,22 @@ export function generateConfig(options: {
   secret: string
   subscriptionContent: string
 }): string {
-  let content = options.subscriptionContent
-  const trimmed = content.trimStart()
-
-  if (
-    !trimmed.startsWith('port') &&
-    !trimmed.startsWith('mixed-port') &&
-    !trimmed.startsWith('proxies')
-  ) {
-    try {
-      content = Buffer.from(content, 'base64').toString('utf-8')
-    } catch {
-      // Keep raw content when it is not base64.
-    }
-  }
-
-  let config: Record<string, unknown>
+  const input = options.subscriptionContent.trim()
+  let parsed: unknown
   try {
-    config = YAML.parse(content) || {}
-  } catch {
-    throw new Error('无法解析订阅内容')
+    parsed = YAML.parse(input)
+    // YAML may begin with comments, document markers, or any supported key.
+    if (typeof parsed === 'string' && /^[\w+/=\s-]+$/.test(input)) {
+      parsed = YAML.parse(Buffer.from(input, 'base64').toString('utf8'))
+    }
+  } catch { throw new Error('无法解析代理订阅，请检查 YAML 或 Base64 内容') }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('订阅缺少代理配置')
+  const config = parsed as Record<string, unknown>
+  const providers = config['proxy-providers']
+  if (!(Array.isArray(config.proxies) && config.proxies.length) &&
+      !(Array.isArray(config.rules) && config.rules.length) &&
+      !(providers && typeof providers === 'object' && !Array.isArray(providers) && Object.keys(providers).length)) {
+    throw new Error('订阅未包含代理节点、节点提供者或路由规则')
   }
 
   config['mixed-port'] = options.mixedPort

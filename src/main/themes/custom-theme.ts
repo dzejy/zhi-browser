@@ -1,4 +1,5 @@
 import fs from 'fs'
+import { randomUUID } from 'crypto'
 import path from 'path'
 import type { ThemeSpec } from './types'
 import { parseChromeTheme } from './parser'
@@ -27,9 +28,8 @@ export function createCustomTheme(
   input: CustomThemeInput,
   preferredLocale: string
 ): ThemeSpec {
-  const id = `custom-${Date.now().toString(36)}`
+  const id = `custom-${randomUUID()}`
   const themeDir = path.join(themesDir, '_user', id)
-  fs.mkdirSync(themeDir, { recursive: true })
 
   const colors: Record<string, number[]> = {}
   for (const [slot, value] of Object.entries(input.colors)) {
@@ -38,15 +38,10 @@ export function createCustomTheme(
     if (rgb) colors[slot] = rgb
   }
 
+  const image = input.backgroundDataUrl ? decodeDataUrl(input.backgroundDataUrl) : null
+  if (input.backgroundDataUrl && !image) throw new Error('背景图片无效，请选择 5 MB 以内的 PNG、JPEG 或 WebP')
   const images: Record<string, string> = {}
-  if (input.backgroundDataUrl) {
-    const image = decodeDataUrl(input.backgroundDataUrl)
-    if (image) {
-      const filename = `background.${image.extension}`
-      fs.writeFileSync(path.join(themeDir, filename), image.buffer)
-      images.theme_ntp_background = filename
-    }
-  }
+  if (image) images.theme_ntp_background = 'background.' + image.extension
 
   const manifest = {
     manifest_version: 3,
@@ -62,8 +57,23 @@ export function createCustomTheme(
     }
   }
 
-  fs.writeFileSync(path.join(themeDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8')
-  return parseChromeTheme(id, themeDir, 'user', preferredLocale)
+  fs.mkdirSync(path.dirname(themeDir), {recursive: true})
+  fs.mkdirSync(themeDir)
+  try {
+    if (image) fs.writeFileSync(path.join(themeDir, images.theme_ntp_background), image.buffer)
+    fs.writeFileSync(path.join(themeDir, 'manifest.json'), JSON.stringify(manifest, null, 2), 'utf-8')
+    return parseChromeTheme(id, themeDir, 'user', preferredLocale)
+  } catch (error) {
+    discardNewCustomTheme(themesDir, id)
+    throw error
+  }
+}
+
+export function discardNewCustomTheme(themesDir: string, id: string): void {
+  if (!/^custom-[a-f0-9-]{36}$/.test(id)) return
+  const root = path.resolve(themesDir, '_user')
+  const target = path.resolve(root, id)
+  if (path.dirname(target) === root) fs.rmSync(target, {recursive: true, force: true})
 }
 
 function sanitizeName(value: string): string {
@@ -84,5 +94,8 @@ function decodeDataUrl(dataUrl: string): { buffer: Buffer; extension: string } |
   const buffer = Buffer.from(match[2], 'base64')
   if (buffer.length > CUSTOM_IMAGE_MAX_BYTES) return null
   const extension = match[1] === 'image/jpeg' ? 'jpg' : match[1].split('/')[1]
-  return { buffer, extension }
+  const valid = extension === 'png' ? buffer.length >= 24 && buffer.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'))
+    : extension === 'jpg' ? buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+    : buffer.length >= 16 && buffer.toString('ascii',0,4) === 'RIFF' && buffer.toString('ascii',8,12) === 'WEBP'
+  return valid ? { buffer, extension } : null
 }

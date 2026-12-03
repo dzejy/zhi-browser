@@ -364,7 +364,7 @@
   border: 1px solid color-mix(in srgb, var(--page-danger) 30%, transparent);
   border-radius: var(--page-radius-sm);
   background: color-mix(in srgb, var(--page-danger) 12%, transparent);
-  color: var(--page-danger);
+  color: var(--page-text-primary);
   font-size: 12px;
 }
 

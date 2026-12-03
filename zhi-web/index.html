@@ -3,9 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Zhi Browser 3.2.0 · 个人 AI 浏览器</title>
+<title>Zhi Browser · Windows 上的 AI 阅读浏览器</title>
+<meta name="description" content="在 Zhi Browser 里看原文、向 AI 提问，用分屏核对资料，把自己的想法写进快捷笔记。适用于 Windows。">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;700&family=Orbitron:wght@500;700;900&display=swap');
+@font-face {
+  font-family: 'HarmonyOS Sans SC';
+  src: url('../src/renderer/src/assets/fonts/HarmonyOS_Sans_SC_Regular.woff2') format('woff2');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'HarmonyOS Sans SC';
+  src: url('../src/renderer/src/assets/fonts/HarmonyOS_Sans_SC_Bold.woff2') format('woff2');
+  font-weight: 700 900;
+}
 
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
@@ -24,9 +34,9 @@
   --accent-tertiary: #881a3a;
   --gradient-accent: linear-gradient(135deg, #ff4a6a 0%, #cc2a4a 50%, #aa1a3a 100%);
   --shadow-glow: 0 0 40px rgba(255,58,90,0.15), 0 0 80px rgba(255,58,90,0.08);
-  --font-main: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
-  --font-display: 'Orbitron', 'Inter', sans-serif;
+  --font-main: 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Sarasa Mono SC', 'Consolas', monospace;
+  --font-display: 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
 
   --grad-basics: radial-gradient(ellipse at 20% 30%, rgba(255,58,90,0.18) 0%, rgba(180,30,60,0.08) 30%, transparent 60%);
   --grad-ai: radial-gradient(ellipse at 80% 40%, rgba(255,100,140,0.18) 0%, rgba(200,50,90,0.08) 30%, transparent 60%);
@@ -35,8 +45,10 @@
   --grad-data: radial-gradient(ellipse at 50% 60%, rgba(220,50,90,0.18) 0%, rgba(140,30,70,0.08) 30%, transparent 60%);
 }
 
-html { scroll-behavior: smooth; }
-html, body { scroll-padding-top: 90px; }
+html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
 body {
   font-family: var(--font-main);
   background: var(--bg-deep);
@@ -46,8 +58,6 @@ body {
 }
 a { color: var(--accent); text-decoration: none; transition: all 0.3s; }
 a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
-
-[id] { scroll-margin-top: 90px; }
 
 /* ===== 鼠标彩虹轨迹 ===== */
 .mouse-trail {
@@ -226,6 +236,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   50% { opacity: 0.6; }
 }
 .nav-cta {
+  white-space: nowrap;
+  flex-shrink: 0;
   padding: 12px 28px;
   background: var(--gradient-accent);
   color: white;
@@ -252,7 +264,9 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   background: transparent;
   padding: 0;
   max-height: calc(100vh - 130px);
-  overflow: hidden;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-border) transparent;
 }
 .toc-inner {
   position: relative;
@@ -1269,21 +1283,47 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
 }
 
 /* Responsive */
+@media (min-width: 1600px) {
+  /* Leave a 16px gap beside the wider 320px rail and its 24px edge inset. */
+  .section { max-width: min(1300px, calc(100% - 600px)); }
+  .hero-content, .stats-grid { width: min(100%, calc(100vw - 720px)); }
+}
+@media (max-width: 1599px) {
+  .toc, .roadmap-sidebar { display: none; }
+}
 @media (max-width: 1400px) {
-  .toc { width: 260px; }
-  .roadmap-sidebar { width: 290px; }
+  .nav-links { gap: 2px; }
+  .nav-links a { padding-inline: 12px; }
 }
 @media (max-width: 1280px) {
-  .toc, .roadmap-sidebar { display: none; }
   .feature-content { grid-template-columns: 1fr; }
   .feature-preview { position: relative; top: 0; }
   .stats-grid { grid-template-columns: repeat(2, 1fr); }
   .features-grid-4 { grid-template-columns: repeat(2, 1fr); }
   .tech-list { grid-template-columns: 1fr 1fr; }
 }
-@media (max-width: 900px) { .nav-links { display: none; } }
+@media (max-width: 1150px) {
+  html { scroll-padding-top: 114px; }
+  .navbar, .navbar.scrolled {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 8px 16px;
+  }
+  .logo { white-space: nowrap; gap: 10px; }
+  .logo-icon { width: 36px; height: 36px; }
+  .nav-cta { grid-column: 2; grid-row: 1; margin: 0; padding: 8px 18px; }
+  .nav-links {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--glass-border) transparent;
+  }
+  .nav-links a { flex: 0 0 auto; white-space: nowrap; padding: 8px 12px; font-size: 14px; }
+  .nav-links a.active::after { bottom: 1px; }
+}
 @media (max-width: 768px) {
-  .navbar { padding: 12px 24px; }
   .hero { padding: 120px 24px 80px; }
   .section { padding: 50px 24px 60px; }
   .stats-grid { grid-template-columns: 1fr; }
@@ -1320,7 +1360,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
     <a href="#tech" data-target="tech">技术栈</a>
     <a href="#roadmap" data-target="roadmap">路线图</a>
   </div>
-  <button class="nav-cta" onclick="window.open('https://github.com/dzejy/zhi-browser/releases', '_blank')">下载 v3.2.0</button>
+  <a class="nav-cta" href="https://github.com/dzejy/zhi-browser/releases/latest">下载</a>
 </nav>
 
 <!-- ============== 左侧动态导航 ============== -->
@@ -1392,7 +1432,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <li><a href="#bookmarks"><span>书签管理</span></a></li>
         <li><a href="#history"><span>历史记录</span></a></li>
         <li><a href="#passwords"><span>密码管理</span></a></li>
-        <li><a href="#proxy"><span>代理管理</span></a></li>
+        <li><a href="#proxy"><span>代理与订阅</span></a></li>
         <li><a href="#incognito"><span>无痕模式</span></a></li>
         <li><a href="#adblock"><span>广告拦截</span></a></li>
         <li><a href="#extensions"><span>扩展管理</span></a></li>
@@ -1451,29 +1491,29 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         </div>
       </div>
 
-      <div class="rm-item current">
+      <div class="rm-item done">
         <div class="rm-node"></div>
         <div class="rm-arm"></div>
         <div class="rm-card">
           <div class="rm-meta">
             <div class="rm-version">v3.2</div>
-            <div class="rm-tag">当前版本</div>
+            <div class="rm-tag">已完成</div>
           </div>
-          <div class="rm-name">25 项能力矩阵 · 体验打磨</div>
-          <div class="rm-desc">五大功能区全部稳定，性能与交互细节持续抛光，分屏 / 工作区 / 标签休眠定型</div>
+          <div class="rm-name">主页与浏览体验</div>
+          <div class="rm-desc">更新默认主页入口，保留分屏、工作区与标签休眠</div>
         </div>
       </div>
 
-      <div class="rm-item future">
+      <div class="rm-item current">
         <div class="rm-node"></div>
         <div class="rm-arm"></div>
         <div class="rm-card">
           <div class="rm-meta">
             <div class="rm-version">v3.3</div>
-            <div class="rm-tag">规划中</div>
+            <div class="rm-tag">当前版本</div>
           </div>
-          <div class="rm-name">AI 工作流升级</div>
-          <div class="rm-desc">自定义 AI 模式、跨标签上下文、笔记 ↔ 网页双向引用</div>
+          <div class="rm-name">功能中心与控制台</div>
+          <div class="rm-desc">从右上角菜单打开功能中心，整理书签、查看下载或自定义快捷键</div>
         </div>
       </div>
 
@@ -1513,25 +1553,25 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <div class="hero-content">
     <div class="hero-badge">
       <span class="dot"></span>
-      当前版本 v3.2.0 · 个人 AI 浏览器
+      <span>Windows 桌面浏览器 · v3.3.0</span>
     </div>
-    <h1>下一代<br><span class="grad">个人 AI 浏览器</span></h1>
+    <h1>一边读原文，<br><span class="grad">一边问 AI。</span></h1>
     <p class="hero-sub">
-      Zhi Browser 是面向个人长期自用的 Windows AI 浏览器，基于 Electron + React + TypeScript 构建。AI 深度绑定、阅读模式、用户脚本、资源嗅探、侧边栏、鼠标手势、分屏浏览…… 25 项核心能力，为你带来极致的浏览体验。
+      选中没读懂的一段，让 AI 用中文解释。打开分屏对照两份资料，再用快捷笔记记下自己的结论。
     </p>
     <div class="hero-actions">
-      <button class="btn-primary" onclick="window.open('https://github.com/dzejy/zhi-browser/releases', '_blank')">⬇️ 下载安装包</button>
-      <button class="btn-secondary" onclick="window.open('https://github.com/dzejy/zhi-browser', '_blank')">⭐ 给项目 Star</button>
+      <a class="btn-primary" href="https://github.com/dzejy/zhi-browser/releases/latest">下载 Windows 版</a>
+      <a class="btn-secondary" href="#region-ai">看看怎么用</a>
     </div>
   </div>
 </section>
 
 <section class="stats">
   <div class="stats-grid">
-    <div class="stat-card"><div class="stat-num">25</div><div class="stat-label">核心功能</div><div class="stat-desc">完整的浏览器能力矩阵</div></div>
-    <div class="stat-card"><div class="stat-num">5</div><div class="stat-label">大功能区</div><div class="stat-desc">基础 / AI / 工具 / 资源 / 数据</div></div>
-    <div class="stat-card"><div class="stat-num">8</div><div class="stat-label">技术模块</div><div class="stat-desc">Electron + React + TypeScript</div></div>
-    <div class="stat-card"><div class="stat-num">100%</div><div class="stat-label">开源</div><div class="stat-desc">完全开源，自由使用</div></div>
+    <div class="stat-card"><div class="stat-num">阅读</div><div class="stat-label">只看正文</div><div class="stat-desc">长文章切到阅读模式</div></div>
+    <div class="stat-card"><div class="stat-num">提问</div><div class="stat-label">问清这一段</div><div class="stat-desc">让 AI 解释选中的段落</div></div>
+    <div class="stat-card"><div class="stat-num">对照</div><div class="stat-label">两页并排</div><div class="stat-desc">一侧看文章，一侧查出处</div></div>
+    <div class="stat-card"><div class="stat-num">笔记</div><div class="stat-label">记下判断</div><div class="stat-desc">把摘录和自己的想法写在一起</div></div>
   </div>
 </section>
 
@@ -1543,8 +1583,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <section class="section">
     <div class="section-header">
       <div class="section-tag">🧭 浏览基础</div>
-      <h2 class="section-title">为效率而生的<span class="grad">浏览器核心</span></h2>
-      <p class="section-desc">从标签到分屏，从工作区到主题——浏览器最基础的体验，也是最关键的体验。</p>
+      <h2 class="section-title">把相关网页<span class="grad">放在一起</span></h2>
+      <p class="section-desc">用工作区收好同一主题的标签。需要比对两份资料时，打开分屏，两页就能并排读。</p>
     </div>
 
     <div class="feature-detail" id="tabs">
@@ -1563,12 +1603,12 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           <h3>主要功能</h3>
           <ul>
             <li><strong>新建标签页</strong>：支持点击按钮或快捷键快速创建新标签页</li>
-            <li><strong>关闭标签页</strong>：点击标签页关闭按钮、中键点击或快捷键关闭</li>
+            <li><strong>关闭标签页</strong>：点击标签上的关闭按钮，或按 Ctrl + W</li>
             <li><strong>标签页切换</strong>：点击标签或使用快捷键快速在标签之间切换</li>
             <li><strong>标签页标题 & 图标</strong>：实时显示网页标题和 favicon 图标</li>
-            <li><strong>拖拽排序</strong>：拖拽标签页可以重新排列标签顺序</li>
-            <li><strong>中键关闭</strong>：中键点击标签快速关闭</li>
-            <li><strong>标签页预览</strong>：鼠标悬停标签栏时显示标签页预览缩略图</li>
+            <li><strong>拖拽排序</strong>：在横向标签栏拖动标签，调整顺序</li>
+            <li><strong>中键关闭</strong>：用鼠标中键点击横向标签即可关闭</li>
+            <li><strong>标签页预览</strong>：在横向标签上停留片刻，可查看页面预览</li>
           </ul>
           <h3>常用快捷键</h3>
           <ul>
@@ -1581,7 +1621,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">📑</span>
@@ -1617,13 +1657,13 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           <h3>功能特点</h3>
           <ul>
             <li>左右分屏布局</li>
-            <li>可调整分屏比例</li>
+            <li>点工具栏的「分屏浏览」，在右侧地址栏输入另一个网址并按回车</li>
             <li>每个分屏都可独立操作</li>
             <li>一键退出分屏模式</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🪟</span>
@@ -1642,38 +1682,36 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">空间管理</div>
           <h2>工作区</h2>
-          <p class="feature-desc">用工作区隔离不同场景的浏览，工作、学习、娱乐互不打扰</p>
+          <p class="feature-desc">按项目整理标签页，切换时只看这一组网页</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>工作区</strong>把你的标签页按场景分组管理，每个工作区都是独立的标签集合，切换工作区就像切换"另一个你"。</div>
+          <div class="highlight">为每个项目建一个<strong>工作区</strong>。标签栏会显示当前工作区的页面，切换回来可以接着浏览。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>多工作区</strong>：可创建多个工作区，例如"工作"、"学习"、"娱乐"</li>
-            <li><strong>独立标签集</strong>：每个工作区有独立的标签页</li>
-            <li><strong>一键切换</strong>：从工作区切换器中快速切换</li>
-            <li><strong>自定义图标和颜色</strong>：每个工作区可设置专属图标</li>
-            <li><strong>标签迁移</strong>：可将标签从一个工作区移到另一个</li>
+            <li>点工作区旁的<strong>加号</strong>，起一个容易辨认的名字。</li>
+            <li>新建时可选<strong>图标和颜色</strong>，方便在标签栏里找到它。</li>
+            <li>在当前工作区打开的<strong>新标签页</strong>会归到这一组。</li>
+            <li>启动时选择<strong>恢复上次会话</strong>，重开浏览器后仍可按原来的分组查看页面。</li>
           </ul>
           <h3>适用场景</h3>
           <ul>
-            <li>白天上班 → 工作工作区，晚上学习 → 学习工作区</li>
-            <li>多项目并行，每个项目独立工作区</li>
-            <li>个人和工作账号隔离</li>
+            <li>把项目的文档、看板和参考资料放在一起。</li>
+            <li>给课程单开一个工作区，下次接着看上次的讲义。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🗂️</span>
               <h4>工作区</h4>
-              <p>场景隔离 · 标签分组 · 一键切换</p>
+              <p>项目资料 · 标签分组 · 会话恢复</p>
             </div>
           </div>
-          <div class="preview-tags"><span>多场景</span><span>隔离</span><span>分组</span><span>切换</span></div>
+          <div class="preview-tags"><span>工作区</span><span>图标</span><span>分组</span><span>切换</span></div>
         </div>
       </div>
     </div>
@@ -1684,7 +1722,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">显示模式</div>
           <h2>全屏模式</h2>
-          <p class="feature-desc">隐藏所有界面元素，让网页内容铺满整个屏幕</p>
+          <p class="feature-desc">按 F11 收起浏览器工具栏，把更多屏幕空间留给网页。</p>
         </div>
       </div>
       <div class="feature-content">
@@ -1694,10 +1732,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           <h3>主要功能</h3>
           <ul>
             <li><strong>F11 快捷键</strong>：一键进入/退出全屏</li>
-            <li><strong>沉浸阅读</strong>：阅读模式 + 全屏，专注度拉满</li>
-            <li><strong>视频全屏</strong>：自动适配视频网站的全屏</li>
-            <li><strong>顶部唤起</strong>：鼠标移到屏幕顶部时唤回工具栏</li>
-            <li><strong>多显示器</strong>：在指定显示器全屏</li>
+            <li>阅读长文章时可以同时开启阅读模式。</li>
+            <li>演示结束后再按 F11，回到原标签继续操作。</li>
           </ul>
           <h3>使用场景</h3>
           <ul>
@@ -1707,12 +1743,12 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">⛶</span>
               <h4>全屏模式</h4>
-              <p>沉浸浏览 · F11 切换 · 鼠标唤起</p>
+              <p>F11 进入，再按一次退出</p>
             </div>
           </div>
           <div class="preview-tags"><span>F11</span><span>沉浸</span><span>无干扰</span></div>
@@ -1726,38 +1762,35 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">外观主题</div>
           <h2>暗色主题</h2>
-          <p class="feature-desc">护眼的深色界面，长时间使用也不疲劳</p>
+          <p class="feature-desc">浏览器外观和网页颜色分开设置。喜欢深色工具栏，也可以保留网站原来的配色。</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>暗色主题</strong>是 Zhi Browser 的默认主题，黑红配色不仅好看，更对长时间用眼友好。</div>
+          <div class="highlight">在外观设置里选择<strong>深色、浅色或跟随系统</strong>。如果当前网页太亮，还可以从工具栏开启网页暗色。</div>
           <h3>主要功能</h3>
           <ul>
             <li><strong>暗色 UI</strong>：浏览器整体界面采用深色配色</li>
             <li><strong>跟随系统</strong>：可选自动跟随 Windows 主题切换</li>
-            <li><strong>网页强制暗色</strong>：可对亮色网页应用暗色滤镜</li>
-            <li><strong>主题强度调节</strong>：暗色滤镜的强度可调</li>
-            <li><strong>白名单</strong>：对部分网站不应用暗色滤镜</li>
+            <li>为亮色网页应用暗色样式，已经是深色的网站沿用原来的配色。</li>
+            <li>关闭网页暗色即可恢复网站原来的样式。</li>
           </ul>
           <h3>设计理念</h3>
           <ul>
-            <li>黑红配色，主色 #ff3a5a</li>
-            <li>玻璃拟态 + 渐变光斑</li>
-            <li>关键操作有明确的视觉反馈</li>
+            <li>可切换浏览器外观风格，也可在主题页选择自己的配色。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🌙</span>
               <h4>暗色主题</h4>
-              <p>黑红配色 · 网页强制暗色 · 护眼</p>
+              <p>界面外观 · 跟随系统 · 网页暗色</p>
             </div>
           </div>
-          <div class="preview-tags"><span>暗色</span><span>护眼</span><span>滤镜</span><span>白名单</span></div>
+          <div class="preview-tags"><span>深色界面</span><span>跟随系统</span><span>网页暗色</span></div>
         </div>
       </div>
     </div>
@@ -1772,8 +1805,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <section class="section">
     <div class="section-header">
       <div class="section-tag">🤖 AI · 阅读</div>
-      <h2 class="section-title">让 AI 真正成为<span class="grad">浏览助手</span></h2>
-      <p class="section-desc">从网页内容理解到多轮对话，从沉浸阅读到一键翻译——AI 与浏览深度结合。</p>
+      <h2 class="section-title">读到哪里，<span class="grad">问到哪里</span></h2>
+      <p class="section-desc">在设置里接入自己的 AI 服务，就能总结当前网页、解释选中的段落，也能针对回答继续追问。</p>
     </div>
 
     <div class="feature-detail" id="ai-sidebar">
@@ -1782,18 +1815,18 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">AI 能力</div>
           <h2>AI 侧边栏</h2>
-          <p class="feature-desc">深度集成的 AI 侧边栏，围绕当前网页提供多种快捷 AI 操作模式</p>
+          <p class="feature-desc">打开一篇文章，原文在眼前，问题和回答留在侧栏。</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>AI 侧边栏</strong>是 Zhi Browser 最核心的功能，让 AI 真正与网页内容结合，成为你的浏览助手。</div>
+          <div class="highlight"><strong>AI 侧边栏</strong>会将执行操作所需的网页文本和你的问题发送到你配置的 AI 服务。需要核对一个结论时，可以回到原文查看上下文。</div>
           <h3>AI 模式</h3>
           <ul>
             <li><strong>省流模式</strong>：总结当前网页内容，快速获取核心要点和关键信息</li>
             <li><strong>丁真一下</strong>：检查网页内容是否存在事实错误、虚假信息或逻辑问题</li>
-            <li><strong>全网通缉</strong>：围绕当前网页主题进行联网搜索与补充信息</li>
+            <li><strong>全网通缉</strong>：围绕文章主题寻找延伸阅读。联网检索取决于所选服务和搜索设置。</li>
             <li><strong>大司马模式</strong>：站在反方角度分析网页中的逻辑漏洞和忽略因素</li>
           </ul>
           <h3>AI 能力</h3>
@@ -1801,13 +1834,13 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
             <li><strong>当前网页内容提取</strong>：自动分析和提取当前网页的正文内容</li>
             <li><strong>选中文本交互</strong>：选中网页中的任意文本，直接与 AI 对话</li>
             <li><strong>AI 侧边栏对话</strong>：随时与 AI 进行多轮对话</li>
-            <li><strong>AI Provider 配置</strong>：支持配置多个 AI 服务提供商</li>
+            <li>在设置中填写服务地址、模型名和 API Key，选择本次使用的 AI 服务。</li>
             <li><strong>OpenAI-compatible API</strong>：兼容标准的 OpenAI API 格式</li>
             <li><strong>快捷键呼出</strong>：一键呼出 AI 侧边栏</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🤖</span>
@@ -1832,7 +1865,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>阅读模式</strong>会自动分析网页结构，移除广告、侧边栏、推荐等干扰内容，只保留文章正文，让阅读更加专注。</div>
+          <div class="highlight">在新闻、博客或长文页面打开<strong>阅读模式</strong>，把正文单独展开。文章里的链接仍能点开，退出后还能接着填写原网页上的内容。</div>
           <h3>适用场景</h3>
           <ul>
             <li><strong>新闻文章</strong>：阅读新闻资讯时，过滤广告和推荐内容</li>
@@ -1845,12 +1878,12 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
             <li>自动识别文章正文区域</li>
             <li>保留图片和代码块</li>
             <li>优化排版和字体</li>
-            <li>可调整字体大小和主题</li>
-            <li>一键切换，即时生效</li>
+            <li>浅色和深色界面下都能辨认正文链接</li>
+            <li>退出阅读模式即可回到原网页</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">📖</span>
@@ -1869,31 +1902,26 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">语言工具</div>
           <h2>翻译功能</h2>
-          <p class="feature-desc">划词翻译与整页翻译，让外文网页不再是阅读障碍</p>
+          <p class="feature-desc">想弄懂一句话，可以翻译选区。想通读一篇文章，可以把中文译文放在原段落下方。</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>翻译功能</strong>支持选中文本的快速翻译，也支持整页翻译，让你看外文资料毫无压力。</div>
+          <div class="highlight">在设置中接入自己的 <strong>AI 服务</strong> 后，打开网页工具栏里的「沉浸式翻译」。浏览器会把识别到的文章段落发给该服务，译文直接显示在原文下面。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>划词翻译</strong>：选中文本后弹出翻译气泡</li>
-            <li><strong>整页翻译</strong>：一键翻译当前网页全部内容</li>
-            <li><strong>双语对照</strong>：翻译后保留原文，上下对照阅读</li>
-            <li><strong>多翻译引擎</strong>：可选 Google、DeepL、AI 翻译等</li>
-            <li><strong>语言自动识别</strong>：自动识别原文语言</li>
-            <li><strong>常用语种</strong>：中英日韩法德西俄等</li>
+            <li>选中一段文字，在 AI 侧栏查看中文翻译。</li>
+            <li>打开沉浸式翻译，逐段对照原文和简体中文译文。</li>
+            <li>进入阅读模式后，也可以给眼前的文章开启翻译。</li>
           </ul>
-          <h3>翻译质量</h3>
+          <h3>回到原文</h3>
           <ul>
-            <li>AI 翻译：调用 LLM 提供更自然的翻译</li>
-            <li>专业术语保留：技术词汇、品牌名等不强制翻译</li>
-            <li>语境感知：根据上下文调整翻译</li>
+            <li>再次点击沉浸式翻译即可收起译文，未完成的翻译也会停止。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🌐</span>
@@ -1912,34 +1940,31 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">记录工具</div>
           <h2>快捷笔记</h2>
-          <p class="feature-desc">浏览中随手记录灵感、摘录段落、整理信息</p>
+          <p class="feature-desc">在置顶小窗写笔记，网页可以继续看</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>快捷笔记</strong>是浏览过程中的随手记录工具——看到好句子直接划线收藏，想到想法立即记下，所有笔记自动关联来源网页。</div>
+          <div class="highlight">读到值得留存的段落，复制到<strong>快捷笔记</strong>里，再写下自己的想法。需要回看原文时，可以把网址一起贴进去。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>侧边栏笔记面板</strong>：随时打开，随手记录</li>
-            <li><strong>选中段落收藏</strong>：选中网页文本一键存为笔记</li>
-            <li><strong>来源链接</strong>：每条笔记自动记录来自哪个网页</li>
-            <li><strong>富文本支持</strong>：支持加粗、列表、代码块等格式</li>
-            <li><strong>标签分类</strong>：用标签管理笔记</li>
-            <li><strong>搜索笔记</strong>：全文搜索所有笔记</li>
-            <li><strong>导出 Markdown</strong>：导出为 Markdown 文件</li>
+            <li>在超级菜单里打开<strong>快捷笔记</strong>，也可使用默认快捷键 Alt + N。</li>
+            <li>点<strong>加号</strong>新建笔记，修改标题后，点顶部名称即可切换。</li>
+            <li>正文使用<strong>纯文本</strong>，底部显示字数和最近修改时间。</li>
+            <li>输入会<strong>自动保存在本机</strong>。保存失败时，草稿留在窗口里，可以重试。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">📝</span>
               <h4>快捷笔记</h4>
-              <p>随手记录 · 来源关联 · 标签管理</p>
+              <p>置顶小窗 · 纯文本 · 本地保存</p>
             </div>
           </div>
-          <div class="preview-tags"><span>笔记</span><span>摘录</span><span>标签</span><span>导出</span></div>
+          <div class="preview-tags"><span>Alt + N</span><span>摘录</span><span>自动保存</span></div>
         </div>
       </div>
     </div>
@@ -1954,8 +1979,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <section class="section">
     <div class="section-header">
       <div class="section-tag">🛠️ 效率工具</div>
-      <h2 class="section-title">让操作更<span class="grad">流畅快速</span></h2>
-      <p class="section-desc">手势、快捷键、侧边栏、截图、休眠——把每一次操作都做到最短路径。</p>
+      <h2 class="section-title">给常用操作<span class="grad">配上快捷键</span></h2>
+      <p class="section-desc">给经常用的命令换个顺手的按键，用鼠标手势切换标签，或截下网页里值得留下的一段。</p>
     </div>
 
     <div class="feature-detail" id="gestures">
@@ -1975,21 +2000,19 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           <ul>
             <li><strong>← 向左</strong>：后退到上一页</li>
             <li><strong>→ 向右</strong>：前进到下一页</li>
-            <li><strong>↑ 向上</strong>：刷新当前页面</li>
-            <li><strong>↓ 向下</strong>：关闭当前标签页</li>
-            <li><strong>↑↓ 上下</strong>：新建标签页</li>
-            <li><strong>→← 右左</strong>：恢复关闭的标签页</li>
+            <li><strong>↑</strong> 回到页首，<strong>→↓</strong> 滚到页尾</li>
+            <li><strong>↓</strong> 新建标签，<strong>↓→</strong> 关闭当前标签</li>
+            <li><strong>↑↓</strong> 刷新网页，<strong>↓↑</strong> 停止加载</li>
+            <li><strong>←→</strong> 恢复上一个关闭的标签</li>
           </ul>
           <h3>功能特点</h3>
           <ul>
             <li>实时显示手势轨迹</li>
-            <li>支持自定义手势</li>
-            <li>可视化手势设置界面</li>
-            <li>可开关手势功能</li>
+            <li>按住右键，沿箭头方向拖动，松开后执行。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🖱️</span>
@@ -2008,14 +2031,14 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">键盘操作</div>
           <h2>快捷键系统</h2>
-          <p class="feature-desc">完善的快捷键体系，键盘党的福音</p>
+          <p class="feature-desc">给查找、书签和标签页操作设置顺手的按键</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>快捷键系统</strong>覆盖了浏览器的几乎所有操作。不用碰鼠标，键盘就能完成全部浏览。</div>
-          <h3>常用快捷键</h3>
+          <div class="highlight">打开<strong>快捷键编辑器</strong>，按功能名称或组合键查找命令。点选当前按键，直接按下想用的新组合。</div>
+          <h3>常用默认快捷键</h3>
           <ul>
             <li><strong>Ctrl + T</strong>：新建标签页</li>
             <li><strong>Ctrl + W</strong>：关闭标签页</li>
@@ -2030,18 +2053,18 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           </ul>
           <h3>自定义</h3>
           <ul>
-            <li>所有快捷键可在设置中自定义</li>
-            <li>支持组合键：Ctrl / Alt / Shift</li>
-            <li>冲突检测，避免重复绑定</li>
+            <li>可以停用单个快捷键，也可以恢复默认按键。</li>
+            <li>组合键已绑定其他命令时，编辑器会指出冲突的功能。</li>
+            <li>全局热键遇到系统占用时会有提示，可以换键或稍后重试。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">⌨️</span>
               <h4>快捷键系统</h4>
-              <p>覆盖全功能 · 完全可定制</p>
+              <p>按键编辑 · 冲突提示 · 恢复默认</p>
             </div>
           </div>
           <div class="preview-tags"><span>Ctrl+T</span><span>Ctrl+W</span><span>F11</span><span>自定义</span></div>
@@ -2074,12 +2097,12 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           <ul>
             <li>可添加多个网站到侧边栏</li>
             <li>快速切换查看</li>
-            <li>支持刷新和关闭</li>
-            <li>可调整侧边栏宽度</li>
+            <li>修改已保存的网址，打开的面板会切换到新页面</li>
+            <li>看完即可收起面板，下次仍可从列表打开</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">📌</span>
@@ -2098,35 +2121,33 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">截屏标注</div>
           <h2>截图工具</h2>
-          <p class="feature-desc">网页截图 + 标注 + 一键保存或分享</p>
+          <p class="feature-desc">框选网页区域，标注后可复制、保存或置顶</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>截图工具</strong>专为网页设计，支持区域截图、可视区域截图、整页长截图三种模式，截完直接标注。</div>
+          <div class="highlight">按 Alt + A 打开<strong>截图工具</strong>，拖出选区后即可标注。需要截取整篇网页时，可单独使用长截图。</div>
           <h3>截图模式</h3>
           <ul>
-            <li><strong>区域截图</strong>：自由拖拽选区</li>
-            <li><strong>可视截图</strong>：当前可见区域</li>
-            <li><strong>整页长截图</strong>：自动滚动整个网页拼接成长图</li>
-            <li><strong>元素截图</strong>：自动识别网页元素边界</li>
+            <li><strong>区域截图</strong>：拖动鼠标框住所需内容，按 Esc 可取消</li>
+            <li><strong>长截图</strong>：按 Alt + L，浏览器会滚动当前网页，将拼好的长图复制到剪贴板</li>
           </ul>
           <h3>标注工具</h3>
           <ul>
-            <li>矩形 / 椭圆 / 箭头 / 画笔</li>
-            <li>文字标注 / 高亮 / 马赛克</li>
-            <li>颜色与粗细可调</li>
+            <li>用矩形、箭头或序号标出重点</li>
+            <li>添加文字，或用马赛克遮住一块区域</li>
+            <li>可选择标注颜色，也可撤销上一步</li>
           </ul>
-          <h3>保存与分享</h3>
+          <h3>保存与复制</h3>
           <ul>
-            <li>保存到本地文件夹</li>
+            <li>点「保存」选择位置，保存为 PNG 图片</li>
             <li>复制到剪贴板</li>
             <li>固定到桌面（贴图）</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">📷</span>
@@ -2145,39 +2166,36 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">性能优化</div>
           <h2>标签休眠</h2>
-          <p class="feature-desc">长时间未活动的标签自动休眠，释放内存</p>
+          <p class="feature-desc">让闲置的后台标签休眠，需要时再打开</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>标签休眠</strong>会自动检测长时间未使用的标签页，释放它们占用的内存与 CPU 资源，再次切换回时无缝唤醒。</div>
+          <div class="highlight">右键点击标签，选「休眠标签页」即可释放网页占用的资源。也可在设置中开启「自动休眠后台标签页」。</div>
           <h3>主要功能</h3>
           <ul>
             <li><strong>自动休眠</strong>：超过设定时间未访问的标签自动休眠</li>
-            <li><strong>休眠图标</strong>：休眠标签 favicon 变淡，一目了然</li>
-            <li><strong>瞬时唤醒</strong>：点击休眠标签立即恢复</li>
-            <li><strong>白名单保护</strong>：常用网站可加入白名单，永不休眠</li>
+            <li><strong>休眠图标</strong>：标签上的月牙表示页面已休眠</li>
+            <li><strong>点击唤醒</strong>：重新加载原网址，并尝试回到之前的滚动位置</li>
             <li><strong>休眠时长</strong>：可配置 5 分钟 / 30 分钟 / 1 小时等</li>
-            <li><strong>状态保留</strong>：休眠不丢失页面状态（表单、滚动位置）</li>
+            <li><strong>保护草稿</strong>：检测到已编辑的表单或正在播放的声音时，跳过该标签</li>
           </ul>
-          <h3>性能收益</h3>
+          <h3>批量休眠</h3>
           <ul>
-            <li>开 50+ 标签时仍流畅</li>
-            <li>显著降低内存占用</li>
-            <li>降低后台 CPU 消耗</li>
+            <li>按 Alt + H 可休眠其他符合条件的标签，继续使用当前页</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">💤</span>
               <h4>标签休眠</h4>
-              <p>自动休眠 · 节省内存 · 瞬时唤醒</p>
+              <p>自动休眠 · 节省内存 · 点击唤醒</p>
             </div>
           </div>
-          <div class="preview-tags"><span>休眠</span><span>省内存</span><span>白名单</span></div>
+          <div class="preview-tags"><span>休眠</span><span>省内存</span><span>保护草稿</span></div>
         </div>
       </div>
     </div>
@@ -2192,8 +2210,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <section class="section">
     <div class="section-header">
       <div class="section-tag">📦 资源 · 下载</div>
-      <h2 class="section-title">完整的<span class="grad">资源处理链路</span></h2>
-      <p class="section-desc">从嗅探发现到外部下载，从下载管理到脚本扩展，把网页资源彻底掌握。</p>
+      <h2 class="section-title">找到网页里的<span class="grad">媒体文件</span></h2>
+      <p class="section-desc">播放音视频或浏览内嵌 PDF 时，可以在资源嗅探面板找到文件地址，复制链接或发送到下载器。</p>
     </div>
 
     <div class="feature-detail" id="sniffing">
@@ -2202,25 +2220,24 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">资源工具</div>
           <h2>资源嗅探</h2>
-          <p class="feature-desc">帮助发现网页中的媒体资源和下载资源，辅助下载</p>
+          <p class="feature-desc">从当前标签找出已经加载的音视频、PDF 和压缩包链接</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>资源嗅探</strong>功能会监控网页加载的资源，识别并列出页面中的图片、视频、音频等媒体资源。</div>
+          <div class="highlight"><strong>资源嗅探</strong>会根据文件地址和服务器返回的类型识别资源。同一地址在当前页面只显示一次。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>图片资源检测</strong>：识别页面中的图片资源，支持预览和下载</li>
-            <li><strong>视频资源检测</strong>：检测视频文件，获取视频地址</li>
-            <li><strong>音频资源检测</strong>：发现音频文件资源</li>
-            <li><strong>其他资源检测</strong>：识别文档、压缩包等下载资源</li>
-            <li><strong>辅助外部下载器调用</strong>：一键调用外部下载器</li>
-            <li><strong>分析网页加载内容</strong>：查看页面加载的所有资源</li>
+            <li>播放视频后，可查看识别到的视频文件或播放列表地址。</li>
+            <li>播放音频后，可查看 MP3、WAV 等音频文件的地址。</li>
+            <li>列表也会收录页面加载的 PDF 和 ZIP 等文件。</li>
+            <li>按文件名和类型挑选资源。服务器提供大小时，列表会一并显示。</li>
+            <li>点击「复制」可取出原地址，点击「下载」可交给已配置的下载器。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🔍</span>
@@ -2228,7 +2245,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
               <p>媒体检测 · 资源列表 · 辅助下载</p>
             </div>
           </div>
-          <div class="preview-tags"><span>图片</span><span>视频</span><span>音频</span><span>资源</span></div>
+          <div class="preview-tags"><span>视频</span><span>音频</span><span>PDF</span><span>压缩包</span></div>
         </div>
       </div>
     </div>
@@ -2239,13 +2256,13 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">下载工具</div>
           <h2>外部下载器对接</h2>
-          <p class="feature-desc">支持与 IDM、FDM、NDM 等外部下载器配合使用</p>
+          <p class="feature-desc">把文件链接发送给电脑上已安装的 IDM、FDM 或 NDM</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>外部下载器对接</strong>让你可以方便地调用本地下载工具，享受专业下载软件的加速能力。</div>
+          <div class="highlight">在设置里选择<strong>外部下载器</strong>并确认程序路径。发送链接后，可在该程序中查看进度和保存位置。</div>
           <h3>支持的下载器</h3>
           <ul>
             <li><strong>IDM</strong>：Internet Download Manager</li>
@@ -2255,14 +2272,12 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           </ul>
           <h3>功能特点</h3>
           <ul>
-            <li>一键调用外部下载器</li>
-            <li>自动传递下载链接</li>
-            <li>可配置默认下载器</li>
-            <li>支持选择调用哪个下载器</li>
+            <li>检测常见安装路径，也可手动填写程序位置。</li>
+            <li>在资源嗅探面板点击「下载」，将选中的链接发送给该程序。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">💾</span>
@@ -2281,32 +2296,28 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">下载管理</div>
           <h2>下载管理</h2>
-          <p class="feature-desc">完整下载管理：列表、暂停、继续、删除、打开文件等</p>
+          <p class="feature-desc">查看下载状态、保存位置和最近下载的文件</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>下载管理</strong>提供了完整的下载任务管理功能，你可以查看、暂停、继续、删除下载任务。</div>
+          <div class="highlight">想找刚下好的文件，可以在<strong>下载管理</strong>中搜索文件名，直接打开文件或所在文件夹。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>下载列表查看</strong>：查看当前和历史下载任务</li>
-            <li><strong>暂停/继续</strong>：暂停下载，随时继续</li>
-            <li><strong>删除任务</strong>：删除不需要的下载任务</li>
-            <li><strong>打开文件</strong>：快速打开已下载的文件</li>
-            <li><strong>打开文件夹</strong>：打开下载文件所在目录</li>
-            <li><strong>下载进度显示</strong>:实时显示下载进度和速度</li>
+            <li>在下载面板查看文件名、已接收大小和任务状态。</li>
+            <li>内置下载器支持暂停、继续和取消进行中的任务。</li>
+            <li>点击「打开目录」可在文件夹里找到下载结果。</li>
+            <li>需要再次下载时，可从记录中复制原始链接。</li>
           </ul>
-          <h3>功能特点</h3>
+          <h3>整理记录</h3>
           <ul>
-            <li>显示文件名和大小</li>
-            <li>显示下载进度条</li>
-            <li>显示下载速度</li>
-            <li>记录下载历史</li>
+            <li>移除记录后，已经保存的文件仍在原目录。</li>
+            <li>开启「保存下载记录」可在下次启动时查找之前的下载。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">📥</span>
@@ -2325,37 +2336,31 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">扩展增强</div>
           <h2>用户脚本引擎</h2>
-          <p class="feature-desc">内置类 Tampermonkey 的用户脚本能力，支持网页增强和自动化操作</p>
+          <p class="feature-desc">用 .user.js 脚本为常用网站调整样式、添加操作</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>用户脚本引擎</strong>让你可以安装和运行各种用户脚本，增强特定网站的功能，实现自动化操作。</div>
+          <div class="highlight">把 <strong>.user.js</strong> 链接粘贴到用户脚本面板。启用后，脚本会在符合其网址规则的页面上运行。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>网页增强</strong>：为特定网站添加额外功能和便利操作</li>
-            <li><strong>自动化操作</strong>：自动完成重复任务，如表单填写、签到等</li>
-            <li><strong>页面样式修改</strong>：自定义网页的外观和布局</li>
-            <li><strong>特定网站功能扩展</strong>：为常用网站添加专属功能</li>
-            <li><strong>个人脚本管理</strong>：管理自己安装的用户脚本</li>
+            <li>按需安装脚本，例如给特定网站调整样式或增加快捷操作。</li>
+            <li>在脚本列表中查看名称和版本，单独启用、停用或移除。</li>
           </ul>
           <h3>脚本能力</h3>
           <ul>
-            <li>兼容主流用户脚本格式</li>
-            <li>支持脚本注入和执行</li>
-            <li>提供 GM API 接口</li>
-            <li>脚本权限控制</li>
-            <li>按网站匹配规则</li>
+            <li>各脚本在独立环境中运行，并根据网址匹配规则决定是否加载。</li>
+            <li>支持部分 GM 接口，例如添加样式、读写脚本自己的数据。可用权限由脚本声明。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🎭</span>
               <h4>用户脚本</h4>
-              <p>Tampermonkey 兼容 · 网页增强</p>
+              <p>网址匹配 · 独立启停</p>
             </div>
           </div>
           <div class="preview-tags"><span>脚本管理</span><span>自动化</span><span>网站增强</span></div>
@@ -2373,8 +2378,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <section class="section">
     <div class="section-header">
       <div class="section-tag">🔐 数据 · 隐私</div>
-      <h2 class="section-title">数据掌握在<span class="grad">你自己手里</span></h2>
-      <p class="section-desc">书签、历史、密码、代理、无痕、广告拦截、扩展——全套数据与隐私管理能力。</p>
+      <h2 class="section-title">管理书签和<span class="grad">浏览记录</span></h2>
+      <p class="section-desc">从功能中心找回看过的页面，整理收藏，也可以调整代理和广告拦截设置。</p>
     </div>
 
     <div class="feature-detail" id="bookmarks">
@@ -2383,25 +2388,23 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">收藏管理</div>
           <h2>书签管理</h2>
-          <p class="feature-desc">支持收藏和整理你喜欢的网页，提供书签页面管理</p>
+          <p class="feature-desc">把常用网址放进书签栏，收藏多了也能按文件夹找到</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>书签管理</strong>让你可以收藏喜欢的网页，创建文件夹整理书签，快速访问常用网站。</div>
+          <div class="highlight">按 <strong>Ctrl + D</strong> 收藏当前页。在书签面板里可以编辑名称、网址和所属文件夹，也能直接打开收藏的网页。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>添加书签</strong>：一键收藏当前网页</li>
-            <li><strong>文件夹管理</strong>：创建文件夹整理书签</li>
-            <li><strong>编辑书签</strong>：修改书签名称和网址</li>
-            <li><strong>删除书签</strong>：删除不需要的书签</li>
-            <li><strong>拖拽排序</strong>：调整书签顺序</li>
-            <li><strong>导入导出</strong>：备份和恢复书签</li>
+            <li>按<strong>标题或网址</strong>搜索，或只查看某个文件夹。</li>
+            <li>在面板里<strong>手动添加</strong>网址，填上名称和文件夹。</li>
+            <li>在<strong>新标签页</strong>打开书签，或复制链接发给别人。</li>
+            <li>按 <strong>Ctrl + Shift + B</strong> 显示或收起书签栏。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">📚</span>
@@ -2409,7 +2412,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
               <p>收藏 · 整理 · 快速访问</p>
             </div>
           </div>
-          <div class="preview-tags"><span>收藏</span><span>文件夹</span><span>编辑</span><span>导入</span></div>
+          <div class="preview-tags"><span>收藏</span><span>文件夹</span><span>编辑</span><span>搜索</span></div>
         </div>
       </div>
     </div>
@@ -2420,24 +2423,23 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">历史管理</div>
           <h2>历史记录</h2>
-          <p class="feature-desc">快速回溯你的浏览历史，按时间或站点查看</p>
+          <p class="feature-desc">记得网页标题里的一个词，也能找回之前看过的页面</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>历史记录</strong>让你可以查看所有浏览过的网页，方便重新访问之前看到的内容。</div>
+          <div class="highlight">按 <strong>Ctrl + H</strong> 打开历史记录。知道是哪天看的就按日期找，只记得网站名称也可以搜。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>按时间查看</strong>：按日期分组显示历史记录</li>
-            <li><strong>按站点查看</strong>：按网站域名组织历史记录</li>
-            <li><strong>搜索历史</strong>：快速搜索浏览历史</li>
-            <li><strong>删除历史</strong>：删除单条或清空全部历史</li>
-            <li><strong>历史预览</strong>：鼠标悬停显示缩略图</li>
+            <li>记录<strong>按日期分组</strong>，每条显示访问时间、标题和网址。</li>
+            <li>输入<strong>标题或网址的一部分</strong>即可筛选记录。</li>
+            <li>点记录重新访问，也可以<strong>复制链接</strong>或在新标签页打开。</li>
+            <li>可以删除单条记录，也可以<strong>勾选多条</strong>一起删除。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">⏰</span>
@@ -2456,39 +2458,31 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">凭证管理</div>
           <h2>密码管理</h2>
-          <p class="feature-desc">本地加密保存账号密码，登录时自动填充</p>
+          <p class="feature-desc">在本机保存密码，登录时点选账号填入</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>密码管理</strong>使用本地加密存储账号密码，所有数据都在你自己的电脑上，不上云、不联网，安全可控。</div>
+          <div class="highlight">提交登录表单后，看到「保存密码？」时核对网站和账号，再点「保存」。之后可在<strong>密码管理</strong>中查看条目或删除旧账号。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>自动保存</strong>：登录后询问是否保存密码</li>
-            <li><strong>自动填充</strong>：再次访问时自动填入账号密码</li>
+            <li><strong>更新密码</strong>：已有账号出现「更新密码？」时，点「更新」保存新密码</li>
+            <li><strong>点选填充</strong>：回到同一网站，在「填充密码」提示中点选账号</li>
             <li><strong>密码列表</strong>：管理所有已保存的凭证</li>
-            <li><strong>本地加密</strong>：使用系统级加密 API 保存数据</li>
-            <li><strong>查看密码</strong>：需系统验证后才能查看明文</li>
-            <li><strong>导入导出</strong>：与其他浏览器互通</li>
-          </ul>
-          <h3>安全特性</h3>
-          <ul>
-            <li>数据本地存储，绝不上云</li>
-            <li>使用 DPAPI 等系统加密</li>
-            <li>主密码二次保护（可选）</li>
+            <li><strong>本地加密</strong>：密码由操作系统加密后保存在本机</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🔑</span>
               <h4>密码管理</h4>
-              <p>本地加密 · 自动填充 · 安全可控</p>
+              <p>确认保存 · 本地加密 · 点选填充</p>
             </div>
           </div>
-          <div class="preview-tags"><span>本地</span><span>加密</span><span>自动填充</span></div>
+          <div class="preview-tags"><span>本地</span><span>加密</span><span>点选填充</span></div>
         </div>
       </div>
     </div>
@@ -2499,34 +2493,31 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">网络配置</div>
           <h2>代理管理</h2>
-          <p class="feature-desc">灵活的代理配置，支持 HTTP / SOCKS5 / PAC</p>
+          <p class="feature-desc">导入订阅，在普通浏览会话中启用代理并选择节点</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>代理管理</strong>提供独立于系统的代理配置，让浏览器走自己的代理通道，不影响其他应用。</div>
+          <div class="highlight">在<strong>代理管理</strong>中填写订阅链接，先更新订阅，再启用代理。启用后，普通浏览会话通过本机 mihomo 内核连接。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>HTTP 代理</strong>：支持 HTTP / HTTPS 代理</li>
-            <li><strong>SOCKS5 代理</strong>：支持 SOCKS5 协议</li>
-            <li><strong>PAC 脚本</strong>：通过 PAC 文件实现规则代理</li>
-            <li><strong>多配置切换</strong>：保存多组代理，一键切换</li>
-            <li><strong>规则模式</strong>：按域名走不同代理</li>
-            <li><strong>认证支持</strong>：用户名密码认证</li>
-            <li><strong>状态指示</strong>：地址栏显示当前代理状态</li>
+            <li>更新订阅时会验证配置。更新失败后保留上次可用的配置。</li>
+            <li>从订阅提供的分组中选择节点，查看节点延迟。</li>
+            <li>面板显示内核运行状态与日志，方便排查连接问题。</li>
+            <li>可设置浏览器启动时自动连接，也可以关闭代理恢复直连。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🌍</span>
               <h4>代理管理</h4>
-              <p>HTTP · SOCKS5 · PAC 规则</p>
+              <p>订阅更新 · 分组与节点 · 连接状态</p>
             </div>
           </div>
-          <div class="preview-tags"><span>HTTP</span><span>SOCKS5</span><span>PAC</span><span>规则</span></div>
+          <div class="preview-tags"><span>订阅</span><span>节点</span><span>日志</span></div>
         </div>
       </div>
     </div>
@@ -2537,36 +2528,32 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">隐私保护</div>
           <h2>无痕模式</h2>
-          <p class="feature-desc">不留下任何浏览痕迹的临时浏览模式</p>
+          <p class="feature-desc">用独立的临时会话访问网页</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>无痕模式</strong>下浏览的内容不会写入历史、Cookie、缓存、密码等任何本地数据，关闭即彻底清除。</div>
+          <div class="highlight"><strong>无痕模式</strong>将临时登录和日常浏览分开。关闭最后一个无痕标签后，浏览器会清理这次会话的站点数据。</div>
           <h3>主要功能</h3>
           <ul>
-            <li><strong>独立会话</strong>：与正常会话完全隔离</li>
-            <li><strong>不记历史</strong>：浏览过的网页不进入历史记录</li>
-            <li><strong>不存 Cookie</strong>：会话级 Cookie，关闭即清</li>
-            <li><strong>不存缓存</strong>：不留下页面缓存</li>
-            <li><strong>不留密码</strong>：不询问保存密码</li>
-            <li><strong>差异化界面</strong>：无痕窗口有明显视觉标识</li>
+            <li>按 <strong>Ctrl + Shift + N</strong> 新建无痕标签，标签上有专门的标记。</li>
+            <li><strong>登录状态</strong>与普通标签分开，同一批无痕标签之间共享临时 Cookie。</li>
+            <li>无痕网页<strong>不会加入浏览历史</strong>，浏览器也不会提示保存这些页面的密码。</li>
           </ul>
           <h3>使用场景</h3>
           <ul>
-            <li>临时登录他人账号</li>
-            <li>测试网站不带缓存的状态</li>
-            <li>个人隐私浏览</li>
+            <li>临时登录另一个账号，同时保留普通标签里的登录状态。</li>
+            <li>从新的无痕会话打开自己的网页，查看访客看到的内容。</li>
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🕶️</span>
               <h4>无痕模式</h4>
-              <p>不留痕迹 · 独立会话 · 隐私保护</p>
+              <p>临时登录 · 独立会话</p>
             </div>
           </div>
           <div class="preview-tags"><span>无痕</span><span>隐私</span><span>独立</span></div>
@@ -2586,30 +2573,17 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight"><strong>广告拦截</strong>使用主流过滤规则（EasyList / EasyPrivacy 等），拦截广告、追踪器、弹窗，提升加载速度并保护隐私。</div>
-          <h3>主要功能</h3>
-          <ul>
-            <li><strong>规则订阅</strong>：内置主流广告过滤规则</li>
-            <li><strong>自定义规则</strong>：自己写规则拦截特定元素</li>
-            <li><strong>统计面板</strong>：显示已拦截数量、节省流量</li>
-            <li><strong>白名单</strong>：信任的网站不拦截</li>
-            <li><strong>元素拾取</strong>：右键选择"拦截此元素"</li>
-            <li><strong>追踪器拦截</strong>：阻止跨站追踪</li>
-          </ul>
-          <h3>性能影响</h3>
-          <ul>
-            <li>拦截规则在底层执行，性能影响小</li>
-            <li>页面加载速度通常更快</li>
-            <li>降低带宽消耗</li>
-          </ul>
+          <div class="highlight">打开<strong>广告拦截</strong>后，浏览器会按内置规则过滤匹配的网络请求。</div>
+          <h3>页面显示不全时</h3>
+          <p>先查看最近的拦截记录。如果信任这个站点，可以把它加入白名单，再刷新页面。</p>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🛡️</span>
               <h4>广告拦截</h4>
-              <p>规则订阅 · 元素拾取 · 追踪保护</p>
+              <p>内置规则 · 拦截记录 · 白名单</p>
             </div>
           </div>
           <div class="preview-tags"><span>规则</span><span>白名单</span><span>统计</span></div>
@@ -2623,36 +2597,23 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">生态扩展</div>
           <h2>扩展管理</h2>
-          <p class="feature-desc">支持 Chrome 扩展生态，统一管理已安装扩展</p>
+          <p class="feature-desc">安装本地扩展，按需启用、停用或卸载</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
-          <h3>功能介绍</h3>
-          <div class="highlight"><strong>扩展管理</strong>提供扩展安装、启用 / 禁用、卸载、权限查看等完整能力，未来计划兼容 Chrome 扩展生态。</div>
-          <h3>主要功能</h3>
-          <ul>
-            <li><strong>扩展列表</strong>：所有已安装扩展一目了然</li>
-            <li><strong>启用 / 禁用</strong>：随时开关扩展</li>
-            <li><strong>卸载扩展</strong>：彻底删除不需要的扩展</li>
-            <li><strong>权限查看</strong>：清楚每个扩展请求了哪些权限</li>
-            <li><strong>开发者模式</strong>：加载本地未打包扩展</li>
-            <li><strong>更新检测</strong>：自动检查扩展更新</li>
-          </ul>
-          <h3>未来计划</h3>
-          <ul>
-            <li>兼容 Chrome Web Store 扩展（路线图 v4.0）</li>
-            <li>本地扩展商店</li>
-            <li>扩展隔离与沙箱</li>
-          </ul>
+          <h3>从哪里打开</h3>
+          <p>在地址栏输入 <strong>zhi://extensions</strong>，或从右上角菜单选择「扩展」。</p>
+          <h3>本地安装与管理</h3>
+          <p>可以选择扩展文件夹或 .crx 安装包。停用状态会在下次启动时保留。卸载从文件夹安装的扩展后，你选择的源文件夹仍在原处。</p>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">🖼️ 功能预览</div>
+          <div class="preview-title">功能示意</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🧩</span>
               <h4>扩展管理</h4>
-              <p>统一管理 · 权限可见 · 兼容计划</p>
+              <p>本地安装 · 启用与停用 · 卸载</p>
             </div>
           </div>
           <div class="preview-tags"><span>扩展</span><span>权限</span><span>开发者</span></div>
@@ -2667,14 +2628,14 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
 <section class="section">
   <div class="section-header">
     <div class="section-tag">🤖 AI 深度集成</div>
-    <h2 class="section-title">四种模式，<span class="grad">一键切换</span></h2>
-    <p class="section-desc">围绕当前网页内容，AI 提供四种快捷处理方式</p>
+    <h2 class="section-title">同一篇文章，<span class="grad">换个问法</span></h2>
+    <p class="section-desc">先读摘要，再核对疑点，或者看看持不同意见的人会怎么说。</p>
   </div>
 
   <div class="features-grid-4">
     <div class="feat-card"><div class="feat-icon">🎯</div><h4>省流模式</h4><p>快速总结网页内容，提取核心要点，节省阅读时间</p></div>
     <div class="feat-card"><div class="feat-icon">🔍</div><h4>丁真一下</h4><p>检查网页内容是否存在事实错误或逻辑问题</p></div>
-    <div class="feat-card"><div class="feat-icon">🌐</div><h4>全网通缉</h4><p>围绕当前网页主题进行联网搜索与补充信息</p></div>
+    <div class="feat-card"><div class="feat-icon">🌐</div><h4>全网通缉</h4><p>围绕文章主题寻找延伸阅读。联网检索取决于所选服务和搜索设置。</p></div>
     <div class="feat-card"><div class="feat-icon">💭</div><h4>大司马模式</h4><p>站在反方角度分析网页中的逻辑漏洞</p></div>
   </div>
 </section>
@@ -2692,7 +2653,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
     <div class="tech-card"><h4>Electron</h4><p>跨平台桌面应用框架，提供稳定的浏览器内核支持</p><div class="tech-items"><span>Chromium</span><span>Node.js</span></div></div>
     <div class="tech-card"><h4>React</h4><p>现代化前端框架，组件化开发，性能优秀</p><div class="tech-items"><span>Hooks</span><span>State Management</span></div></div>
     <div class="tech-card"><h4>TypeScript</h4><p>类型安全的 JavaScript，提高代码可维护性</p><div class="tech-items"><span>类型检查</span><span>类型提示</span></div></div>
-    <div class="tech-card"><h4>WebView2</h4><p>基于最新 Chromium 内核的 WebView，性能卓越</p><div class="tech-items"><span>Modern Web</span><span>GPU 加速</span></div></div>
+    <div class="tech-card"><h4>WebContentsView</h4><p>基于 Electron Chromium 内核的多视图浏览架构，兼顾桌面能力与现代网页兼容性</p><div class="tech-items"><span>Chromium</span><span>GPU 加速</span></div></div>
     <div class="tech-card"><h4>Build Tools</h4><p>现代化的构建工具链，提高开发效率</p><div class="tech-items"><span>Vite</span><span>ESBuild</span></div></div>
     <div class="tech-card"><h4>Packaging</h4><p>专业的打包工具，生成 Windows 安装包</p><div class="tech-items"><span>electron-builder</span><span>NSIS</span></div></div>
   </div>
@@ -2704,15 +2665,16 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <div class="section-header">
     <div class="section-tag">🚀 开发路线图</div>
     <h2 class="section-title">持续迭代的<span class="grad">开发计划</span></h2>
-    <p class="section-desc">从 v1.0 到 v4.0，Zhi Browser 正在持续进化</p>
+    <p class="section-desc">已发布版本可在 GitHub 下载，后续计划以实际发布说明为准。</p>
   </div>
 
   <div class="roadmap">
     <div class="roadmap-item done"><div class="roadmap-dot"></div><div class="roadmap-date">2024 Q1</div><div class="roadmap-title">v1.0 - 基础版本</div><div class="roadmap-desc">基础的浏览器功能：多标签页、地址栏、下载管理、书签管理、历史记录</div></div>
     <div class="roadmap-item done"><div class="roadmap-dot"></div><div class="roadmap-date">2024 Q2</div><div class="roadmap-title">v2.0 - AI 集成</div><div class="roadmap-desc">AI 侧边栏、网页内容理解、多种 AI 模式、用户脚本引擎、资源嗅探</div></div>
     <div class="roadmap-item done"><div class="roadmap-dot"></div><div class="roadmap-date">2024 Q4</div><div class="roadmap-title">v3.0 - 功能完善</div><div class="roadmap-desc">鼠标手势、分屏浏览、侧边栏网页、阅读模式、高级工具、性能优化</div></div>
-    <div class="roadmap-item current"><div class="roadmap-dot"></div><div class="roadmap-date">2025 Q3</div><div class="roadmap-title">v3.2 - 当前版本</div><div class="roadmap-desc">25 项核心功能矩阵稳定，体验细节打磨，性能与稳定性持续优化</div></div>
-    <div class="roadmap-item"><div class="roadmap-dot"></div><div class="roadmap-date">2026 Q2</div><div class="roadmap-title">v4.0 - 生态扩展</div><div class="roadmap-desc">兼容 Chrome 扩展生态、更多 AI 能力、跨平台支持、同步功能、主题商店</div></div>
+    <div class="roadmap-item done"><div class="roadmap-dot"></div><div class="roadmap-date">2025 Q3</div><div class="roadmap-title">v3.2 - 体验打磨</div><div class="roadmap-desc">更新默认主页和 Windows 安装包</div></div>
+    <div class="roadmap-item current"><div class="roadmap-dot"></div><div class="roadmap-date">2026 Q2</div><div class="roadmap-title">v3.3 - 当前版本</div><div class="roadmap-desc">从右上角菜单打开功能中心，整理书签、查看下载或自定义快捷键</div></div>
+    <div class="roadmap-item"><div class="roadmap-dot"></div><div class="roadmap-date">规划中</div><div class="roadmap-title">v4.0 - 生态扩展</div><div class="roadmap-desc">兼容 Chrome 扩展生态、更多 AI 能力、跨平台支持、同步功能、主题商店</div></div>
   </div>
 </section>
 
@@ -2720,8 +2682,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
   <div class="footer-links">
     <a href="https://github.com/dzejy/zhi-browser" target="_blank">GitHub</a>
     <a href="https://github.com/dzejy/zhi-browser/issues" target="_blank">反馈问题</a>
-    <a href="https://github.com/dzejy/zhi-browser/blob/main/LICENSE" target="_blank">许可证</a>
-    <a href="#">隐私政策</a>
+    <a href="https://github.com/dzejy/zhi-browser/releases">版本记录</a>
   </div>
   <div class="footer-copy">
     Made with <span class="heart">❤️</span> by Zhi Browser Team · Built on Electron
@@ -2807,7 +2768,7 @@ window.addEventListener('scroll', () => {
  * 设计：
  * - 单一数据源 currentActiveId
  * - 用 IntersectionObserver + 滚动校准 共同决定当前 active
- * - 点击跳转：标记 isProgrammaticScroll，立即写入预期 active，不再被滚动事件抢走
+ * - 点击导航时立即高亮目标，跳转交给浏览器的锚点导航
  * - active 切换 → 同步 toc / 顶部 nav / 弧形指示条 / 高亮分组
  * - hover 永远不参与 active 计算（只通过 CSS 视觉反馈）
  */
@@ -2832,7 +2793,6 @@ const topLinks = Array.from(document.querySelectorAll('.nav-links a'));
 
 let currentActiveId = null;
 let lockUntil = 0;          // 程序化滚动时锁定一段时间
-let isProgrammatic = false;
 
 function setActive(id, { fromClick = false } = {}) {
   if (!id || id === currentActiveId) {
@@ -2942,36 +2902,25 @@ function isFeatureVisible(id) {
 
 /* ============= 点击跳转：统一锁定 active ============= */
 tocLinks.forEach(link => {
-  link.addEventListener('click', (e) => {
-    e.preventDefault();
+  link.addEventListener('click', () => {
     const id = link.getAttribute('href').slice(1);
     const el = document.getElementById(id);
     if (!el) return;
 
-    isProgrammatic = true;
     lockUntil = Date.now() + 900; // 锁 0.9s，覆盖 smooth 滚动
     setActive(id, { fromClick: true });
 
-    const target = el.getBoundingClientRect().top + window.scrollY - 100;
-    window.scrollTo({ top: target, behavior: 'smooth' });
-
-    setTimeout(() => { isProgrammatic = false; }, 950);
   });
 });
 
 topLinks.forEach(link => {
-  link.addEventListener('click', (e) => {
+  link.addEventListener('click', () => {
     const id = link.dataset.target;
     if (!id) return;
-    e.preventDefault();
     const el = document.getElementById(id);
     if (!el) return;
-    isProgrammatic = true;
     lockUntil = Date.now() + 900;
     topLinks.forEach(a => a.classList.toggle('active', a === link));
-    const target = el.getBoundingClientRect().top + window.scrollY - 90;
-    window.scrollTo({ top: target, behavior: 'smooth' });
-    setTimeout(() => { isProgrammatic = false; }, 950);
   });
 });
 

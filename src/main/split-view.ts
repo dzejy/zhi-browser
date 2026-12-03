@@ -9,6 +9,7 @@ import { setupChromeApiBridge } from './extensions/polyfills/chrome-api-bridge'
 
 let splitMode = false
 let rightView: WebContentsView | null = null
+let openRequest = 0
 
 export interface SplitViewState {
   active: boolean
@@ -36,6 +37,7 @@ export function registerSplitViewHandlers(
     const targetUrl = normalizeTarget(url)
     if (!targetUrl) return { success: false }
 
+    const request = ++openRequest
     try {
       if (!rightView) {
         rightView = new WebContentsView({
@@ -63,12 +65,14 @@ export function registerSplitViewHandlers(
       }
 
       await rightView.webContents.loadURL(targetUrl)
+      if (request !== openRequest || !rightView || rightView.webContents.isDestroyed()) return { success: false }
       splitMode = true
       layoutSplitView(getContentBounds)
       onLayoutChange()
 
       return { success: true }
     } catch (error) {
+      if (request === openRequest && !splitMode) closeSplitView(getMainWindow)
       return { success: false, error: String(error) }
     }
   })
@@ -93,9 +97,14 @@ export function registerSplitViewHandlers(
     if (!isAllowed(event)) return false
     const targetUrl = normalizeTarget(url)
     if (!targetUrl) return false
-    if (rightView && !rightView.webContents.isDestroyed()) {
-      await rightView.webContents.loadURL(targetUrl)
-      return true
+    if (splitMode && rightView && !rightView.webContents.isDestroyed()) {
+      const view = rightView
+      try {
+        await view.webContents.loadURL(targetUrl)
+        return rightView === view && splitMode
+      } catch {
+        return false
+      }
     }
     return false
   })
@@ -167,10 +176,11 @@ export function relayoutSplitView(
 }
 
 export function closeSplitView(getMainWindow: () => BaseWindow | null): void {
+  openRequest++
   const mainWindow = getMainWindow()
-  if (rightView && mainWindow) {
+  if (rightView) {
     try {
-      mainWindow.contentView.removeChildView(rightView)
+      mainWindow?.contentView.removeChildView(rightView)
     } catch {
       /* may not be attached */
     }

@@ -2,8 +2,10 @@ import { app } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import YAML from 'yaml'
+import { randomUUID } from 'crypto'
 import { generateConfig } from './configTemplate'
-import { restartCore, isCoreRunning } from './core'
+import { isCoreRunning, validateCoreConfig } from './core'
+import { reloadConfig } from './api'
 
 const PROXY_DIR = path.join(app.getPath('userData'), 'proxy')
 const CONFIG_PATH = path.join(PROXY_DIR, 'config.yaml')
@@ -52,15 +54,26 @@ export async function updateSubscription(
       subscriptionContent: content
     })
 
-    fs.writeFileSync(CONFIG_PATH, config, 'utf-8')
-
     const parsed = YAML.parse(config) as { proxies?: unknown }
-    nodeCount = Array.isArray(parsed?.proxies) ? parsed.proxies.length : 0
-    lastUpdated = Date.now()
-
-    if (isCoreRunning()) {
-      restartCore(CONFIG_PATH)
+    const staged = path.join(PROXY_DIR, `update-${randomUUID()}.yaml`)
+    let reloaded = false
+    try {
+      fs.writeFileSync(staged, config, { flag: 'wx', mode: 0o600 })
+      if (isCoreRunning()) {
+        reloaded = await reloadConfig(staged)
+        if (!reloaded) throw new Error('代理内核拒绝了新订阅，旧配置已保留')
+      } else await validateCoreConfig(staged)
+      fs.renameSync(staged, CONFIG_PATH)
+    } catch (error) {
+      if (reloaded && !await reloadConfig(CONFIG_PATH)) {
+        throw new Error('旧订阅已保留在磁盘，但内核恢复失败。请重新启用代理')
+      }
+      throw error
+    } finally {
+      try { fs.rmSync(staged, { force: true }) } catch { /* best effort */ }
     }
+    nodeCount = Array.isArray(parsed.proxies) ? parsed.proxies.length : 0
+    lastUpdated = Date.now()
 
     return nodeCount
   } finally {

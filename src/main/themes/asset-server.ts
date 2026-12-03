@@ -18,13 +18,23 @@ export function registerThemeAssetProtocol(registry: ThemeRegistry): void {
       if (!theme || !theme.path) return new Response(null, { status: 404 })
 
       const relative = decodeURIComponent(url.pathname.replace(/^\/+/, ''))
-      if (!relative || relative.includes('..')) return new Response(null, { status: 403 })
+      if (!relative || relative.split(/[\\/]/).includes('..'))
+        return new Response(null, { status: 403 })
 
       const extension = path.extname(relative).toLowerCase()
       if (!ALLOWED_EXTENSIONS.has(extension)) return new Response(null, { status: 415 })
 
-      const filePath = path.resolve(theme.path, relative)
-      if (!filePath.startsWith(path.resolve(theme.path))) return new Response(null, { status: 403 })
+      const root = fs.realpathSync(theme.path)
+      const filePath = fs.realpathSync(path.resolve(root, relative))
+      const within = path.relative(root, filePath)
+      if (
+        !within ||
+        within === '..' ||
+        within.startsWith('..' + path.sep) ||
+        path.isAbsolute(within)
+      ) {
+        return new Response(null, { status: 403 })
+      }
       const stat = fs.statSync(filePath)
       if (!stat.isFile() || stat.size > THEME_ASSET_MAX_BYTES) {
         return new Response(null, { status: 413 })

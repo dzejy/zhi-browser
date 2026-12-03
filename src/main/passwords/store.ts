@@ -1,22 +1,48 @@
-import { safeStorage } from 'electron'
-import { readJSON, writeJSON } from '../storage'
+import { app } from 'electron'
+import { protectString as encryptPassword, unprotectString as decryptPassword } from '../protected-string'
+export { encryptPassword, decryptPassword }
+import { join } from 'path'
+import { randomUUID } from 'crypto'
+import { readJsonFile, writeJSON } from '../storage'
 import type { PasswordEntry } from './types'
 
 const PASSWORDS_FILE = 'passwords.json'
 
 let entries: PasswordEntry[] = []
 let loaded = false
+let recoveryPath: string | undefined
 
 type PublicPasswordEntry = Omit<PasswordEntry, 'encryptedPassword'>
 
 function load(): void {
   if (loaded) return
-  entries = readJSON<PasswordEntry[]>(PASSWORDS_FILE, [])
+  const file = join(app.getPath('userData'), 'browser-data', PASSWORDS_FILE)
+  let raw: unknown
+  try {
+    raw = readJsonFile(file)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    raw = null
+  }
+  entries = Array.isArray(raw) ? raw.filter(isPasswordEntry) : []
+  if (raw !== undefined && (!Array.isArray(raw) || entries.length !== raw.length)) {
+    recoveryPath = `${file}.recovery-${randomUUID()}`
+  }
   loaded = true
 }
 
-function save(): void {
-  writeJSON(PASSWORDS_FILE, entries)
+function isPasswordEntry(value: unknown): value is PasswordEntry {
+  if (!value || typeof value !== 'object') return false
+  const entry = value as Record<string, unknown>
+  return typeof entry.id === 'string' && typeof entry.url === 'string' &&
+    typeof entry.encryptedPassword === 'string' && typeof entry.username === 'string' &&
+    typeof entry.title === 'string' && typeof entry.createdAt === 'number' && typeof entry.updatedAt === 'number'
+}
+
+function save(next: PasswordEntry[]): void {
+  if (!writeJSON(PASSWORDS_FILE, next, recoveryPath)) throw new Error('密码文件写入失败，请稍后重试')
+  entries = next
+  recoveryPath = undefined
 }
 
 function getHostname(url: string): string {
@@ -36,22 +62,6 @@ function toPublicEntry(entry: PasswordEntry): PublicPasswordEntry {
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt
   }
-}
-
-export function encryptPassword(plain: string): string {
-  if (!safeStorage.isEncryptionAvailable()) {
-    return Buffer.from(plain).toString('base64')
-  }
-  const encrypted = safeStorage.encryptString(plain)
-  return encrypted.toString('base64')
-}
-
-export function decryptPassword(encrypted: string): string {
-  if (!safeStorage.isEncryptionAvailable()) {
-    return Buffer.from(encrypted, 'base64').toString('utf-8')
-  }
-  const buffer = Buffer.from(encrypted, 'base64')
-  return safeStorage.decryptString(buffer)
 }
 
 export function getAllPasswords(): PublicPasswordEntry[] {
@@ -84,8 +94,7 @@ export function addPassword(data: {
     createdAt: Date.now(),
     updatedAt: Date.now()
   }
-  entries.unshift(entry)
-  save()
+  save([entry, ...entries])
   return id
 }
 
@@ -97,24 +106,24 @@ export function updatePassword(
   const index = entries.findIndex((item) => item.id === id)
   if (index === -1) return false
 
-  if (typeof data.url === 'string' && data.url.trim()) entries[index].url = data.url.trim()
-  if (typeof data.username === 'string') entries[index].username = data.username.trim()
-  if (typeof data.title === 'string') entries[index].title = data.title.trim()
+  const changed = { ...entries[index] }
+  if (typeof data.url === 'string' && data.url.trim()) changed.url = data.url.trim()
+  if (typeof data.username === 'string') changed.username = data.username.trim()
+  if (typeof data.title === 'string') changed.title = data.title.trim()
   if (typeof data.password === 'string' && data.password) {
-    entries[index].encryptedPassword = encryptPassword(data.password)
+    changed.encryptedPassword = encryptPassword(data.password)
   }
-  entries[index].updatedAt = Date.now()
+  changed.updatedAt = Date.now()
 
-  save()
+  save(entries.map((entry, i) => i === index ? changed : entry))
   return true
 }
 
 export function deletePassword(id: string): boolean {
   load()
-  const before = entries.length
-  entries = entries.filter((item) => item.id !== id)
-  if (entries.length < before) {
-    save()
+  const next = entries.filter((item) => item.id !== id)
+  if (next.length !== entries.length) {
+    save(next)
     return true
   }
   return false

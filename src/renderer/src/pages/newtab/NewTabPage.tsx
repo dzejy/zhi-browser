@@ -2,12 +2,13 @@ import React, { useState, useRef } from 'react';
 import './newtab.css';
 import './newtab.elegant.css';
 import { DEFAULT_CATEGORIES, Category } from './defaultLinks';
-import { DEFAULT_ENGINES, Engine } from './defaultEngines';
+import { Engine } from './defaultEngines';
 import { SnowCanvas, SnowCanvasHandle } from './SnowCanvas';
 import { SearchBar } from './SearchBar';
 import { NavGrid } from './NavGrid';
 import { SettingsDrawer } from './SettingsDrawer';
 import { EditDialog } from './EditDialog';
+import { normalizeCategories, normalizeEngines, readStoredJSON, readStoredValue } from './stored-data';
 
 const STORAGE_KEY = 'zhi-nav-links';
 const ENGINES_KEY = 'zhi-nav-engines';
@@ -17,38 +18,14 @@ interface NewTabPageProps {
 }
 
 export const NewTabPage: React.FC<NewTabPageProps> = ({ onNavigate }) => {
-  const [categories, setCategories] = useState<Category[]>(() => {
-    try {
-      const savedCat = localStorage.getItem(STORAGE_KEY);
-      return savedCat ? JSON.parse(savedCat) : JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
-    } catch {
-      return JSON.parse(JSON.stringify(DEFAULT_CATEGORIES));
-    }
-  });
-  const [engines, setEngines] = useState<Engine[]>(() => {
-    try {
-      const savedEng = localStorage.getItem(ENGINES_KEY);
-      return savedEng ? JSON.parse(savedEng) : JSON.parse(JSON.stringify(DEFAULT_ENGINES));
-    } catch {
-      return JSON.parse(JSON.stringify(DEFAULT_ENGINES));
-    }
-  });
-  const [currentEngine, setCurrentEngine] = useState<Engine>(() => {
-    try {
-      const savedEng = localStorage.getItem(ENGINES_KEY);
-      if (savedEng) {
-        const parsed = JSON.parse(savedEng);
-        if (parsed.length > 0) return parsed[0];
-      }
-      return DEFAULT_ENGINES[0];
-    } catch {
-      return DEFAULT_ENGINES[0];
-    }
-  });
+  const [categories, setCategories] = useState<Category[]>(() => normalizeCategories(readStoredJSON(STORAGE_KEY)));
+  const [engines, setEngines] = useState<Engine[]>(() => normalizeEngines(readStoredJSON(ENGINES_KEY)));
+  const [currentEngine, setCurrentEngine] = useState<Engine>(() => engines[0]);
+  const [storageError, setStorageError] = useState('');
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
-  const [snowMode, setSnowMode] = useState(() => localStorage.getItem('zhi-snow-mode') || 'extreme');
-  const [snowPaused, setSnowPaused] = useState(() => localStorage.getItem('zhi-snow-paused') === 'true');
+  const [snowMode, setSnowMode] = useState(() => readStoredValue('zhi-snow-mode') || 'extreme');
+  const [snowPaused, setSnowPaused] = useState(() => readStoredValue('zhi-snow-paused') === 'true');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   
   const [dialogType, setDialogType] = useState<'none' | 'link' | 'category' | 'engines'>('none');
@@ -56,18 +33,29 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({ onNavigate }) => {
 
   const snowRef = useRef<SnowCanvasHandle>(null);
 
-  const saveCategories = (cats: Category[]): void => {
-    setCategories(cats);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cats));
+  const saveStoredValue = (key: string, value: string): boolean => {
+    try {
+      localStorage.setItem(key, value);
+      setStorageError('');
+      return true;
+    } catch {
+      setStorageError('保存失败：本地存储不可用或空间不足。修改尚未保存，请重试。');
+      return false;
+    }
   };
 
-  const saveEngines = (engs: Engine[]): void => {
-    const finalEngs = engs.length > 0 ? engs : JSON.parse(JSON.stringify(DEFAULT_ENGINES));
+  const saveCategories = (cats: Category[]): boolean => {
+    if (!saveStoredValue(STORAGE_KEY, JSON.stringify(cats))) return false;
+    setCategories(cats);
+    return true;
+  };
+
+  const saveEngines = (engs: Engine[]): boolean => {
+    const finalEngs = normalizeEngines(engs);
+    if (!saveStoredValue(ENGINES_KEY, JSON.stringify(finalEngs))) return false;
     setEngines(finalEngs);
-    localStorage.setItem(ENGINES_KEY, JSON.stringify(finalEngs));
-    if (!finalEngs.find(e => e.name === currentEngine.name)) {
-      setCurrentEngine(finalEngs[0]);
-    }
+    setCurrentEngine(finalEngs.find((e: Engine) => e.name === currentEngine.name) || finalEngs[0]);
+    return true;
   };
 
   const handleFocusToggle = (): void => {
@@ -77,6 +65,7 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({ onNavigate }) => {
 
   return (
     <div className={`newtab-page ${isFocusMode ? 'focus-mode' : ''} ${isEditMode ? 'edit-mode' : ''}`}>
+      {storageError && <div className="newtab-storage-error" role="alert">{storageError}<button aria-label="关闭保存错误提示" onClick={() => setStorageError('')}>×</button></div>}
       <div className="bg-layer"></div>
       <div className="bg-overlay"></div>
       <SnowCanvas 
@@ -126,17 +115,17 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({ onNavigate }) => {
         onEditModeChange={setIsEditMode}
         snowMode={snowMode}
         onSnowModeChange={(val) => {
+          if (!saveStoredValue('zhi-snow-mode', val)) return;
           setSnowMode(val);
-          localStorage.setItem('zhi-snow-mode', val);
         }}
         snowPaused={snowPaused}
         onSnowPausedChange={(val) => {
+          if (!saveStoredValue('zhi-snow-paused', String(val))) return;
           setSnowPaused(val);
-          localStorage.setItem('zhi-snow-paused', String(val));
         }}
         onResetAll={() => {
           if (confirm('确定恢复所有链接为默认值？自定义内容将丢失。')) {
-            saveCategories(JSON.parse(JSON.stringify(DEFAULT_CATEGORIES)));
+            if (!saveCategories(structuredClone(DEFAULT_CATEGORIES))) return;
             setIsSettingsOpen(false);
           }
         }}
@@ -160,39 +149,40 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({ onNavigate }) => {
         }
         onSaveCategory={(name) => {
           if (name && editTarget) {
-            const newCats = [...categories];
+            const newCats = structuredClone(categories);
             newCats[editTarget.catIdx].name = name;
-            saveCategories(newCats);
+            if (!saveCategories(newCats)) return;
           }
           setDialogType('none');
         }}
         onSaveLink={(name, url) => {
           if (name && url && editTarget && editTarget.linkIdx !== null) {
-            const newCats = [...categories];
+            const newCats = structuredClone(categories);
             newCats[editTarget.catIdx].links[editTarget.linkIdx] = { name, url };
-            saveCategories(newCats);
+            if (!saveCategories(newCats)) return;
           }
           setDialogType('none');
         }}
         onResetLink={() => {
           if (editTarget) {
-            const newCats = [...categories];
+            const newCats = structuredClone(categories);
+            const defaults = DEFAULT_CATEGORIES[editTarget.catIdx];
+            if (!defaults) return;
             if (editTarget.linkIdx === null) {
-              newCats[editTarget.catIdx].name = DEFAULT_CATEGORIES[editTarget.catIdx].name;
+              newCats[editTarget.catIdx].name = defaults.name;
             } else {
-              newCats[editTarget.catIdx].links[editTarget.linkIdx] = { ...DEFAULT_CATEGORIES[editTarget.catIdx].links[editTarget.linkIdx] };
+              const defaultLink = defaults.links[editTarget.linkIdx];
+              if (!defaultLink) return;
+              newCats[editTarget.catIdx].links[editTarget.linkIdx] = { ...defaultLink };
             }
-            saveCategories(newCats);
+            if (!saveCategories(newCats)) return;
           }
           setDialogType('none');
         }}
         engines={engines}
         onSaveEngines={(newEngs) => {
-          saveEngines(newEngs);
+          if (!saveEngines(newEngs)) return;
           setDialogType('none');
-        }}
-        onResetEngines={() => {
-          saveEngines(JSON.parse(JSON.stringify(DEFAULT_ENGINES)));
         }}
       />
     </div>

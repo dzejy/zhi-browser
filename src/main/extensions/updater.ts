@@ -12,7 +12,8 @@ const UPDATE_RESPONSE_MAX_BYTES = 1024 * 1024
 
 export async function checkWebStoreUpdate(
   entry: RegistryEntry,
-  currentVersion: string
+  currentVersion: string,
+  storeId = entry.id
 ): Promise<ExtensionUpdateCandidate | null> {
   if (entry.source !== 'webstore') return null
   try {
@@ -20,8 +21,8 @@ export async function checkWebStoreUpdate(
     const url =
       'https://clients2.google.com/service/update2/crx?response=updatecheck' +
       `&prodversion=${encodeURIComponent(prodVersion)}` +
-      `&x=id%3D${encodeURIComponent(entry.id)}%26v%3D${encodeURIComponent(currentVersion)}%26uc`
-    const response = await net.fetch(url)
+      `&x=id%3D${encodeURIComponent(storeId)}%26v%3D${encodeURIComponent(currentVersion)}%26uc`
+    const response = await net.fetch(url, { signal: AbortSignal.timeout(15_000) })
     if (!response.ok) return null
     const text = await readLimitedText(response)
     const update = parseUpdateCheck(text)
@@ -72,6 +73,7 @@ async function readLimitedText(response: Response): Promise<string> {
     if (result.done) break
     received += result.value.length
     if (received > UPDATE_RESPONSE_MAX_BYTES) {
+      await reader.cancel()
       throw new Error('更新响应过大')
     }
     chunks.push(result.value)

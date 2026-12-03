@@ -1,57 +1,52 @@
 import { app } from 'electron'
-import * as fs from 'fs'
-import * as path from 'path'
-import { CustomCommand } from './types'
+import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import type { CustomCommand } from './types'
+import { readJsonFile, writeJsonFileAtomic } from '../storage'
 
-const FILE = path.join(app.getPath('userData'), 'custom-commands.json')
+const file = join(app.getPath('userData'), 'custom-commands.json')
+const types = new Set(['open-url', 'run-js', 'set-pref', 'launch-app'])
+let cache: CustomCommand[] | undefined
+let needsRecoveryCopy = false
 
-let cache: CustomCommand[] = []
-let loaded = false
+function isCommand(value: unknown): value is CustomCommand {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Partial<CustomCommand>
+  return typeof item.id === 'string' && typeof item.label === 'string' && !!item.label.trim() &&
+    typeof item.payload === 'string' && !!item.payload.trim() && types.has(item.type || '')
+}
 
-export function loadCustomCommands(): CustomCommand[] {
-  if (loaded) return cache
+export function getCustomCommands(): CustomCommand[] {
+  if (cache) return cache
   try {
-    if (fs.existsSync(FILE)) {
-      cache = JSON.parse(fs.readFileSync(FILE, 'utf-8')) as CustomCommand[]
-    }
+    const raw = readJsonFile(file)
+    if (raw !== undefined && !Array.isArray(raw)) throw new Error('invalid command list')
+    cache = (raw ?? []).filter(isCommand)
+    needsRecoveryCopy = Array.isArray(raw) && raw.length !== cache!.length
   } catch {
     cache = []
+    needsRecoveryCopy = true
   }
-  loaded = true
-  return cache
+  return cache!
 }
 
-export function saveCustomCommands(): void {
-  try {
-    fs.writeFileSync(FILE, JSON.stringify(cache, null, 2), 'utf-8')
-  } catch {
-    /* custom commands are optional; keep the browser running if persistence fails */
-  }
+function save(next: CustomCommand[]): void {
+  writeJsonFileAtomic(file, next, needsRecoveryCopy ? file + '.recovery' : undefined)
+  needsRecoveryCopy = false
+  cache = next
 }
 
-export function addCustomCommand(cmd: Omit<CustomCommand, 'id' | 'createdAt'>): CustomCommand {
-  loadCustomCommands()
-  const item: CustomCommand = {
-    ...cmd,
-    id: `cmd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    createdAt: Date.now()
-  }
-  cache.push(item)
-  saveCustomCommands()
+export function addCustomCommand(draft: Omit<CustomCommand, 'id' | 'createdAt'>): CustomCommand {
+  const item = { ...draft, id: 'cmd_' + randomUUID(), createdAt: Date.now() }
+  if (!isCommand(item)) throw new Error('命令名称、类型或内容无效')
+  save([...getCustomCommands(), item])
   return item
 }
 
 export function removeCustomCommand(id: string): boolean {
-  loadCustomCommands()
-  const before = cache.length
-  cache = cache.filter((c) => c.id !== id)
-  if (cache.length !== before) {
-    saveCustomCommands()
-    return true
-  }
-  return false
-}
-
-export function getCustomCommands(): CustomCommand[] {
-  return loadCustomCommands()
+  const current = getCustomCommands()
+  const next = current.filter(item => item.id !== id)
+  if (next.length === current.length) return false
+  save(next)
+  return true
 }

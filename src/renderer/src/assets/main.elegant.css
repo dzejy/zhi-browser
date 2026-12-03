@@ -8537,6 +8537,11 @@ button:disabled,
   min-height: 100%;
 }
 
+.all-embedded-page .ext-page,
+.all-embedded-page .ext-page * {
+  -webkit-app-region: no-drag;
+}
+
 .toast {
   z-index: var(--z-toast);
   border: 1px solid var(--border-soft);
@@ -8545,6 +8550,21 @@ button:disabled,
   color: var(--fg-1);
   box-shadow: var(--shadow-3);
   font-size: var(--text-sm);
+}
+
+/* Panel WebContentsViews are already positioned below chrome by the main process.
+   Keep embedded panel content from inheriting the main-shell floating panel offset. */
+.panel-only-shell .panel-only-panel {
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  border-left: 0 !important;
+  transform: none !important;
 }
 
 }

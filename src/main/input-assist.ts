@@ -9,7 +9,6 @@ const INPUT_ASSIST_SCRIPT = `
   const STYLE_ID = '__zhi_input_assist_style__'
   let activeInput = null
   let revealMode = false
-  let freezeHideUntil = 0
 
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) return
@@ -68,15 +67,14 @@ const INPUT_ASSIST_SCRIPT = `
     revealBtn.textContent = '👁'
     revealBtn.addEventListener('mousedown', (e) => e.preventDefault())
     revealBtn.addEventListener('click', () => {
-      if (!activeInput || activeInput.type !== 'password' && activeInput.type !== 'text') return
-      revealMode = !revealMode
+      const input = activeInput
+      if (!input || input.type !== 'password' && !revealMode) return
       try {
-        activeInput.type = revealMode ? 'text' : 'password'
+        input.type = revealMode ? 'password' : 'text'
+        revealMode = input.type === 'text'
       } catch {}
-      revealBtn.title = revealMode ? '隐藏密码' : '显示密码'
-      revealBtn.textContent = revealMode ? '🙈' : '👁'
       sync()
-      queueMicrotask(() => activeInput && activeInput.focus())
+      if (activeInput === input) input.focus({preventScroll:true})
     })
 
     const clearBtn = document.createElement('button')
@@ -85,17 +83,18 @@ const INPUT_ASSIST_SCRIPT = `
     clearBtn.textContent = '×'
     clearBtn.addEventListener('mousedown', (e) => e.preventDefault())
     clearBtn.addEventListener('click', () => {
-      if (!activeInput) return
+      const input = activeInput
+      if (!input) return
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
       if (setter) {
-        setter.call(activeInput, '')
+        setter.call(input, '')
       } else {
-        activeInput.value = ''
+        input.value = ''
       }
-      activeInput.dispatchEvent(new Event('input', { bubbles: true }))
-      activeInput.dispatchEvent(new Event('change', { bubbles: true }))
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.dispatchEvent(new Event('change', { bubbles: true }))
       sync()
-      queueMicrotask(() => activeInput && activeInput.focus())
+      if (activeInput === input) input.focus({preventScroll:true})
     })
 
     holder.appendChild(revealBtn)
@@ -143,6 +142,8 @@ const INPUT_ASSIST_SCRIPT = `
     const t = (activeInput.type || 'text').toLowerCase()
     const canReveal = t === 'password' || (revealMode && t === 'text')
     revealBtn.hidden = !canReveal
+    revealBtn.title = revealMode ? '隐藏密码' : '显示密码'
+    revealBtn.textContent = revealMode ? '🙈' : '👁'
     const hasValue = Boolean(activeInput.value && activeInput.value.length > 0)
     clearBtn.hidden = !hasValue
     if (revealBtn.hidden && clearBtn.hidden) {
@@ -153,9 +154,21 @@ const INPUT_ASSIST_SCRIPT = `
     holder.style.display = 'inline-flex'
   }
 
-  function bindInput(input) {
-    activeInput = input
+  function releaseInput() {
+    if (activeInput) {
+      if (revealMode && activeInput.type === 'text') activeInput.type = 'password'
+      activeInput.removeEventListener('input', sync)
+      activeInput.removeEventListener('keyup', sync)
+    }
+    activeInput = null
     revealMode = false
+    hideNow()
+  }
+
+  function bindInput(input) {
+    if (input === activeInput) return
+    releaseInput()
+    activeInput = input
     input.addEventListener('input', sync, { passive: true })
     input.addEventListener('keyup', sync, { passive: true })
     sync()
@@ -164,32 +177,42 @@ const INPUT_ASSIST_SCRIPT = `
   ensureStyle()
   ensureHolder()
 
-  document.addEventListener('focusin', (e) => {
-    const t = e.target
-    if (!isSupportedInput(t)) return
-    bindInput(t)
+  function bindFocusedInput(e) {
+    if (e.target === document.activeElement && isSupportedInput(e.target)) bindInput(e.target)
+  }
+  document.addEventListener('focusin', bindFocusedInput, true)
+  // Chromium can keep the same focused element while a native tab is detached.
+  document.addEventListener('click', bindFocusedInput, true)
+
+  document.addEventListener('focusout', (e) => {
+    const holder = document.getElementById(HOLDER_ID)
+    if (!activeInput || (e.target !== activeInput && !holder?.contains(e.target))) return
+    if (e.relatedTarget === activeInput || (e.relatedTarget && holder?.contains(e.relatedTarget))) return
+    releaseInput()
   }, true)
 
-  document.addEventListener('focusout', () => {
-    freezeHideUntil = Date.now() + 150
-    setTimeout(() => {
-      if (Date.now() < freezeHideUntil) return
-      const ae = document.activeElement
-      if (!isSupportedInput(ae)) {
-        activeInput = null
-        hideNow()
-      }
-    }, 140)
-  }, true)
-
+  function restoreFocus() {
+    if (document.hasFocus() && isSupportedInput(document.activeElement)) bindInput(document.activeElement)
+  }
+  window.addEventListener('pagehide', releaseInput)
+  window.addEventListener('zhi-input-assist-tab-hidden', releaseInput)
+  window.addEventListener('blur', releaseInput)
+  window.addEventListener('focus', restoreFocus)
+  window.addEventListener('pageshow', restoreFocus)
   window.addEventListener('scroll', sync, true)
   window.addEventListener('resize', sync)
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) hideNow()
-    else sync()
+    if (document.hidden) releaseInput()
+    else restoreFocus()
   })
+  restoreFocus()
 })()
 `
+
+export function releaseInputAssist(wc: WebContents): void {
+  if (wc.isDestroyed() || wc.isLoadingMainFrame() || !/^(https?|file):/i.test(wc.getURL())) return
+  void wc.executeJavaScript("window.dispatchEvent(new Event('zhi-input-assist-tab-hidden'))").catch(() => {})
+}
 
 export function bindInputAssist(wc: WebContents): void {
   const inject = (): void => {
@@ -198,8 +221,5 @@ export function bindInputAssist(wc: WebContents): void {
     wc.executeJavaScript(INPUT_ASSIST_SCRIPT, true).catch(() => {})
   }
   wc.on('did-finish-load', inject)
-  wc.on('did-frame-finish-load', (_event, isMainFrame) => {
-    if (isMainFrame) inject()
-  })
 }
 

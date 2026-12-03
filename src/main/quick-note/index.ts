@@ -1,9 +1,11 @@
+import { registerAppRenderer, rendererArguments } from '../trusted-renderer'
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import type { BaseWindow } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import {
   getAllNotes,
+  saveNoteDrafts,
   upsertNote,
   createNote,
   deleteNote
@@ -47,10 +49,12 @@ function openQuickNoteWindow(): void {
     hasShadow: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: rendererArguments,
       sandbox: false,
       contextIsolation: true
     }
   })
+  registerAppRenderer(noteWindow.webContents)
   noteWindow.setMenu(null)
   noteWindow.on('closed', () => {
     noteWindow = null
@@ -64,6 +68,21 @@ function openQuickNoteWindow(): void {
 }
 
 export function registerQuickNoteHandlers(): void {
+  // Native close and application quit cannot wait for a Promise in beforeunload.
+  // Only the note window's own top-level editor may use the final synchronous flush.
+  ipcMain.on('quick-note:flush-before-close', (event, drafts: Parameters<typeof saveNoteDrafts>[0]) => {
+    if (!noteWindow || noteWindow.isDestroyed() || event.sender !== noteWindow.webContents ||
+      event.senderFrame !== noteWindow.webContents.mainFrame) {
+      event.returnValue = false
+      return
+    }
+    try {
+      saveNoteDrafts(drafts)
+      event.returnValue = true
+    } catch {
+      event.returnValue = false
+    }
+  })
   ipcMain.handle('quick-note:toggle', () => {
     toggleQuickNote()
     return { success: true }

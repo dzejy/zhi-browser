@@ -11,6 +11,7 @@ interface ShortcutItem {
   currentKey: string
   enabled: boolean
   scope: 'global' | 'app'
+  registrationError?: string
 }
 
 const MODIFIER_KEYS = new Set([
@@ -94,8 +95,16 @@ export function ShortcutsPage(): React.JSX.Element {
   const [rowState, setRowState] = useState<Record<string, RowEditState>>({})
   const [statusMessage, setStatusMessage] = useState<string>('')
   const statusTimerRef = useRef<number | null>(null)
+  const isRecording = Object.values(rowState).some(state => state.recording)
+
+  useEffect(() => {
+    if (!isRecording) return
+    window.api.shortcutsSetRecording(true)
+    return () => window.api.shortcutsSetRecording(false)
+  }, [isRecording])
 
   const updateRow = useCallback((id: string, patch: Partial<RowEditState>) => {
+    if (patch.error) setStatusMessage('')
     setRowState((prev) => ({ ...prev, [id]: { ...defaultRowState(), ...prev[id], ...patch } }))
   }, [])
 
@@ -157,11 +166,10 @@ export function ShortcutsPage(): React.JSX.Element {
     async (id: string, newKey: string) => {
       const result = await window.api.shortcutsUpdate(id, newKey)
       if (!result.success) {
-        const conflictLabel = result.conflict?.label ?? '已有快捷键'
         updateRow(id, {
           recording: false,
           pending: newKey,
-          error: `与「${conflictLabel}」冲突`
+          error: result.error || '快捷键未保存'
         })
         return false
       }
@@ -197,6 +205,8 @@ export function ShortcutsPage(): React.JSX.Element {
       if (result.success) {
         updateRow(id, defaultRowState())
         flashStatus('已恢复默认')
+      } else {
+        updateRow(id, { error: result.error || '快捷键未保存' })
       }
     },
     [flashStatus, updateRow]
@@ -204,15 +214,24 @@ export function ShortcutsPage(): React.JSX.Element {
 
   const toggleEnabled = useCallback(
     async (id: string, enabled: boolean) => {
-      await window.api.shortcutsToggle(id, enabled)
-      flashStatus(enabled ? '已启用' : '已禁用')
+      const result = await window.api.shortcutsToggle(id, enabled)
+      if (result.success) {
+        updateRow(id, { error: '' })
+        flashStatus(enabled ? '已启用' : '已禁用')
+      } else {
+        updateRow(id, { error: result.error || '快捷键未保存' })
+      }
     },
-    [flashStatus]
+    [flashStatus, updateRow]
   )
 
   const resetAll = useCallback(async () => {
     if (!window.confirm('确定要将所有快捷键恢复为默认值吗？')) return
-    await window.api.shortcutsResetAll()
+    const result = await window.api.shortcutsResetAll()
+    if (!result.success) {
+      flashStatus(result.error || '快捷键未保存')
+      return
+    }
     setRowState({})
     flashStatus('已恢复所有默认快捷键')
   }, [flashStatus])
@@ -260,7 +279,7 @@ export function ShortcutsPage(): React.JSX.Element {
                   {group.items.map((item) => {
                     const state = rowState[item.id] ?? defaultRowState()
                     const recording = state.recording
-                    const conflict = !!state.error
+                    const error = state.error || item.registrationError
                     const display = recording
                       ? '请按下新组合…'
                       : item.currentKey || '未设置'
@@ -275,16 +294,25 @@ export function ShortcutsPage(): React.JSX.Element {
                           <span className="shortcuts-label-meta">
                             {item.scope === 'global' ? '全局热键' : '应用内'}
                             {isCustom ? ` · 默认 ${item.defaultKey}` : ''}
-                            {state.error ? ` · ${state.error}` : ''}
+                            {error ? ` · ${error}` : ''}
                           </span>
                         </div>
                         <div className="shortcuts-row-actions">
+                          {item.registrationError && (
+                            <button
+                              type="button"
+                              className="shortcuts-button"
+                              onClick={() => toggleEnabled(item.id, true)}
+                            >
+                              重试
+                            </button>
+                          )}
                           <button
                             type="button"
                             className={
                               'shortcuts-key-display' +
                               (recording ? ' is-recording' : '') +
-                              (conflict ? ' is-conflict' : '') +
+                              (error ? ' is-conflict' : '') +
                               (!item.currentKey && !recording ? ' is-empty' : '')
                             }
                             onClick={() => {
@@ -311,7 +339,10 @@ export function ShortcutsPage(): React.JSX.Element {
                             className={`shortcuts-icon-button is-toggle ${
                               item.enabled ? 'is-on' : 'is-off'
                             }`}
-                            title={item.enabled ? '已启用，点击禁用' : '已禁用，点击启用'}
+                            title={
+                              item.registrationError ? '未注册，点击禁用'
+                                : item.enabled ? '已启用，点击禁用' : '已禁用，点击启用'
+                            }
                             onClick={() => toggleEnabled(item.id, !item.enabled)}
                           >
                             {item.enabled ? '●' : '○'}

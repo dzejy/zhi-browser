@@ -37,8 +37,8 @@ export function registerWorkspaceHandlers(options: WorkspaceHandlerOptions = {})
 
   ipcMain.handle(
     'workspace:add',
-    (event, data: { name: string; icon: string; color: string }) => {
-      if (!isAllowed(event)) return { success: false }
+    (event, data: { name: string; icon: string; color: string; activate?: boolean }) => {
+      if (!isAllowed(event) || typeof data?.name !== 'string' || !data.name.trim()) return { success: false }
       const workspace: Workspace = {
         id: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: data.name,
@@ -49,8 +49,8 @@ export function registerWorkspaceHandlers(options: WorkspaceHandlerOptions = {})
         createdAt: Date.now(),
         isDefault: false
       }
-      addWorkspace(workspace)
-      return { success: true, id: workspace.id }
+      addWorkspace(workspace, data.activate === true)
+      return { success: true, id: workspace.id, workspace }
     }
   )
 
@@ -68,47 +68,47 @@ export function registerWorkspaceHandlers(options: WorkspaceHandlerOptions = {})
   }))
   ipcMain.handle('workspace:addTab', (event, wsId: string, tabId: string) => {
     if (!isAllowed(event)) return { success: false }
-    addTabToWorkspace(wsId, tabId)
-    return { success: true }
+    return { success: addTabToWorkspace(wsId, tabId) }
   })
   ipcMain.handle('workspace:removeTab', (event, wsId: string, tabId: string) => {
     if (!isAllowed(event)) return { success: false }
-    removeTabFromWorkspace(wsId, tabId)
-    return { success: true }
+    return { success: removeTabFromWorkspace(wsId, tabId) }
   })
   ipcMain.handle('workspace:pinTab', (event, wsId: string, tabId: string) => {
     if (!isAllowed(event)) return { success: false }
-    pinTab(wsId, tabId)
-    return { success: true }
+    return { success: pinTab(wsId, tabId) }
   })
   ipcMain.handle('workspace:unpinTab', (event, wsId: string, tabId: string) => {
     if (!isAllowed(event)) return { success: false }
-    unpinTab(wsId, tabId)
-    return { success: true }
+    return { success: unpinTab(wsId, tabId) }
   })
   ipcMain.handle(
     'workspace:setLayout',
     (event, layout: 'horizontal' | 'vertical') => {
-      if (!isAllowed(event)) return { success: false }
+      if (!isAllowed(event) || (layout !== 'horizontal' && layout !== 'vertical')) return { success: false }
       setTabLayout(layout)
       notifyLayoutChanged()
       return { success: true }
     }
   )
   ipcMain.handle('workspace:setSidebarWidth', (event, w: number) => {
-    if (!isAllowed(event)) return { success: false }
-    setState({ sidebarWidth: w })
+    if (!isAllowed(event) || !Number.isFinite(w)) return { success: false }
+    const width = Math.max(160, Math.min(420, w))
+    if (getState().sidebarWidth === width) return { success: true }
+    setState({ sidebarWidth: width })
     notifyLayoutChanged()
     return { success: true }
   })
   ipcMain.handle('workspace:setSidebarCollapsed', (event, v: boolean) => {
-    if (!isAllowed(event)) return { success: false }
+    if (!isAllowed(event) || typeof v !== 'boolean') return { success: false }
+    if (getState().sidebarCollapsed === v) return { success: true }
     setState({ sidebarCollapsed: v })
     notifyLayoutChanged()
     return { success: true }
   })
   ipcMain.handle('workspace:setAutoCollapse', (event, v: boolean) => {
-    if (!isAllowed(event)) return { success: false }
+    if (!isAllowed(event) || typeof v !== 'boolean') return { success: false }
+    if (getState().autoCollapse === v) return { success: true }
     setState({ autoCollapse: v })
     return { success: true }
   })

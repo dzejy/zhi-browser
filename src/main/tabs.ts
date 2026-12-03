@@ -14,7 +14,8 @@ import {
   LoadError,
   FindState,
   RecentlyClosedTab,
-  BrowserLayout
+  BrowserLayout,
+  PersistedSession
 } from '../shared/types'
 import type { AISelectionAction } from '../shared/aiTypes'
 import { classifyInput, getWwwFallbackUrl } from './navigation'
@@ -24,10 +25,10 @@ import { getPreferences, getSettings } from './settings'
 import {
   applyViewBackgroundColor,
   bindDarkModeToWebContents,
-  cleanupDarkMode,
-  injectDarkMode
+  syncPageDarkMode
 } from './darkMode'
 import { setupScriptInjection } from './userscript/injector'
+import { registerBrowserTab } from './trusted-renderer'
 import { setupInstallInterceptor } from './userscript/install-interceptor'
 import { setupCwsInterceptor } from './extensions/cws-interceptor'
 import { getExtensionSystem } from './extensions'
@@ -41,10 +42,11 @@ import {
   isTabHibernated,
   notifyTabClosed,
   recordTabActive,
+  discardHibernation,
   wakeTab
 } from './hibernation/manager'
 import { bindPasswordDetection } from './password'
-import { bindInputAssist } from './input-assist'
+import { bindInputAssist, releaseInputAssist } from './input-assist'
 import { dispatchAppShortcut } from './shortcuts'
 
 const UI_SCALE = 1.5
@@ -76,6 +78,8 @@ const INTERNAL_PAGE_TITLES: Record<Exclude<InternalPage, ''>, string> = {
   themes: '主题中心 - Zhi Browser'
 }
 
+const ALL_MENU_TITLE_BASE = '超级菜单'
+
 function getInternalPageFromUrl(url?: string): InternalPage {
   const match = url?.match(/^zhi:\/\/(all|settings|bookmarks|history|downloads|shortcuts|commands|extensions|themes)\/?$/i)
   return (match?.[1]?.toLowerCase() as InternalPage) || ''
@@ -86,6 +90,7 @@ function isOverlayInternalPage(page: InternalPage): boolean {
 }
 
 interface ManagedTab {
+  restoreScroll?: { url: string; y: number }
   id: string
   view: WebContentsView
   darkModeHiddenUntilReady: boolean
@@ -102,11 +107,12 @@ interface ManagedTab {
   isAudible: boolean
   isMuted: boolean
   isIncognito: boolean
-  wwwFallbackAttempted: boolean
+  wwwFallback?: { target: string; original: LoadError }
   internalPage: InternalPage
 }
 
 interface CreateTabOptions {
+  restoredId?: string
   background?: boolean
   insertMode?: 'afterCurrent' | 'atEnd'
   pinned?: boolean
@@ -141,6 +147,7 @@ export class TabManager {
   private uiViewWidth: number | null = null
   private pageTop: number = DEFAULT_UI_VIEW_HEIGHT
   private findState: FindState | null = null
+  private findRequestId = 0
   private recentlyClosed: RecentlyClosedTab[] = []
   private lastAccessedTabId: string = ''
   private onStateChange: () => void
@@ -206,6 +213,16 @@ export class TabManager {
 
   getActiveTab(): ManagedTab | undefined {
     return this.tabs.get(this.activeTabId)
+  }
+
+  setAllMenuSectionTitle(sectionLabel: string): void {
+    const activeTab = this.tabs.get(this.activeTabId)
+    if (!activeTab || activeTab.internalPage !== 'all') return
+    const normalized = sectionLabel.replace(/[/\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)
+    const nextTitle = normalized ? `${ALL_MENU_TITLE_BASE} / ${normalized}` : ALL_MENU_TITLE_BASE
+    if (activeTab.title === nextTitle) return
+    activeTab.title = nextTitle
+    this.pushState()
   }
 
   getTabOrder(): string[] {
@@ -284,7 +301,10 @@ export class TabManager {
   // ===== Tab creation =====
 
   createTab(url?: string, options?: CreateTabOptions): string {
-    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
+    const restoredId = options?.restoredId
+    const id = typeof restoredId === 'string' && /^[a-z0-9]{1,40}$/i.test(restoredId) && !this.tabs.has(restoredId)
+      ? restoredId
+      : Date.now().toString(36) + Math.random().toString(36).slice(2, 8)
     let targetUrl = url
     const prefs = getPreferences()
 
@@ -332,7 +352,6 @@ export class TabManager {
       isAudible: false,
       isMuted: false,
       isIncognito,
-      wwwFallbackAttempted: false,
       internalPage
     }
 
@@ -347,10 +366,15 @@ export class TabManager {
     this.bindWebContentsEvents(tab)
     this.setupWindowOpenHandler(tab)
     this.setupContextMenu(tab)
+    registerBrowserTab(view.webContents)
     setupScriptInjection(view.webContents)
+    resourceSniffer.trackTab(view.webContents)
     setupCwsInterceptor(view.webContents)
     setupChromeApiBridge(view.webContents)
-    bindPasswordDetection(view.webContents)
+    if (!tab.isIncognito) {
+      bindPasswordDetection(view.webContents, () =>
+        tab.id === this.activeTabId && !tab.isNewTab && !tab.internalPage)
+    }
     bindInputAssist(view.webContents)
     setupInstallInterceptor(
       view.webContents,
@@ -411,11 +435,12 @@ export class TabManager {
     const wasActive = tabId === this.activeTabId
 
     // Record to recently closed
-    if (!tab.isIncognito && tab.url && tab.url !== 'about:blank' && !tab.url.startsWith('data:')) {
+    const document = getHibernatedTabState(tab.id) ?? tab
+    if (!tab.isIncognito && document.url && document.url !== 'about:blank' && !document.url.startsWith('data:')) {
       this.recentlyClosed.unshift({
-        url: tab.url,
-        title: tab.title,
-        favicon: tab.favicon,
+        url: document.url,
+        title: document.title,
+        favicon: document.favicon,
         closedAt: Date.now()
       })
       if (this.recentlyClosed.length > 20) {
@@ -590,6 +615,7 @@ export class TabManager {
 
     const oldTab = this.tabs.get(this.activeTabId)
     if (oldTab) {
+      if (oldTab.id !== tabId) releaseInputAssist(oldTab.view.webContents)
       try {
         this.win.contentView.removeChildView(oldTab.view)
       } catch {
@@ -607,7 +633,10 @@ export class TabManager {
     this.updateLayout()
 
     if (this.findState && this.findState.tabId !== tabId) {
+      const previous = this.tabs.get(this.findState.tabId)
+      if (previous && !previous.view.webContents.isDestroyed()) previous.view.webContents.stopFindInPage('clearSelection')
       this.findState = null
+      this.findRequestId = 0
     }
 
     this.pushState()
@@ -615,11 +644,14 @@ export class TabManager {
 
   // ===== Navigation =====
 
-  loadUrl(tabId: string, input: string): void {
+  loadUrl(tabId: string, input: string, restoreScrollY = 0): void {
     const tab = this.tabs.get(tabId)
     if (!tab) return
 
     const classified = classifyInput(input)
+    discardHibernation(tabId)
+    tab.restoreScroll = Number.isFinite(restoreScrollY) && restoreScrollY > 0
+      ? { url: classified.value, y: restoreScrollY } : undefined
     const internalPage = getInternalPageFromUrl(classified.value)
 
     if (isOverlayInternalPage(internalPage)) {
@@ -632,6 +664,7 @@ export class TabManager {
       tab.error = null
       tab.isLoading = false
       tab.darkModeHiddenUntilReady = false
+      tab.view.webContents.stop()
       tab.view.setVisible(false)
       applyViewBackgroundColor(tab.view)
       this.updateLayout()
@@ -640,36 +673,55 @@ export class TabManager {
     }
 
     if (classified.type === 'newtab') {
-      clearTabPreview(tab.view.webContents.id)
-      tab.isNewTab = true
-      tab.url = 'zhi://newtab'
-      tab.title = '新标签页'
-      tab.favicon = NEW_TAB_FAVICON
-      tab.error = null
-      tab.internalPage = ''
-      tab.darkModeHiddenUntilReady = false
-      tab.view.setVisible(false)
-      applyViewBackgroundColor(tab.view)
-      this.updateLayout()
-      this.pushState()
+      this.showNewTab(tab)
       return
     }
 
     tab.isNewTab = false
     tab.internalPage = ''
     tab.error = null
-      tab.favicon = ''
-      clearTabPreview(tab.view.webContents.id)
-    tab.wwwFallbackAttempted = false
+    tab.favicon = ''
+    clearTabPreview(tab.view.webContents.id)
+    tab.wwwFallback = undefined
     tab.url = classified.value
     this.prepareDarkModeForNavigation(tab)
-    tab.view.webContents.loadURL(classified.value)
+    tab.view.webContents.loadURL(classified.value).catch(() => {
+      /* Navigation errors are handled by the WebContents events. */
+    })
     this.pushState()
+  }
+
+  private showNewTab(tab: ManagedTab): void {
+    clearTabPreview(tab.view.webContents.id)
+    tab.isNewTab = true
+    tab.url = 'zhi://newtab'
+    tab.title = '新标签页'
+    tab.favicon = NEW_TAB_FAVICON
+    tab.error = null
+    tab.internalPage = ''
+    tab.isLoading = false
+    tab.darkModeHiddenUntilReady = false
+    tab.view.webContents.stop()
+    tab.view.setVisible(false)
+    applyViewBackgroundColor(tab.view)
+    this.updateLayout()
+    this.pushState()
+  }
+
+  async suspendTab(tabId: string): Promise<void> {
+    const tab = this.tabs.get(tabId)
+    if (!tab) return
+    this.showNewTab(tab)
+    // A regular new tab hides the underlying document. Hibernation must unload it.
+    await tab.view.webContents.loadURL('about:blank')
   }
 
   goBack(tabId: string): void {
     const tab = this.tabs.get(tabId)
     if (tab && tab.view.webContents.navigationHistory.canGoBack()) {
+      tab.isNewTab = false
+      tab.internalPage = ''
+      tab.error = null
       this.prepareDarkModeForNavigation(tab)
       tab.view.webContents.navigationHistory.goBack()
     }
@@ -678,6 +730,9 @@ export class TabManager {
   goForward(tabId: string): void {
     const tab = this.tabs.get(tabId)
     if (tab && tab.view.webContents.navigationHistory.canGoForward()) {
+      tab.isNewTab = false
+      tab.internalPage = ''
+      tab.error = null
       this.prepareDarkModeForNavigation(tab)
       tab.view.webContents.navigationHistory.goForward()
     }
@@ -686,9 +741,12 @@ export class TabManager {
   reload(tabId: string): void {
     const tab = this.tabs.get(tabId)
     if (tab) {
-      tab.error = null
-      tab.wwwFallbackAttempted = false
-      if (isOverlayInternalPage(tab.internalPage)) {
+      if (tab.error) {
+        this.retryLoad(tabId)
+        return
+      }
+      tab.wwwFallback = undefined
+      if (tab.isNewTab || isOverlayInternalPage(tab.internalPage)) {
         this.updateLayout()
         this.pushState()
         return
@@ -711,9 +769,11 @@ export class TabManager {
     if (!tab || !tab.error) return
     const url = tab.error.url || tab.url
     tab.error = null
-    tab.wwwFallbackAttempted = false
+    tab.wwwFallback = undefined
     this.prepareDarkModeForNavigation(tab)
-    tab.view.webContents.loadURL(url)
+    tab.view.webContents.loadURL(url).catch(() => {
+      /* Navigation errors are handled by the WebContents events. */
+    })
     this.pushState()
   }
 
@@ -821,7 +881,7 @@ export class TabManager {
     options?: { forward?: boolean; matchCase?: boolean }
   ): void {
     const tab = this.tabs.get(tabId)
-    if (!tab || !text) return
+    if (!tab || tabId !== this.activeTabId || !text) return
 
     this.findState = {
       tabId,
@@ -830,7 +890,7 @@ export class TabManager {
       matches: 0
     }
 
-    tab.view.webContents.findInPage(text, {
+    this.findRequestId = tab.view.webContents.findInPage(text, {
       forward: options?.forward !== false,
       matchCase: options?.matchCase || false
     })
@@ -838,9 +898,9 @@ export class TabManager {
 
   findNext(tabId: string, forward: boolean): void {
     const tab = this.tabs.get(tabId)
-    if (!tab || !this.findState) return
+    if (!tab || this.findState?.tabId !== tabId) return
 
-    tab.view.webContents.findInPage(this.findState.text, {
+    this.findRequestId = tab.view.webContents.findInPage(this.findState.text, {
       forward,
       findNext: true
     })
@@ -851,7 +911,9 @@ export class TabManager {
     if (!tab) return
 
     tab.view.webContents.stopFindInPage(action)
+    if (this.findState?.tabId !== tabId) return
     this.findState = null
+    this.findRequestId = 0
     this.pushState()
   }
 
@@ -961,6 +1023,12 @@ export class TabManager {
 
   destroyAll(): void {
     for (const [, tab] of this.tabs) {
+      const wc = tab.view.webContents
+      if (!wc.isDestroyed()) {
+        clearTabPreview(wc.id)
+        resourceSniffer.clearResourcesForTab(wc.id)
+      }
+      notifyTabClosed(tab.id)
       try {
         this.win.contentView.removeChildView(tab.view)
       } catch {
@@ -981,23 +1049,20 @@ export class TabManager {
 
   // ===== Session data for persistence =====
 
-  getSessionData(): {
-    tabs: { url: string; title: string; isPinned: boolean }[]
-    activeIndex: number
-  } {
+  getSessionData(): PersistedSession {
     const entries = this.tabOrder
       .map((id) => {
         const tab = this.tabs.get(id)
+        const document = getHibernatedTabState(id) ?? tab
         if (
-          !tab ||
+          !tab || !document ||
           tab.isIncognito ||
-          tab.isNewTab ||
-          tab.url === 'about:blank' ||
-          tab.url.startsWith('data:')
+          document.url === 'about:blank' ||
+          document.url.startsWith('data:')
         ) {
           return null
         }
-        return { id, url: tab.url, title: tab.title, isPinned: tab.isPinned }
+        return { id, url: document.url, title: document.title, isPinned: tab.isPinned }
       })
       .filter(
         (entry): entry is { id: string; url: string; title: string; isPinned: boolean } =>
@@ -1008,9 +1073,7 @@ export class TabManager {
       0,
       entries.findIndex((entry) => entry.id === this.activeTabId)
     )
-    const tabs = entries.map(({ url, title, isPinned }) => ({ url, title, isPinned }))
-
-    return { tabs, activeIndex }
+    return { tabs: entries, activeIndex }
   }
 
   private insertTabId(id: string, isPinned: boolean, insertMode: 'afterCurrent' | 'atEnd'): void {
@@ -1032,11 +1095,12 @@ export class TabManager {
     this.tabOrder.push(id)
   }
 
-  private renderErrorPage(url: string, errorCode: number, errorDescription: string): string {
-    const safeUrl = JSON.stringify(url)
+  private renderErrorPage(url: string, errorCode: number, errorDescription: string, crashed = false): string {
     const escapedUrl = escapeHtml(url)
     const escapedDescription = escapeHtml(errorDescription)
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>无法访问此页面</title><style>
+    const title = crashed ? '网页已停止运行' : '无法访问此页面'
+    const hint = crashed ? '重新加载可恢复此网页。' : '请检查网址是否正确，或稍后重试。'
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title><style>
 body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#191b20;color:#d8dae0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
 .error-page{max-width:460px;padding:40px}
 h1{font-size:18px;font-weight:500;margin:0 0 8px;color:#d8dae0}
@@ -1048,10 +1112,10 @@ button.primary{border-color:#5a7fbf;background:#5a7fbf;color:#fff}
 button:hover{background:#2a2d36}
 button.primary:hover{background:#4d6faa}
 </style></head><body><main class="error-page">
-<h1>无法访问此页面</h1>
-<p>请检查网址是否正确，或稍后重试。</p>
+<h1>${title}</h1>
+<p>${hint}</p>
 <div class="error-details">${escapedUrl}<br>错误代码：${errorCode}<br>${escapedDescription}</div>
-<div class="actions"><button class="primary" onclick="location.href=${safeUrl}">重新加载</button><button onclick="history.back()">返回上一页</button></div>
+<div class="actions"><button class="primary" data-retry-url="${escapedUrl}" onclick="location.replace(this.dataset.retryUrl)">重新加载</button><button onclick="history.back()">返回上一页</button></div>
 </main></body></html>`
   }
 
@@ -1061,8 +1125,14 @@ button.primary:hover{background:#4d6faa}
     const wc = tab.view.webContents
     let lastErrorKey = ''
     let lastErrorAt = 0
+    let showingCrashPage = false
+    let requestedNavigation = ''
+    // Internal pages are rendered by the UI shell. The hidden page may still
+    // emit events from a cancelled request; it must not overwrite shell state.
+    const isInternalSurface = (): boolean => tab.isNewTab || isOverlayInternalPage(tab.internalPage)
 
     wc.on('did-start-loading', () => {
+      if (isInternalSurface()) return
       this.prepareDarkModeForNavigation(tab)
       tab.isLoading = true
       if (tab.internalPage !== 'settings') {
@@ -1074,6 +1144,7 @@ button.primary:hover{background:#4d6faa}
     })
 
     wc.on('did-stop-loading', () => {
+      if (isInternalSurface()) return
       tab.isLoading = false
       tab.canGoBack = wc.navigationHistory.canGoBack()
       tab.canGoForward = wc.navigationHistory.canGoForward()
@@ -1082,6 +1153,12 @@ button.primary:hover{background:#4d6faa}
     })
 
     wc.on('did-finish-load', () => {
+      if (isInternalSurface()) return
+      const scroll = tab.restoreScroll
+      tab.restoreScroll = undefined
+      if (scroll && wc.getURL() === scroll.url) {
+        wc.mainFrame.executeJavaScript(`window.scrollTo(0, ${scroll.y})`).catch(() => {})
+      }
       if (
         !tab.isIncognito &&
         tab.url &&
@@ -1092,17 +1169,19 @@ button.primary:hover{background:#4d6faa}
       }
     })
 
-    wc.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-      if (!isMainFrame) return
+    wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInternalSurface()) return
+      if (!isInPlace && !url.startsWith('data:')) {
+        requestedNavigation = url
+        lastErrorKey = ''
+        if (tab.wwwFallback?.target !== url) tab.wwwFallback = undefined
+      }
       this.prepareDarkModeForNavigation(tab, !isInPlace)
     })
 
     wc.on('dom-ready', () => {
+      if (isInternalSurface()) return
       this.revealAfterDarkModeNavigation(tab)
-    })
-
-    wc.on('destroyed', () => {
-      cleanupDarkMode(wc)
     })
 
     wc.on('focus', () => {
@@ -1112,6 +1191,7 @@ button.primary:hover{background:#4d6faa}
     })
 
     wc.on('did-navigate', (_event, url) => {
+      if (isInternalSurface()) return
       if (tab.internalPage === 'settings') {
         tab.isLoading = false
         tab.isNewTab = false
@@ -1119,6 +1199,10 @@ button.primary:hover{background:#4d6faa}
         tab.title = INTERNAL_PAGE_TITLES.settings
         this.pushState()
         return
+      }
+      if (!url.startsWith('data:')) {
+        showingCrashPage = false
+        tab.wwwFallback = undefined
       }
       if (url.startsWith('data:text/html') && tab.error) {
         tab.isLoading = false
@@ -1140,6 +1224,7 @@ button.primary:hover{background:#4d6faa}
     })
 
     wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isInternalSurface()) return
       if (isMainFrame) {
         tab.url = url
         tab.canGoBack = wc.navigationHistory.canGoBack()
@@ -1149,6 +1234,7 @@ button.primary:hover{background:#4d6faa}
     })
 
     wc.on('page-title-updated', (_event, title) => {
+      if (isInternalSurface()) return
       tab.title = tab.internalPage === 'settings' ? INTERNAL_PAGE_TITLES.settings : title || tab.title
       this.pushState()
 
@@ -1158,6 +1244,7 @@ button.primary:hover{background:#4d6faa}
     })
 
     wc.on('page-favicon-updated', (_event, favicons) => {
+      if (isInternalSurface()) return
       if (favicons && favicons.length > 0) {
         tab.favicon = favicons[0]
         this.pushState()
@@ -1167,6 +1254,30 @@ button.primary:hover{background:#4d6faa}
       }
     })
 
+    const showError = (url: string, errorCode: number, errorDescription: string, crashed = false): void => {
+      tab.error = { url, errorCode, errorDescription }
+      tab.isLoading = false
+      tab.url = url
+      tab.isNewTab = false
+      this.pushState()
+      wc.loadURL('data:text/html;charset=utf-8,' +
+        encodeURIComponent(this.renderErrorPage(url, errorCode, errorDescription, crashed))).catch(() => {})
+    }
+
+    wc.on('render-process-gone', (_event, details) => {
+      if (details.reason === 'clean-exit' || isInternalSurface() || showingCrashPage) return
+      const url = tab.error?.url || tab.url
+      if (!url || url === 'about:blank' || url.startsWith('data:')) return
+      // A tab closing normally is removed before this task. Avoid opening another
+      // renderer if the target has since disappeared or the user already navigated.
+      setImmediate(() => {
+        if (this.tabs.get(tab.id) !== tab || wc.isDestroyed() || !wc.isCrashed() ||
+          isInternalSurface() || tab.url !== url) return
+        showingCrashPage = true
+        showError(url, details.exitCode, `网页进程已退出（${details.reason}）`, true)
+      })
+    })
+
     const handleLoadError = (
       _event: Electron.Event,
       errorCode: number,
@@ -1174,7 +1285,7 @@ button.primary:hover{background:#4d6faa}
       validatedURL: string,
       isMainFrame: boolean
     ): void => {
-      if (!isMainFrame || errorCode === -3) return
+      if (!isMainFrame || errorCode === -3 || isInternalSurface()) return
       if (!validatedURL || validatedURL === 'about:blank' || validatedURL.startsWith('data:')) {
         return
       }
@@ -1185,30 +1296,19 @@ button.primary:hover{background:#4d6faa}
       lastErrorKey = errorKey
       lastErrorAt = now
 
-      if (!tab.wwwFallbackAttempted) {
-        const fallbackUrl = getWwwFallbackUrl(validatedURL)
-        if (fallbackUrl) {
-          tab.wwwFallbackAttempted = true
-          wc.loadURL(fallbackUrl)
-          return
-        }
+      if (tab.wwwFallback) {
+        const original = tab.wwwFallback.original
+        if (validatedURL !== original.url) showError(original.url, original.errorCode, original.errorDescription)
+        return
+      }
+      const fallbackUrl = getWwwFallbackUrl(validatedURL, errorCode)
+      if (fallbackUrl && fallbackUrl === getWwwFallbackUrl(requestedNavigation, errorCode)) {
+        tab.wwwFallback = { target: fallbackUrl, original: { url: validatedURL, errorCode, errorDescription } }
+        wc.loadURL(fallbackUrl).catch(() => { /* The failure event restores the original address. */ })
+        return
       }
 
-      tab.error = {
-        url: validatedURL,
-        errorCode,
-        errorDescription
-      }
-      tab.isLoading = false
-      tab.url = validatedURL
-      tab.isNewTab = false
-      this.pushState()
-      wc.loadURL(
-        'data:text/html;charset=utf-8,' +
-          encodeURIComponent(this.renderErrorPage(validatedURL, errorCode, errorDescription))
-      ).catch(() => {
-        /* ignore secondary failure */
-      })
+      showError(validatedURL, errorCode, errorDescription)
     }
 
     wc.on('did-fail-load', handleLoadError)
@@ -1220,7 +1320,7 @@ button.primary:hover{background:#4d6faa}
     )
 
     wc.on('found-in-page', (_event, result) => {
-      if (this.findState && this.findState.tabId === tab.id) {
+      if (this.findState?.tabId === tab.id && result.requestId === this.findRequestId) {
         this.findState.activeMatchOrdinal = result.activeMatchOrdinal
         this.findState.matches = result.matches
         this.uiView.webContents.send('browser:find-result', {
@@ -1256,7 +1356,7 @@ button.primary:hover{background:#4d6faa}
     })
 
     wc.on('before-input-event', (event, input) => {
-      if (dispatchAppShortcut(input)) {
+      if (dispatchAppShortcut(input, wc)) {
         event.preventDefault()
       }
     })
@@ -1270,9 +1370,6 @@ button.primary:hover{background:#4d6faa}
         tab.darkModeHiddenUntilReady = true
         tab.view.setVisible(false)
       }
-      injectDarkMode(tab.view.webContents).catch(() => {
-        /* page may reject user CSS while navigating */
-      })
     } else {
       tab.darkModeHiddenUntilReady = false
       tab.view.setVisible(true)
@@ -1282,16 +1379,14 @@ button.primary:hover{background:#4d6faa}
   private revealAfterDarkModeNavigation(tab: ManagedTab): void {
     const enabled = getPreferences().webDarkMode
     if (enabled) {
-      injectDarkMode(tab.view.webContents)
-        .catch(() => {
-          /* page may reject user CSS while navigating */
-        })
+      const contents = tab.view.webContents
+      const url = contents.getURL()
+      syncPageDarkMode(contents)
         .then(() => {
+          if (contents.isDestroyed() || this.tabs.get(tab.id) !== tab ||
+            tab.isNewTab || tab.internalPage || contents.getURL() !== url) return
           tab.darkModeHiddenUntilReady = false
-          tab.view.setVisible(true)
-          if (tab.id === this.activeTabId) {
-            this.updateLayout()
-          }
+          if (tab.id === this.activeTabId) this.updateLayout()
         })
         .catch(() => {
           /* a later dom-ready or did-stop-loading event can reveal the view */

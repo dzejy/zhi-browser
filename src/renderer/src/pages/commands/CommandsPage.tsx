@@ -1,52 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import './commands.css'
 import './commands.elegant.css'
 
-type CommandType = 'quick' | 'search' | 'system'
-type CommandSource = 'builtin' | 'custom'
+import { createCustom, loadCommands, normalizeCommandName, saveCommands } from './store'
+import type { CommandItem, CommandStore, CommandType, DraftCommand } from './store'
+
 type CategoryId = 'all' | CommandType | 'custom'
-
-interface CommandItem {
-  id: string
-  name: string
-  description: string
-  target: string
-  type: CommandType
-  source: CommandSource
-  locked: boolean
-}
-
-interface CommandStore {
-  builtins: CommandItem[]
-  custom: CommandItem[]
-}
-
-interface DraftCommand {
-  name: string
-  description: string
-  target: string
-  type: CommandType
-}
-
-const STORAGE_KEY = 'zhi-commands'
-
-const builtInCommands: CommandItem[] = [
-  createBuiltin('gg', '谷歌搜索', 'https://www.google.com/search?q=%s', 'search'),
-  createBuiltin('bd', '百度搜索', 'https://www.baidu.com/s?wd=%s', 'search'),
-  createBuiltin('bi', '必应搜索', 'https://www.bing.com/search?q=%s', 'search'),
-  createBuiltin('zh', '知乎搜索', 'https://www.zhihu.com/search?type=content&q=%s', 'search'),
-  createBuiltin('bl', 'B站搜索', 'https://search.bilibili.com/all?keyword=%s', 'search'),
-  createBuiltin('gh', 'GitHub', 'https://github.com', 'quick'),
-  createBuiltin('ghs', 'GitHub 搜索', 'https://github.com/search?q=%s', 'search'),
-  createBuiltin('bm', '书签页', 'zhi://bookmarks', 'system'),
-  createBuiltin('hs', '历史记录', 'zhi://history', 'system'),
-  createBuiltin('dl', '下载页', 'zhi://downloads', 'system'),
-  createBuiltin('all', '超级菜单', 'zhi://all', 'system'),
-  createBuiltin('st', '设置页', 'zhi://settings', 'system'),
-  createBuiltin('th', '主题中心', 'zhi://themes', 'system'),
-  createBuiltin('kb', '快捷键页', 'zhi://shortcuts', 'system')
-]
 
 const categories: Array<{ id: CategoryId; label: string; hint: string }> = [
   { id: 'all', label: '全部命令', hint: '查看所有地址栏命令' },
@@ -55,59 +15,6 @@ const categories: Array<{ id: CategoryId; label: string; hint: string }> = [
   { id: 'system', label: '系统页面', hint: '跳转到 zhi:// 内部页面' },
   { id: 'custom', label: '自定义命令', hint: '你创建的命令' }
 ]
-
-function createBuiltin(name: string, description: string, target: string, type: CommandType): CommandItem {
-  return {
-    id: `builtin-${name}`,
-    name,
-    description,
-    target,
-    type,
-    source: 'builtin',
-    locked: true
-  }
-}
-
-function createCustom(draft: DraftCommand): CommandItem {
-  return {
-    id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    name: normalizeCommandName(draft.name),
-    description: draft.description.trim(),
-    target: draft.target.trim(),
-    type: draft.type,
-    source: 'custom',
-    locked: false
-  }
-}
-
-function normalizeCommandName(value: string): string {
-  return value.replace(/^\/+/, '').replace(/\s+/g, '').trim().toLowerCase()
-}
-
-function mergeBuiltins(stored?: CommandItem[]): CommandItem[] {
-  return builtInCommands.map((command) => {
-    const existing = stored?.find((item) => item.name === command.name)
-    return existing ? { ...command, description: existing.description || command.description } : command
-  })
-}
-
-function loadCommands(): CommandStore {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return { builtins: builtInCommands, custom: [] }
-    const parsed = JSON.parse(raw) as Partial<CommandStore>
-    return {
-      builtins: mergeBuiltins(parsed.builtins),
-      custom: Array.isArray(parsed.custom) ? parsed.custom : []
-    }
-  } catch {
-    return { builtins: builtInCommands, custom: [] }
-  }
-}
-
-function saveCommands(store: CommandStore): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(store))
-}
 
 function getTypeLabel(type: CommandType): string {
   if (type === 'quick') return '快速导航'
@@ -132,7 +39,17 @@ export function CommandsPage(): React.JSX.Element {
   const [draft, setDraft] = useState<DraftCommand>({ name: '', description: '', target: '', type: 'quick' })
   const [error, setError] = useState('')
 
-  useEffect(() => saveCommands(store), [store])
+  function persist(next: CommandStore): boolean {
+    try {
+      saveCommands(next)
+      setStore(next)
+      setError('')
+      return true
+    } catch {
+      setError('修改尚未保存，请检查存储空间后重试')
+      return false
+    }
+  }
 
   const commands = useMemo(() => [...store.builtins, ...store.custom], [store])
   const filteredCommands = useMemo(() => {
@@ -161,7 +78,7 @@ export function CommandsPage(): React.JSX.Element {
 
   function deleteCommand(command: CommandItem): void {
     if (command.locked) return
-    setStore((current) => ({ ...current, custom: current.custom.filter((item) => item.id !== command.id) }))
+    persist({ ...store, custom: store.custom.filter((item) => item.id !== command.id) })
   }
 
   function saveDraft(): void {
@@ -182,23 +99,15 @@ export function CommandsPage(): React.JSX.Element {
       return
     }
 
+    const next = { ...store }
     if (editing?.locked) {
-      setStore((current) => ({
-        ...current,
-        builtins: current.builtins.map((command) =>
-          command.id === editing.id ? { ...command, description } : command
-        )
-      }))
+      next.builtins = store.builtins.map(item => item.id === editing.id ? {...item, description} : item)
     } else if (editing) {
-      setStore((current) => ({
-        ...current,
-        custom: current.custom.map((command) =>
-          command.id === editing.id ? { ...command, name, description, target, type: draft.type } : command
-        )
-      }))
+      next.custom = store.custom.map(item => item.id === editing.id ? {...item, name, description, target, type: draft.type} : item)
     } else {
-      setStore((current) => ({ ...current, custom: [createCustom({ ...draft, name, description, target }), ...current.custom] }))
+      next.custom = [createCustom({...draft, name, description, target}), ...store.custom]
     }
+    if (!persist(next)) return
     setShowDialog(false)
   }
 
@@ -235,6 +144,7 @@ export function CommandsPage(): React.JSX.Element {
           </div>
         </header>
 
+        {!showDialog && error && <div className="commands-error" role="alert">{error}</div>}
         <section className="commands-list">
           {filteredCommands.length === 0 ? (
             <div className="commands-empty">
@@ -301,7 +211,7 @@ export function CommandsPage(): React.JSX.Element {
                 placeholder={draft.type === 'search' ? 'https://example.com/search?q=%s' : 'https://example.com'}
               />
             </label>
-            {error && <div className="commands-error">{error}</div>}
+            {error && <div className="commands-error" role="alert">{error}</div>}
             <div className="commands-modal-actions">
               <button className="commands-secondary-btn" onClick={() => setShowDialog(false)}>取消</button>
               <button className="commands-primary-btn" onClick={saveDraft}>保存</button>

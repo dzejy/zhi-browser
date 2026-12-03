@@ -1,15 +1,27 @@
 import { BookmarkItem } from '../shared/types'
-import { readJSON, writeJSON } from './storage'
+import { app } from 'electron'
+import { join } from 'path'
+import { randomUUID } from 'crypto'
+import { readJsonFile, writeJSON } from './storage'
 
 const BOOKMARKS_FILE = 'bookmarks.json'
 
 let cache: BookmarkItem[] | null = null
+let recoveryPath: string | undefined
+
+function persistBookmarks(bookmarks: BookmarkItem[]): void {
+  if (!writeJSON(BOOKMARKS_FILE, bookmarks, recoveryPath)) throw new Error('书签保存失败，请检查磁盘空间和目录权限')
+  recoveryPath = undefined
+  cache = bookmarks
+}
 
 function makeBookmarkId(url: string): string {
   return url
 }
 
-function normalizeBookmark(item: Partial<BookmarkItem>): BookmarkItem | null {
+function normalizeBookmark(value: unknown): BookmarkItem | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const item = value as Partial<BookmarkItem>
   if (typeof item.url !== 'string' || !item.url.trim()) return null
   const url = item.url.trim()
   const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim() : url
@@ -26,35 +38,62 @@ function normalizeBookmark(item: Partial<BookmarkItem>): BookmarkItem | null {
 
 export function getBookmarks(): BookmarkItem[] {
   if (cache === null) {
-    cache = readJSON<Partial<BookmarkItem>[]>(BOOKMARKS_FILE, [])
-      .map(normalizeBookmark)
-      .filter((item): item is BookmarkItem => item !== null)
+    const file = join(app.getPath('userData'), 'browser-data', BOOKMARKS_FILE)
+    let stored: unknown
+    let damaged = false
+    try {
+      stored = readJsonFile(file)
+      damaged = stored !== undefined && !Array.isArray(stored)
+    } catch {
+      damaged = true
+    }
+    const items = (Array.isArray(stored) ? stored : []).map(normalizeBookmark)
+    const reserved = new Set(items.flatMap(item => item ? [item.id, item.url] : []))
+    const seen = new Set<string>()
+    cache = []
+    for (const [i, item] of items.entries()) {
+      if (!item) { damaged = true; continue }
+      const id = item.id || item.url
+      if (seen.has(id)) {
+        // Older edits could leave two different titles with the same URL and ID.
+        let recovered = `bookmark:recovered:${i}`
+        while (reserved.has(recovered)) recovered += '-'
+        item.id = recovered
+        reserved.add(recovered)
+        damaged = true
+      }
+      seen.add(item.id || item.url)
+      cache.push(item)
+    }
+    if (damaged) recoveryPath = `${file}.recovery-${randomUUID()}`
   }
   return cache
 }
 
 export function addBookmark(item: Omit<BookmarkItem, 'createdAt'>): BookmarkItem {
   const bookmarks = getBookmarks()
-  // 去重
-  const existing = bookmarks.find((b) => b.url === item.url)
+  const url = item.url.trim()
+  if (!url) throw new Error('请填写书签地址')
+  const existing = bookmarks.find((b) => b.url === url)
   if (existing) return existing
 
   const newItem: BookmarkItem = {
     ...item,
-    id: makeBookmarkId(item.url),
+    url,
+    id: bookmarks.some(b => b.id === url) ? randomUUID() : makeBookmarkId(url),
     createdAt: Date.now(),
     folder: item.folder || '未分类'
   }
-  bookmarks.unshift(newItem)
-  cache = bookmarks
-  writeJSON(BOOKMARKS_FILE, bookmarks)
+  persistBookmarks([newItem, ...bookmarks])
   return newItem
 }
 
-export function removeBookmark(url: string): void {
-  const bookmarks = getBookmarks()
-  cache = bookmarks.filter((b) => b.url !== url && b.id !== url)
-  writeJSON(BOOKMARKS_FILE, cache)
+function findBookmark(bookmarks: BookmarkItem[], id: string): BookmarkItem | undefined {
+  return bookmarks.find(item => item.id === id) || bookmarks.find(item => item.url === id)
+}
+
+export function removeBookmark(id: string): void {
+  removeBookmarks([id])
 }
 
 export function updateBookmark(
@@ -62,30 +101,31 @@ export function updateBookmark(
   updates: { title?: string; url?: string; folder?: string; favicon?: string }
 ): BookmarkItem[] {
   const bookmarks = getBookmarks()
-  const index = bookmarks.findIndex((b) => b.id === id || b.url === id)
-  if (index === -1) return bookmarks
-
-  const current = bookmarks[index]
+  const current = findBookmark(bookmarks, id)
+  if (!current) throw new Error('书签已不存在，请刷新列表')
   const nextUrl = updates.url?.trim() || current.url
+  if (nextUrl !== current.url && bookmarks.some(b => b !== current && b.url === nextUrl)) {
+    throw new Error('此地址已存在于书签中，请使用其他地址')
+  }
   const nextTitle = updates.title?.trim() || current.title || nextUrl
   const nextFolder = updates.folder?.trim() || current.folder || '未分类'
 
-  bookmarks[index] = {
+  const updated = [...bookmarks]
+  updated[bookmarks.indexOf(current)] = {
     ...current,
-    id: makeBookmarkId(nextUrl),
+    id: nextUrl === current.url || bookmarks.some(b => b !== current && b.id === nextUrl)
+      ? current.id : makeBookmarkId(nextUrl),
     title: nextTitle,
     url: nextUrl,
     folder: nextFolder,
     favicon: updates.favicon ?? current.favicon
   }
-  cache = bookmarks
-  writeJSON(BOOKMARKS_FILE, bookmarks)
-  return bookmarks
+  persistBookmarks(updated)
+  return updated
 }
 
 export function clearBookmarks(): void {
-  cache = []
-  writeJSON(BOOKMARKS_FILE, [])
+  persistBookmarks([])
 }
 
 export function isBookmarked(url: string): boolean {
@@ -108,10 +148,12 @@ export function addManagedBookmark(entry: {
 }
 
 export function removeBookmarks(ids: string[]): void {
-  const idSet = new Set(ids)
   const bookmarks = getBookmarks()
-  cache = bookmarks.filter((item) => !idSet.has(item.id || '') && !idSet.has(item.url))
-  writeJSON(BOOKMARKS_FILE, cache)
+  const byId = new Map(bookmarks.map(item => [item.id, item]))
+  const byUrl = new Map<string, BookmarkItem>()
+  for (const item of bookmarks) if (!byUrl.has(item.url)) byUrl.set(item.url, item)
+  const selected = new Set(ids.map(id => byId.get(id) || byUrl.get(id)).filter(item => !!item))
+  if (selected.size) persistBookmarks(bookmarks.filter(item => !selected.has(item)))
 }
 
 export function getBookmarkFolders(): string[] {

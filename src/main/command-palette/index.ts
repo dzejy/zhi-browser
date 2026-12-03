@@ -1,3 +1,4 @@
+import { isTrustedUIEvent, registerAppRenderer, rendererArguments } from '../trusted-renderer'
 import { BrowserWindow, ipcMain, shell } from 'electron'
 import type { BaseWindow, WebContents } from 'electron'
 import { join } from 'path'
@@ -51,10 +52,12 @@ function openCommandPalette(): void {
     hasShadow: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: rendererArguments,
       sandbox: false,
       contextIsolation: true
     }
   })
+  registerAppRenderer(paletteWindow.webContents)
   paletteWindow.setMenu(null)
   paletteWindow.on('closed', () => {
     paletteWindow = null
@@ -73,43 +76,49 @@ function openCommandPalette(): void {
 }
 
 export function registerCommandPaletteHandlers(): void {
-  ipcMain.handle('command-palette:toggle', () => {
+  ipcMain.handle('command-palette:toggle', event => {
+    if (!isTrustedUIEvent(event)) return { success: false }
     toggleCommandPalette()
     return { success: true }
   })
-  ipcMain.handle('command-palette:close', () => {
+  ipcMain.handle('command-palette:close', event => {
+    if (!isTrustedUIEvent(event)) return { success: false }
     if (paletteWindow && !paletteWindow.isDestroyed()) paletteWindow.close()
     return { success: true }
   })
-  ipcMain.handle('command-palette:get-custom', () => getCustomCommands())
+  ipcMain.handle('command-palette:get-custom', event => isTrustedUIEvent(event) ? getCustomCommands() : [])
   ipcMain.handle(
     'command-palette:add-custom',
-    (_e, cmd: Omit<CustomCommand, 'id' | 'createdAt'>) => addCustomCommand(cmd)
+    (event, cmd: Omit<CustomCommand, 'id' | 'createdAt'>) => {
+      if (!isTrustedUIEvent(event)) throw new Error('无法管理命令')
+      return addCustomCommand(cmd)
+    }
   )
-  ipcMain.handle('command-palette:remove-custom', (_e, id: string) => ({
-    success: removeCustomCommand(id)
+  ipcMain.handle('command-palette:remove-custom', (event, id: string) => ({
+    success: isTrustedUIEvent(event) && removeCustomCommand(id)
   }))
   ipcMain.handle(
     'command-palette:execute-custom',
-    async (_e, cmd: CustomCommand) => {
-      const target = getDispatchWebContents()
-      if (cmd.type === 'open-url') {
-        openUrlInTab(cmd.payload)
-      } else if (cmd.type === 'run-js') {
-        await target?.executeJavaScript(cmd.payload, true).catch(() => null)
-      } else if (cmd.type === 'launch-app') {
-        try {
-          await shell.openPath(cmd.payload)
-        } catch {
-          /* external application launch failures should not crash the palette */
-        }
-      } else if (cmd.type === 'set-pref') {
-        try {
-          const patch = JSON.parse(cmd.payload) as Record<string, unknown>
+    async (event, selected: CustomCommand) => {
+      if (!isTrustedUIEvent(event)) return { success: false }
+      const cmd = getCustomCommands().find(item => item.id === selected?.id)
+      if (!cmd) return { success: false, error: '找不到该命令' }
+      try {
+        if (cmd.type === 'open-url') openUrlInTab(cmd.payload)
+        else if (cmd.type === 'run-js') {
+          const target = getDispatchWebContents()
+          if (!target || target.isDestroyed()) throw new Error('没有可执行此命令的网页')
+          await target.executeJavaScript(cmd.payload, true)
+        } else if (cmd.type === 'launch-app') {
+          const error = await shell.openPath(cmd.payload)
+          if (error) throw new Error('无法打开指定的应用')
+        } else if (cmd.type === 'set-pref') {
+          const patch = JSON.parse(cmd.payload)
+          if (!patch || Array.isArray(patch) || typeof patch !== 'object') throw new Error('设置格式无效')
           updatePreferences(patch)
-        } catch {
-          /* ignore invalid custom preference payloads */
         }
+      } catch {
+        return { success: false, error: '命令执行失败，请检查命令内容和当前页面' }
       }
       if (paletteWindow && !paletteWindow.isDestroyed()) paletteWindow.close()
       return { success: true }

@@ -1,7 +1,8 @@
-/* eslint-disable @typescript-eslint/explicit-function-return-type, @typescript-eslint/no-explicit-any */
-import { ipcMain, session, BaseWindow } from 'electron'
+import { registerUIHandler } from '../trusted-renderer'
+import { session, BaseWindow } from 'electron'
 import { sendToDownloader, detectInstalledDownloaders } from './externalDownloader'
 import { getPreferences } from '../settings'
+import type { Preferences } from '../../shared/preferences'
 import type { DownloaderType, DownloadTask, DownloadOptions } from './types'
 import {
   initDownloadManager,
@@ -27,15 +28,13 @@ export function registerDownloaderHandlers(): void {
       return
     }
 
-    event.preventDefault()
-
     const task: DownloadTask = {
       url: item.getURL(),
       filename: item.getFilename(),
       referer: webContents?.getURL() || ''
     }
 
-    sendToDownloader(
+    const handoff = sendToDownloader(
       downloaderPrefs.type as DownloaderType,
       {
         name: downloaderPrefs.type,
@@ -44,9 +43,10 @@ export function registerDownloaderHandlers(): void {
       },
       task
     )
+    if (handoff.success) event.preventDefault()
   })
 
-  ipcMain.handle('downloader:send', async (_event, task: DownloadTask) => {
+  registerUIHandler('downloader:send', async (task: DownloadTask) => {
     try {
       const prefs = getPreferences()
       const downloaderPrefs = prefs.downloader
@@ -69,7 +69,7 @@ export function registerDownloaderHandlers(): void {
     }
   })
 
-  ipcMain.handle('downloader:detect', async () => {
+  registerUIHandler('downloader:detect', async () => {
     try {
       return detectInstalledDownloaders()
     } catch {
@@ -77,14 +77,14 @@ export function registerDownloaderHandlers(): void {
     }
   })
 
-  ipcMain.handle('downloader:getConfig', async () => {
+  registerUIHandler('downloader:getConfig', async () => {
     const prefs = getPreferences()
     return prefs.downloader || { enabled: false, type: 'builtin', path: '' }
   })
 }
 
 // 获取 preferences 的函数（由外部传入）
-let getPrefs: () => any
+let getPrefs: () => Preferences
 let mainWindowGetter: () => BaseWindow | null
 let getWebContents: () => Electron.WebContents | null
 
@@ -92,7 +92,7 @@ export function registerBuiltinDownloaderHandlers(
   getPreferences: typeof getPrefs,
   getMainWindow: typeof mainWindowGetter,
   getWebContentsFn: typeof getWebContents
-) {
+): void {
   getPrefs = getPreferences
   mainWindowGetter = getMainWindow
   getWebContents = getWebContentsFn
@@ -117,18 +117,19 @@ export function registerBuiltinDownloaderHandlers(
     // 如果内置下载器未启用，使用 Electron 默认行为
     if (!prefs.enabled) return
 
-    // 拦截默认下载行为
-    event.preventDefault()
-
     const url = item.getURL()
+    // Generated blobs and data URLs are only available to the originating Chromium session.
+    if (!/^https?:\/\//i.test(url)) return
     const filename = item.getFilename()
     const referer = webContents?.getURL() || ''
+    event.preventDefault()
 
     // 启动多线程下载
     startDownload(
       {
         url,
         filename,
+        threads: prefs.defaultThreads,
         referer
       },
       mainWindowGetter()
@@ -138,7 +139,7 @@ export function registerBuiltinDownloaderHandlers(
   })
 
   // IPC handlers
-  ipcMain.handle('builtin-download:start', async (_e, options: DownloadOptions) => {
+  registerUIHandler('builtin-download:start', async (options: DownloadOptions) => {
     try {
       const id = await startDownload(options, mainWindowGetter())
       return { success: true, id }
@@ -147,40 +148,40 @@ export function registerBuiltinDownloaderHandlers(
     }
   })
 
-  ipcMain.handle('builtin-download:pause', (_e, id: string) => {
-    return { success: pauseDownload(id) }
+  registerUIHandler('builtin-download:pause', async (id: string) => {
+    return { success: await pauseDownload(id) }
   })
 
-  ipcMain.handle('builtin-download:resume', async (_e, id: string) => {
+  registerUIHandler('builtin-download:resume', async (id: string) => {
     return { success: await resumeDownload(id) }
   })
 
-  ipcMain.handle('builtin-download:cancel', (_e, id: string) => {
-    return { success: cancelDownload(id) }
+  registerUIHandler('builtin-download:cancel', async (id: string) => {
+    return { success: await cancelDownload(id) }
   })
 
-  ipcMain.handle('builtin-download:remove', (_e, id: string) => {
-    return { success: removeTask(id) }
+  registerUIHandler('builtin-download:remove', async (id: string) => {
+    return { success: await removeTask(id) }
   })
 
-  ipcMain.handle('builtin-download:getList', () => {
+  registerUIHandler('builtin-download:getList', () => {
     return getTaskList()
   })
 
-  ipcMain.handle('builtin-download:getTask', (_e, id: string) => {
+  registerUIHandler('builtin-download:getTask', (id: string) => {
     return getTask(id)
   })
 
-  ipcMain.handle('builtin-download:clearCompleted', () => {
+  registerUIHandler('builtin-download:clearCompleted', () => {
     clearCompleted()
     return { success: true }
   })
 
-  ipcMain.handle('builtin-download:openFile', (_e, id: string) => {
+  registerUIHandler('builtin-download:openFile', (id: string) => {
     return { success: openFile(id) }
   })
 
-  ipcMain.handle('builtin-download:openFolder', (_e, id: string) => {
+  registerUIHandler('builtin-download:openFolder', (id: string) => {
     return { success: openFolder(id) }
   })
 }

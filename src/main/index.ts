@@ -1,5 +1,5 @@
 import { app } from 'electron'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { is } from '@electron-toolkit/utils'
 
 const isDevVariant = is.dev || !app.isPackaged
@@ -19,7 +19,8 @@ if (process.platform === 'win32') {
 
 try {
   const appDataRoot = app.getPath('appData')
-  app.setPath('userData', join(appDataRoot, userDataLeaf))
+  const explicitUserData = app.commandLine.getSwitchValue('user-data-dir')
+  app.setPath('userData', explicitUserData ? resolve(explicitUserData) : join(appDataRoot, userDataLeaf))
 } catch {
   /* ignore */
 }

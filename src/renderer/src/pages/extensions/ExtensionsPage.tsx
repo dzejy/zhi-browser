@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ExtensionCard, type ExtensionInfo } from './ExtensionCard'
 import { ExtensionDetail } from './ExtensionDetail'
 import './extensions.css'
 import './extensions.elegant.css'
+import './extensions.polish.css'
 
 type ExtensionFilter = 'all' | 'enabled' | 'disabled'
 interface ExtensionUpdateCandidate {
@@ -15,12 +16,15 @@ export function ExtensionsPage(): React.JSX.Element {
   const [extensions, setExtensions] = useState<ExtensionInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [filter, setFilter] = useState<ExtensionFilter>('all')
+  const [query, setQuery] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [webStoreInput, setWebStoreInput] = useState('')
   const [installing, setInstalling] = useState(false)
   const [checkingUpdates, setCheckingUpdates] = useState(false)
   const [updates, setUpdates] = useState<ExtensionUpdateCandidate[]>([])
   const [error, setError] = useState('')
+  const webStoreInputRef = useRef<HTMLInputElement | null>(null)
+  const installPending = useRef(false)
 
   const loadExtensions = useCallback(async () => {
     setLoading(true)
@@ -39,35 +43,51 @@ export function ExtensionsPage(): React.JSX.Element {
   }, [loadExtensions])
 
   const filtered = useMemo(() => {
-    if (filter === 'enabled') return extensions.filter((extension) => extension.enabled)
-    if (filter === 'disabled') return extensions.filter((extension) => !extension.enabled)
-    return extensions
-  }, [extensions, filter])
+    const keyword = query.trim().toLocaleLowerCase()
+    return extensions.filter((extension) => {
+      if (filter === 'enabled' && !extension.enabled) return false
+      if (filter === 'disabled' && extension.enabled) return false
+      return !keyword || `${extension.name} ${extension.description} ${extension.id}`.toLocaleLowerCase().includes(keyword)
+    })
+  }, [extensions, filter, query])
 
   const selected = extensions.find((extension) => extension.id === selectedId) || null
 
   async function installLocal(): Promise<void> {
+    if (installPending.current) return
+    installPending.current = true
+    setInstalling(true)
     setError('')
     try {
       const result = await window.api.extensionsInstallLocal()
       if (result) await loadExtensions()
     } catch (err) {
       setError(`安装失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      installPending.current = false
+      setInstalling(false)
     }
   }
 
   async function installCrxFile(): Promise<void> {
+    if (installPending.current) return
+    installPending.current = true
+    setInstalling(true)
     setError('')
     try {
       const result = await window.api.extensionsInstallCrxFile()
       if (result) await loadExtensions()
     } catch (err) {
       setError(`安装失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      installPending.current = false
+      setInstalling(false)
     }
   }
 
   async function installWebStore(): Promise<void> {
-    if (!webStoreInput.trim()) return
+    if (!webStoreInput.trim() || installPending.current) return
+    installPending.current = true
     setInstalling(true)
     setError('')
     try {
@@ -77,6 +97,7 @@ export function ExtensionsPage(): React.JSX.Element {
     } catch (err) {
       setError(`安装失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
+      installPending.current = false
       setInstalling(false)
     }
   }
@@ -141,38 +162,61 @@ export function ExtensionsPage(): React.JSX.Element {
     <div className="ext-page">
       <header className="ext-header">
         <div>
-          <span className="ext-eyebrow">内部页面</span>
+          <span className="ext-eyebrow">浏览器工具</span>
           <h1>扩展程序</h1>
-          <p>{extensions.length} 个已安装，底层由 Chromium 扩展加载器接管。</p>
+          <p>已安装 {extensions.length} 个 · 已启用 {extensions.filter((item) => item.enabled).length} 个，让常用工具随手可用。</p>
         </div>
         <div className="ext-header-actions">
           <button className="ext-secondary-btn" disabled={checkingUpdates} onClick={() => checkUpdates().catch(() => undefined)}>{checkingUpdates ? '检查中...' : '检查更新'}</button>
-          <button className="ext-secondary-btn" onClick={() => installCrxFile().catch(() => undefined)}>安装 CRX 文件</button>
-          <button className="ext-primary-btn" onClick={() => installLocal().catch(() => undefined)}>加载已解压的扩展</button>
+          <button className="ext-secondary-btn" disabled={installing} onClick={() => installCrxFile().catch(() => undefined)}>安装 CRX 文件</button>
+          <button className="ext-primary-btn" disabled={installing} onClick={() => installLocal().catch(() => undefined)}>加载已解压的扩展</button>
         </div>
       </header>
 
       <section className="ext-install-bar">
-        <label className="ext-search">
+        <div
+          className="ext-search"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              webStoreInputRef.current?.focus()
+            }
+          }}
+          onClick={() => {
+            webStoreInputRef.current?.focus()
+          }}
+        >
           <span>⌕</span>
           <input
+            ref={webStoreInputRef}
+            aria-label="扩展商店链接或 ID"
+            disabled={installing}
             value={webStoreInput}
             onChange={(event) => setWebStoreInput(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') installWebStore().catch(() => undefined)
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) installWebStore().catch(() => undefined)
             }}
             placeholder="粘贴 Chrome Web Store 链接或 32 位扩展 ID"
           />
-        </label>
-        <button className="ext-secondary-btn" disabled={installing || !webStoreInput.trim()} onClick={() => installWebStore().catch(() => undefined)}>
-          {installing ? '安装中...' : '从商店安装'}
-        </button>
+        </div>
+        <div className="ext-install-actions">
+          <button className="ext-secondary-btn" disabled={installing || !webStoreInput.trim()} onClick={() => installWebStore().catch(() => undefined)}>
+            {installing ? '安装中...' : '从商店安装'}
+          </button>
+          <button
+            className="ext-secondary-btn ext-icon-small-btn"
+            title="打开 Chrome 网上应用店"
+            aria-label="打开 Chrome 网上应用店"
+            onClick={() => window.api.openUrl('https://chromewebstore.google.com/', true)}
+          >
+            ↗
+          </button>
+        </div>
       </section>
 
       {error && (
-        <div className="ext-error">
+        <div className="ext-error" role="alert">
           <span>{error}</span>
-          <button onClick={() => setError('')}>×</button>
+          <button aria-label="关闭错误提示" onClick={() => setError('')}>×</button>
         </div>
       )}
 
@@ -187,14 +231,15 @@ export function ExtensionsPage(): React.JSX.Element {
         </section>
       )}
 
-      <nav className="ext-filters">
+      <nav className="ext-filters" aria-label="筛选扩展">
         {([
           ['all', '全部'],
           ['enabled', '已启用'],
           ['disabled', '已禁用']
         ] as Array<[ExtensionFilter, string]>).map(([value, label]) => (
-          <button key={value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{label}</button>
+          <button key={value} aria-pressed={filter === value} className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{label}</button>
         ))}
+        <input className="ext-list-search" aria-label="搜索已安装扩展" placeholder="搜索已安装扩展" value={query} onChange={(event) => setQuery(event.target.value)} />
       </nav>
 
       <div className="ext-body">
@@ -204,8 +249,9 @@ export function ExtensionsPage(): React.JSX.Element {
           ) : filtered.length === 0 ? (
             <div className="ext-empty">
               <div>⧉</div>
-              <p>暂无扩展</p>
-              <span>加载本地扩展目录，或从 Chrome Web Store 安装。</span>
+              <p>{extensions.length === 0 ? '为浏览器添加更多能力' : '没有符合条件的扩展'}</p>
+              <span>{extensions.length === 0 ? '从 Chrome 网上应用店安装，或加载本地扩展。' : '试试其他关键词，或切换筛选条件。'}</span>
+              {extensions.length > 0 && <button className="ext-secondary-btn" onClick={() => { setQuery(''); setFilter('all') }}>显示全部扩展</button>}
             </div>
           ) : (
             filtered.map((extension) => (
@@ -222,6 +268,7 @@ export function ExtensionsPage(): React.JSX.Element {
 
         {selected && (
           <ExtensionDetail
+            key={selected.id}
             extension={selected}
             onClose={() => setSelectedId(null)}
             onReload={(id) => reloadExtension(id).catch(() => undefined)}

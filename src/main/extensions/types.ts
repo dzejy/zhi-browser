@@ -26,6 +26,8 @@ export interface ExtensionInfo {
   icons: Record<string, string>
   hasPopup: boolean
   hasOptions: boolean
+  popupUrl: string
+  optionsUrl: string
   permissions: string[]
   hostPermissions: string[]
   installedAt: number

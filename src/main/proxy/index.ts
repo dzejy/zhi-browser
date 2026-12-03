@@ -1,9 +1,10 @@
-import { ipcMain, session, app } from 'electron'
+import { registerUIHandler } from '../trusted-renderer'
+import { session, app } from 'electron'
 import fs from 'fs'
 import type { DeepPartial, Preferences } from '../../shared/preferences'
-import { startCore, stopCore, isCoreRunning, getCoreOutput } from './core'
+import { startCore, stopCore, isCoreRunning, getCoreOutput, setUnexpectedExitHandler } from './core'
 import { updateSubscription, getConfigPath, getLastSubscriptionInfo } from './subscription'
-import { getProxies, switchProxy, testGroupDelay, testNodeDelay, setApiConfig } from './api'
+import { getProxies, switchProxy, testGroupDelay, testNodeDelay, setApiConfig, isCoreReady } from './api'
 import type { ProxyGroup, ProxyStatus } from './types'
 import { setIncognitoProxy } from '../incognito'
 
@@ -51,45 +52,71 @@ async function collectProxyGroups(): Promise<ProxyGroup[]> {
   return groups
 }
 
+let pendingChange: Promise<void> = Promise.resolve()
+let shuttingDown = false
+
+function serializeChange<T>(fn: () => Promise<T>): Promise<T> {
+  const result = pendingChange.then(fn)
+  pendingChange = result.then(() => {}, () => {})
+  return result
+}
+
+export function toggleProxy(
+  getPreferences: GetPreferences,
+  updatePreferences: UpdatePreferences,
+  enable?: boolean
+): Promise<{ success: boolean; error?: string }> {
+  return serializeChange(async () => {
+    if (shuttingDown) return { success: false, error: '浏览器正在关闭' }
+    const prefs = getPreferences().proxy
+    const wanted = enable ?? !isCoreRunning()
+    try {
+      if (wanted) {
+        const configPath = getConfigPath()
+        if (!fs.existsSync(configPath)) return { success: false, error: '请先更新订阅' }
+        setApiConfig(prefs.apiPort, prefs.secret)
+        if (!startCore(configPath)) throw new Error('代理内核启动失败')
+        const deadline = Date.now() + 5000
+        while (!await isCoreReady()) {
+          if (shuttingDown || !isCoreRunning() || Date.now() >= deadline) throw new Error('代理内核未能就绪')
+          await new Promise(resolve => setTimeout(resolve, 80))
+        }
+        if (shuttingDown || !isCoreRunning()) throw new Error('代理内核已退出')
+        await enableSessionProxy(prefs.mixedPort)
+      } else {
+        await disableSessionProxy()
+        await stopCore()
+      }
+      updateProxyPreferences(updatePreferences, { enabled: wanted })
+      return { success: true }
+    } catch (error) {
+      if (wanted) {
+        await disableSessionProxy().catch(() => {})
+        await stopCore().catch(() => {})
+        if (!shuttingDown && getPreferences().proxy.enabled) updateProxyPreferences(updatePreferences, { enabled: false })
+      }
+      return { success: false, error: String(error) }
+    }
+  })
+}
+
 export function registerProxyHandlers(
   getPreferences: GetPreferences,
   updatePreferences: UpdatePreferences
 ): void {
-  ipcMain.handle('proxy:toggle', async (_event, enable: boolean) => {
-    try {
-      const prefs = getPreferences().proxy
-
-      if (enable) {
-        const configPath = getConfigPath()
-        if (!fs.existsSync(configPath)) {
-          return { success: false, error: '请先更新订阅' }
-        }
-
-        setApiConfig(prefs.apiPort, prefs.secret)
-        const started = startCore(configPath)
-        if (!started) {
-          return { success: false, error: '内核启动失败，请检查 resources/mihomo.exe' }
-        }
-
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        await enableSessionProxy(prefs.mixedPort)
-        updateProxyPreferences(updatePreferences, { enabled: true })
-        return { success: true }
-      }
-
-      stopCore()
+  setUnexpectedExitHandler(() => {
+    void serializeChange(async () => {
+      if (shuttingDown || isCoreRunning()) return
       await disableSessionProxy()
-      updateProxyPreferences(updatePreferences, { enabled: false })
-      return { success: true }
-    } catch (error) {
-      return { success: false, error: String(error) }
-    }
+      if (getPreferences().proxy.enabled) updateProxyPreferences(updatePreferences, { enabled: false })
+    }).catch(error => console.warn('[Proxy] 无法恢复直连', String(error)))
   })
+  registerUIHandler('proxy:toggle', (enable: boolean) => toggleProxy(getPreferences, updatePreferences, enable))
 
-  ipcMain.handle('proxy:status', async () => {
+  registerUIHandler('proxy:status', async () => {
     try {
       const prefs = getPreferences().proxy
-      const groups = await collectProxyGroups()
+      const groups = isCoreRunning() ? await collectProxyGroups() : []
       const currentNode =
         groups.find((group) => group.name.includes('节点选择') || group.name.includes('select'))
           ?.now ||
@@ -98,7 +125,7 @@ export function registerProxyHandlers(
 
       const status: ProxyStatus = {
         running: isCoreRunning(),
-        enabled: prefs.enabled,
+        enabled: prefs.enabled && isCoreRunning(),
         currentNode,
         groups
       }
@@ -109,7 +136,7 @@ export function registerProxyHandlers(
     }
   })
 
-  ipcMain.handle('proxy:updateSubscription', async (_event, url: string) => {
+  registerUIHandler('proxy:updateSubscription', (url: string) => serializeChange(async () => {
     try {
       const prefs = getPreferences().proxy
       const nodeCount = await updateSubscription(url, {
@@ -127,9 +154,9 @@ export function registerProxyHandlers(
     } catch (error) {
       return { success: false, error: String(error) }
     }
-  })
+  }))
 
-  ipcMain.handle('proxy:getGroups', async () => {
+  registerUIHandler('proxy:getGroups', async () => {
     try {
       return await collectProxyGroups()
     } catch {
@@ -137,7 +164,7 @@ export function registerProxyHandlers(
     }
   })
 
-  ipcMain.handle('proxy:getNodes', async (_event, group: string) => {
+  registerUIHandler('proxy:getNodes', async (group: string) => {
     try {
       const proxies = await getProxies()
       const groupInfo = proxies[group] as { all?: string[] } | undefined
@@ -164,7 +191,7 @@ export function registerProxyHandlers(
     }
   })
 
-  ipcMain.handle('proxy:switch', async (_event, group: string, node: string) => {
+  registerUIHandler('proxy:switch', async (group: string, node: string) => {
     try {
       const success = await switchProxy(group, node)
       return { success }
@@ -173,7 +200,7 @@ export function registerProxyHandlers(
     }
   })
 
-  ipcMain.handle('proxy:testAllDelay', async (_event, group: string) => {
+  registerUIHandler('proxy:testAllDelay', async (group: string) => {
     try {
       return await testGroupDelay(group)
     } catch {
@@ -181,7 +208,7 @@ export function registerProxyHandlers(
     }
   })
 
-  ipcMain.handle('proxy:testNodeDelay', async (_event, node: string) => {
+  registerUIHandler('proxy:testNodeDelay', async (node: string) => {
     try {
       const delay = await testNodeDelay(node)
       return { delay }
@@ -190,7 +217,7 @@ export function registerProxyHandlers(
     }
   })
 
-  ipcMain.handle('proxy:getLogs', () => {
+  registerUIHandler('proxy:getLogs', () => {
     try {
       return getCoreOutput()
     } catch {
@@ -198,7 +225,7 @@ export function registerProxyHandlers(
     }
   })
 
-  ipcMain.handle('proxy:getSubscriptionInfo', () => {
+  registerUIHandler('proxy:getSubscriptionInfo', () => {
     try {
       return getLastSubscriptionInfo()
     } catch {
@@ -207,22 +234,13 @@ export function registerProxyHandlers(
   })
 
   app.on('will-quit', () => {
-    stopCore()
+    shuttingDown = true
+    void stopCore().catch(error => console.warn('[Proxy] 内核退出失败', String(error)))
   })
 }
 
-export async function proxyAutoStart(getPreferences: GetPreferences): Promise<void> {
-  try {
-    const prefs = getPreferences().proxy
-    if (!prefs.autoStart || !fs.existsSync(getConfigPath())) return
-
-    setApiConfig(prefs.apiPort, prefs.secret)
-    const started = startCore(getConfigPath())
-    if (!started) return
-
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    await enableSessionProxy(prefs.mixedPort)
-  } catch {
-    // Auto-start failures are surfaced in proxy logs and should not block app launch.
-  }
+export async function proxyAutoStart(getPreferences: GetPreferences, updatePreferences: UpdatePreferences): Promise<void> {
+  if (!getPreferences().proxy.autoStart) return
+  const result = await toggleProxy(getPreferences, updatePreferences, true)
+  if (!result.success) console.warn('[Proxy]', result.error)
 }

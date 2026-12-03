@@ -1,6 +1,6 @@
-import { BaseWindow, WebContents, dialog, net } from 'electron'
+import { BaseWindow, WebContents, dialog } from 'electron'
 import { parseMetadata } from './metadata-parser'
-import { cacheExternalAssets, installScript } from './store'
+import { cacheExternalAssets, fetchScriptAsset, installScript } from './store'
 
 export interface OpenInTabOptions {
   loadURLOptions?: Electron.LoadURLOptions
@@ -64,7 +64,10 @@ export function setupInstallInterceptor(
 }
 
 function isUserScriptUrl(url: string): boolean {
-  return url.endsWith('.user.js') || url.includes('.user.js?')
+  try {
+    const target = new URL(url)
+    return ['http:', 'https:'].includes(target.protocol) && target.pathname.toLowerCase().endsWith('.user.js')
+  } catch { return false }
 }
 
 function isCrxUrl(url: string): boolean {
@@ -95,8 +98,7 @@ async function handleUserScriptInstall(
   onInstalled?: (payload: { name: string }) => void
 ): Promise<void> {
   try {
-    const response = await net.fetch(url)
-    const code = await response.text()
+    const code = (await fetchScriptAsset(url)).toString('utf8')
     const meta = parseMetadata(code)
 
     if (!meta.name || meta.name === 'Unnamed Script') {

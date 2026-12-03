@@ -345,6 +345,7 @@ export function normalizeUrl(input: string): string {
   if (trimmed === 'about:blank') return trimmed
   if (trimmed.startsWith('data:')) return trimmed
   if (trimmed.startsWith('file://')) return trimmed
+  if (/^chrome-extension:\/\/[a-z]{32}\//i.test(trimmed)) return trimmed
   if (/^https?:\/\//i.test(trimmed)) return trimmed
 
   if (/^localhost(:\d+)?([/?#].*)?$/i.test(trimmed)) return `http://${trimmed}`

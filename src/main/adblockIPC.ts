@@ -24,6 +24,10 @@ export function registerAdBlockIPC(options: AdBlockIPCOptions): void {
     if (!isValidSender(event) || typeof enabled !== 'boolean') return null
     return controller.setEnabled(enabled)
   })
+  ipcMain.handle('adblock:toggle', event => {
+    if (!isValidSender(event)) return null
+    return controller.setEnabled(!controller.getState().enabled)
+  })
 
   ipcMain.handle('adblock:add-whitelist', (event, hostname: string) => {
     if (!isValidSender(event) || typeof hostname !== 'string') return null
@@ -68,14 +72,11 @@ export function registerAdBlockIPC(options: AdBlockIPCOptions): void {
     if (!isValidSender(event)) return null
     const url = getActiveTabUrl()
     if (!url) return controller.getState()
-    try {
-      const hostname = new URL(url).hostname
-      if (!hostname) return controller.getState()
-      return controller.isWhitelisted(url)
-        ? controller.removeWhitelist(hostname)
-        : controller.addWhitelist(hostname)
-    } catch {
-      return controller.getState()
-    }
+    let hostname: string
+    try { hostname = new URL(url).hostname } catch { return controller.getState() }
+    if (!hostname) return controller.getState()
+    return controller.isWhitelisted(url)
+      ? controller.removeWhitelist(hostname)
+      : controller.addWhitelist(hostname)
   })
 }

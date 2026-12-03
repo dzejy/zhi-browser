@@ -10,6 +10,7 @@ interface ShortcutItem {
   currentKey: string
   enabled: boolean
   scope: 'global' | 'app'
+  registrationError?: string
 }
 
 function normalizeKey(e: React.KeyboardEvent<HTMLInputElement>): string {
@@ -37,6 +38,12 @@ export default function ShortcutSettings(): React.JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [message, setMessage] = useState('')
 
+  useEffect(() => {
+    if (!editingId) return
+    window.api.shortcutsSetRecording(true)
+    return () => window.api.shortcutsSetRecording(false)
+  }, [editingId])
+
   const load = async (): Promise<void> => {
     const all = await window.api.shortcutsGetAll()
     setItems(all)
@@ -50,7 +57,7 @@ export default function ShortcutSettings(): React.JSX.Element {
     if (!key) return
     const result = await window.api.shortcutsUpdate(item.id, key)
     if (!result.success) {
-      setMessage(`与「${result.conflict?.label || '其他快捷键'}」冲突`)
+      setMessage(result.error || '快捷键未保存')
       return
     }
     setMessage('快捷键已保存')
@@ -59,7 +66,8 @@ export default function ShortcutSettings(): React.JSX.Element {
   }
 
   const toggle = async (item: ShortcutItem, enabled: boolean): Promise<void> => {
-    await window.api.shortcutsToggle(item.id, enabled)
+    const result = await window.api.shortcutsToggle(item.id, enabled)
+    setMessage(result.success ? '' : result.error || '快捷键未保存')
     await load()
   }
 
@@ -88,6 +96,12 @@ export default function ShortcutSettings(): React.JSX.Element {
             <div className="shortcut-meta">
               <strong>{item.label}</strong>
               <small>{item.id}</small>
+              {item.registrationError && (
+                <small>
+                  {item.registrationError}{' '}
+                  <button type="button" onClick={() => toggle(item, true)}>重试</button>
+                </small>
+              )}
             </div>
             <input
               className={`shortcut-key ${editingId === item.id ? 'recording' : ''}`}
@@ -97,8 +111,10 @@ export default function ShortcutSettings(): React.JSX.Element {
                 setEditingId(item.id)
                 setMessage('')
               }}
+              onBlur={() => setEditingId(null)}
               onKeyDown={(e) => {
                 e.preventDefault()
+                if (e.key === 'Escape') { setEditingId(null); e.currentTarget.blur(); return }
                 const key = normalizeKey(e)
                 updateKey(item, key).catch(() => setMessage('保存失败'))
               }}

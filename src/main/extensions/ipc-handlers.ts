@@ -1,7 +1,10 @@
 import { dialog, ipcMain } from 'electron'
+import { browserTabMainFrame, registerUIHandler } from '../trusted-renderer'
+import { storePageExtensionId } from '../../shared/web-store-page'
 import type { ExtensionInfo } from './types'
 import type { PermissionDetails } from './crx-validator'
 import type { ExtensionUpdateCandidate } from './updater'
+import { validateChromeBridgeSender } from './polyfills/chrome-api-bridge.config'
 
 interface ChromeApiCallPayload {
   method: string
@@ -25,10 +28,11 @@ export interface ExtensionIpcController {
   reload(extensionId: string): Promise<void>
 }
 
-export function registerExtensionIpcHandlers(system: ExtensionIpcController): void {
-  ipcMain.handle('ext:getAll', () => system.getAllInfo())
 
-  ipcMain.handle('ext:installLocal', async () => {
+export function registerExtensionIpcHandlers(system: ExtensionIpcController): void {
+  registerUIHandler('ext:getAll', () => system.getAllInfo())
+
+  registerUIHandler('ext:installLocal', async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openDirectory'],
       title: '选择扩展目录（包含 manifest.json）'
@@ -37,7 +41,7 @@ export function registerExtensionIpcHandlers(system: ExtensionIpcController): vo
     return system.installFromLocal(result.filePaths[0])
   })
 
-  ipcMain.handle('ext:installCrxFile', async () => {
+  registerUIHandler('ext:installCrxFile', async () => {
     const result = await dialog.showOpenDialog({
       properties: ['openFile'],
       title: '选择 CRX 文件',
@@ -47,46 +51,55 @@ export function registerExtensionIpcHandlers(system: ExtensionIpcController): vo
     return system.installFromCrxFile(result.filePaths[0])
   })
 
-  ipcMain.handle('ext:installWebStore', async (_event, urlOrId: string) => {
+  registerUIHandler('ext:installWebStore', async (urlOrId: string) => {
     return system.installFromWebStore(urlOrId)
   })
 
-  ipcMain.handle('ext:installCrxUrl', async (_event, url: string) => {
+  ipcMain.handle('ext:installFromStorePage', (event, requestedId: unknown) => {
+    const frame = browserTabMainFrame(event)
+    const id = frame ? storePageExtensionId(frame.url) : null
+    if (!id || id !== requestedId) throw new Error('商店页面与请求安装的扩展不匹配')
+    return system.installFromWebStore(id)
+  })
+
+  registerUIHandler('ext:installCrxUrl', async (url: string) => {
     return system.installFromCrxUrl(url)
   })
 
-  ipcMain.handle('ext:getPermissionsDetail', (_event, id: string) => {
+  registerUIHandler('ext:getPermissionsDetail', (id: string) => {
     return system.getPermissionsDetail(id)
   })
 
-  ipcMain.handle('ext:checkUpdates', () => {
+  registerUIHandler('ext:checkUpdates', () => {
     return system.checkUpdates()
   })
 
-  ipcMain.handle('ext:applyUpdate', async (_event, id: string) => {
+  registerUIHandler('ext:applyUpdate', async (id: string) => {
     return system.applyUpdate(id)
   })
 
   ipcMain.handle('ext:chromeApiCall', async (event, payload: ChromeApiCallPayload) => {
-    return system.handleChromeApiCall(normalizeChromeApiPayload(payload), event.sender)
+    const normalized = normalizeChromeApiPayload(payload)
+    validateChromeBridgeSender(normalized.extensionId, event.senderFrame?.url || '')
+    return system.handleChromeApiCall(normalized, event.sender)
   })
 
-  ipcMain.handle('ext:uninstall', (_event, id: string) => {
+  registerUIHandler('ext:uninstall', (id: string) => {
     system.uninstall(id)
     return { success: true }
   })
 
-  ipcMain.handle('ext:enable', async (_event, id: string) => {
+  registerUIHandler('ext:enable', async (id: string) => {
     await system.enable(id)
     return { success: true }
   })
 
-  ipcMain.handle('ext:disable', (_event, id: string) => {
+  registerUIHandler('ext:disable', (id: string) => {
     system.disable(id)
     return { success: true }
   })
 
-  ipcMain.handle('ext:reload', async (_event, id: string) => {
+  registerUIHandler('ext:reload', async (id: string) => {
     await system.reload(id)
     return { success: true }
   })

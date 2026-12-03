@@ -1,35 +1,46 @@
 import type { WebContents } from 'electron'
 import type { ExtractedPageContent } from '../shared/aiTypes'
 
+import { visibleDocument } from './reader/inject'
+
+function truncationScript(maxChars: number): string {
+  const limit = Number.isFinite(maxChars)
+    ? Math.max(1000, Math.min(100000, Math.floor(maxChars)))
+    : 12000
+  return `value => value.length > ${limit} ? value.slice(0, ${limit}) + '\\n\\n[内容已截断]' : value`
+}
+
 export async function extractPageContent(
   webContents: WebContents,
   maxChars: number
 ): Promise<ExtractedPageContent> {
   const extractScript = `
     (() => {
+      const doc = ${visibleDocument}
+      const truncate = ${truncationScript(maxChars)}
       const title = document.title || ''
       const url = location.href || ''
 
       let selection = ''
       try {
-        selection = (window.getSelection() || '').toString().trim()
+        selection = (doc.getSelection() || '').toString().trim()
       } catch {
         selection = ''
       }
 
       let text = ''
       try {
-        const containers = document.querySelectorAll('article, main, [role="main"]')
+        const containers = doc.querySelectorAll('article, main, [role="main"]')
         if (containers.length > 0) {
           const parts = []
-          containers.forEach((el) => {
-            parts.push(el.innerText || '')
-          })
+          for (const el of containers) {
+            if (!el.parentElement?.closest('article, main, [role="main"]')) parts.push(el.innerText || '')
+          }
           text = parts.join('\\n\\n')
         }
 
         if (!text || text.length < 100) {
-          const clone = document.body ? document.body.cloneNode(true) : null
+          const clone = doc.body ? doc.body.cloneNode(true) : null
           if (clone) {
             const removes = clone.querySelectorAll(
               'script, style, noscript, nav, footer, header, aside, ' +
@@ -41,11 +52,11 @@ export async function extractPageContent(
           }
         }
       } catch {
-        text = (document.body && document.body.innerText) || ''
+        text = (doc.body && doc.body.innerText) || ''
       }
 
       text = text.replace(/\\n{3,}/g, '\\n\\n').trim()
-      return { title, url, text, selection }
+      return { title, url, text: truncate(text), selection: truncate(selection) }
     })()
   `
 
@@ -54,12 +65,7 @@ export async function extractPageContent(
     const title = typeof result?.title === 'string' ? result.title : ''
     const url = typeof result?.url === 'string' ? result.url : ''
     const selection = typeof result?.selection === 'string' ? result.selection : ''
-    let text = typeof result?.text === 'string' ? result.text : ''
-
-    const safeMax = Number.isFinite(maxChars) ? Math.max(1000, Math.floor(maxChars)) : 12000
-    if (text.length > safeMax) {
-      text = `${text.slice(0, safeMax)}\n\n[内容已截断]`
-    }
+    const text = typeof result?.text === 'string' ? result.text : ''
 
     return {
       title,
@@ -73,11 +79,16 @@ export async function extractPageContent(
   }
 }
 
-export async function extractSelection(webContents: WebContents): Promise<string> {
+export async function extractSelection(
+  webContents: WebContents,
+  maxChars: number
+): Promise<string> {
   const script = `
     (() => {
       try {
-        return (window.getSelection() || '').toString().trim()
+        const doc = ${visibleDocument}
+        const truncate = ${truncationScript(maxChars)}
+        return truncate((doc.getSelection() || '').toString().trim())
       } catch {
         return ''
       }

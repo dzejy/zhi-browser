@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getUiLanguage, t, type DisplayLanguage, type UiLanguage } from '../../../../shared/i18n'
 import './themes.css'
 
@@ -66,12 +66,13 @@ function getSourceLabel(source: ThemeSource): string {
   return '内置'
 }
 
-export function ThemesPage(): React.JSX.Element {
+export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): React.JSX.Element {
   const [themes, setThemes] = useState<ThemeSummary[]>([])
   const [tab, setTab] = useState<ThemeTab>('mine')
   const [installInput, setInstallInput] = useState('')
   const [language, setLanguage] = useState<UiLanguage>(() => getUiLanguage('system', navigator.language))
   const [busy, setBusy] = useState(false)
+  const mutationPending = useRef(false)
   const [error, setError] = useState('')
   const [customName, setCustomName] = useState('')
   const [customColors, setCustomColors] = useState<CustomThemeColors>(DEFAULT_CUSTOM_THEME_COLORS)
@@ -108,14 +109,25 @@ export function ThemesPage(): React.JSX.Element {
   const copy = t(language).themes
 
   async function activateTheme(themeId: string): Promise<void> {
+    if (mutationPending.current) return
+    mutationPending.current = true
+    setBusy(true)
     setError('')
-    const snapshot = await window.api.themesActivate(themeId)
-    document.documentElement.setAttribute('data-active-zhi-theme', snapshot.id)
-    await loadThemes()
+    try {
+      const snapshot = await window.api.themesActivate(themeId)
+      document.documentElement.setAttribute('data-active-zhi-theme', snapshot.id)
+      await loadThemes()
+    } catch (err) {
+      setError(`应用失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      mutationPending.current = false
+      setBusy(false)
+    }
   }
 
   async function installFromStore(): Promise<void> {
-    if (!installInput.trim()) return
+    if (!installInput.trim() || mutationPending.current) return
+    mutationPending.current = true
     setBusy(true)
     setError('')
     try {
@@ -126,14 +138,25 @@ export function ThemesPage(): React.JSX.Element {
     } catch (err) {
       setError(`安装失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
+      mutationPending.current = false
       setBusy(false)
     }
   }
 
   async function removeTheme(themeId: string): Promise<void> {
+    if (mutationPending.current) return
+    mutationPending.current = true
+    setBusy(true)
     setError('')
-    await window.api.themesRemove(themeId)
-    await loadThemes()
+    try {
+      await window.api.themesRemove(themeId)
+      await loadThemes()
+    } catch (err) {
+      setError(`移除失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      mutationPending.current = false
+      setBusy(false)
+    }
   }
 
   async function loadCustomBackground(files: FileList | null): Promise<void> {
@@ -143,10 +166,17 @@ export function ThemesPage(): React.JSX.Element {
       setError('背景图仅支持 PNG/JPEG/WebP，且不能超过 5MB')
       return
     }
-    setCustomBackground(await readFileAsDataUrl(file))
+    try {
+      setCustomBackground(await readFileAsDataUrl(file))
+      setError('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
   }
 
   async function createCustomTheme(): Promise<void> {
+    if (mutationPending.current) return
+    mutationPending.current = true
     setBusy(true)
     setError('')
     try {
@@ -162,12 +192,13 @@ export function ThemesPage(): React.JSX.Element {
     } catch (err) {
       setError(`创建失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
+      mutationPending.current = false
       setBusy(false)
     }
   }
 
   return (
-    <div className="themes-page">
+    <div className={`themes-page ${embedded ? 'themes-page-embedded' : ''}`}>
       <header className="themes-header">
         <div>
           <span className="themes-eyebrow">{copy.personalization}</span>
@@ -188,16 +219,16 @@ export function ThemesPage(): React.JSX.Element {
           ['store', copy.store],
           ['create', copy.create]
         ] as Array<[ThemeTab, string]>).map(([value, label]) => (
-          <button key={value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
+          <button key={value} aria-pressed={tab === value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
             {label}
           </button>
         ))}
       </nav>
 
       {error && (
-        <div className="themes-error">
+        <div className="themes-error" role="alert">
           <span>{error}</span>
-          <button onClick={() => setError('')}>×</button>
+          <button aria-label="关闭错误提示" onClick={() => setError('')}>×</button>
         </div>
       )}
 
@@ -206,21 +237,25 @@ export function ThemesPage(): React.JSX.Element {
           <section className="themes-grid" aria-label="已安装主题">
             {themes.map((theme) => (
               <article className={`theme-tile ${theme.active ? 'active' : ''}`} key={theme.id}>
-                <button className="theme-preview" onClick={() => activateTheme(theme.id).catch(console.error)}>
+                <button className="theme-preview" disabled={busy || theme.active} aria-label={`${copy.apply} ${theme.name}`} onClick={() => activateTheme(theme.id)}>
                   <span className="theme-preview-frame" style={{ background: theme.preview.frame }} />
                   <span className="theme-preview-toolbar" style={{ background: theme.preview.toolbar }} />
                   <span className="theme-preview-accent" style={{ background: theme.preview.accent }} />
+                  <span className="theme-preview-tab" style={{ background: theme.preview.toolbar }} />
+                  <span className="theme-preview-address" />
+                  <span className="theme-preview-dots"><i /><i /><i /></span>
+                  {theme.active && <span className="theme-active-badge">{copy.current}</span>}
                 </button>
                 <div className="theme-tile-meta">
                   <strong>{theme.name}</strong>
                   <span>{getSourceLabel(theme.source)} · v{theme.version}</span>
                 </div>
                 <div className="theme-tile-actions">
-                  <button disabled={theme.active} onClick={() => activateTheme(theme.id).catch(console.error)}>
-                    {copy.apply}
+                  <button disabled={busy || theme.active} onClick={() => activateTheme(theme.id)}>
+                    {theme.active ? copy.current : copy.apply}
                   </button>
                   {theme.source !== 'builtin' && (
-                    <button onClick={() => removeTheme(theme.id).catch(console.error)}>{copy.remove}</button>
+                    <button disabled={busy} onClick={() => removeTheme(theme.id)}>{copy.remove}</button>
                   )}
                 </div>
               </article>
@@ -233,9 +268,11 @@ export function ThemesPage(): React.JSX.Element {
             <div className="themes-store-toolbar">
               <input
                 value={installInput}
+                aria-label={copy.installInput}
+                disabled={busy}
                 onChange={(event) => setInstallInput(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') installFromStore().catch(console.error)
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) installFromStore().catch(console.error)
                 }}
                 placeholder={copy.installInput}
               />

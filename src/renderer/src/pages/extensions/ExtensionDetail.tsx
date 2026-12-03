@@ -49,7 +49,7 @@ export function ExtensionDetail({ extension, onClose, onReload, onUninstall }: E
           <span className="ext-eyebrow">扩展详情</span>
           <h2>{extension.name}</h2>
         </div>
-        <button className="ext-icon-btn" onClick={onClose}>×</button>
+        <button className="ext-icon-btn" aria-label="关闭扩展详情" onClick={onClose}>×</button>
       </div>
 
       <div className="ext-detail-grid">
@@ -103,6 +103,20 @@ export function ExtensionDetail({ extension, onClose, onReload, onUninstall }: E
       )}
 
       <div className="ext-detail-actions">
+        <button
+          className="ext-secondary-btn"
+          onClick={() => window.api.openUrl(extension.optionsUrl, true)}
+          disabled={!extension.enabled || !extension.optionsUrl}
+        >
+          打开设置页
+        </button>
+        <button
+          className="ext-secondary-btn"
+          onClick={() => window.api.openUrl(extension.popupUrl, true)}
+          disabled={!extension.enabled || !extension.popupUrl}
+        >
+          打开弹窗页
+        </button>
         <button className="ext-secondary-btn" onClick={() => onReload(extension.id)}>重新加载</button>
         <button className="ext-danger-btn" onClick={() => onUninstall(extension.id)}>卸载扩展</button>
       </div>

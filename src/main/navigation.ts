@@ -2,6 +2,7 @@ import { getSearchUrl } from './settings'
 import { normalizeUrl } from '../shared/preferences'
 import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { parse as parseDomain } from 'tldts'
 
 export interface ClassifiedUrl {
   type: 'url' | 'search' | 'newtab'
@@ -63,13 +64,17 @@ function toLocalFileUrl(input: string): string {
   return ''
 }
 
-export function getWwwFallbackUrl(failedUrl: string): string | null {
+export function getWwwFallbackUrl(failedUrl: string, errorCode: number): string | null {
+  // Chromium ERR_NAME_NOT_RESOLVED. Other failures belong to the requested origin.
+  if (errorCode !== -105) return null
   try {
-    const urlObj = new URL(failedUrl)
-    if (urlObj.protocol !== 'https:') return null
-    if (urlObj.hostname.startsWith('www.')) return null
-    urlObj.hostname = 'www.' + urlObj.hostname
-    return urlObj.toString()
+    const url = new URL(failedUrl)
+    if (url.protocol !== 'https:' || url.port || url.href !== url.origin + '/') return null
+    const host = url.hostname
+    if (host.startsWith('www.') || host.endsWith('.onion') || host.endsWith('.arpa')) return null
+    const parsed = parseDomain(host, { allowPrivateDomains: true })
+    if (!parsed.isIcann || parsed.isPrivate || parsed.domain !== host || !/^[a-z0-9.-]+$/.test(host)) return null
+    return 'https://www.' + host + '/'
   } catch {
     return null
   }

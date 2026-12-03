@@ -1,71 +1,93 @@
 import { app, shell, dialog } from 'electron'
-import { execSync } from 'child_process'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 
-export function setAsDefaultBrowser(): void {
-  const protocols = ['http', 'https']
+const URL_PROTOCOLS = ['http', 'https'] as const
+const FILE_EXTENSIONS = ['.htm', '.html', '.shtml', '.xht', '.xhtml', '.mhtml', '.svg'] as const
 
-  for (const protocol of protocols) {
-    const success = app.setAsDefaultProtocolClient(protocol)
-    if (!success) {
-      console.warn('[default-browser] Failed to register protocol: ' + protocol)
-    }
+const run = promisify(execFile)
+let registration: Promise<void> | null = null
+
+async function registerWindowsBrowser(): Promise<void> {
+  const browser = 'HKCU\\Software\\Clients\\StartMenuInternet\\ZhiBrowser'
+  const capabilities = browser + '\\Capabilities'
+  const executable = process.execPath
+  const args = app.isPackaged ? [] : [app.getAppPath()]
+  const command = [executable, ...args, '%1'].map((arg) => '"' + arg + '"').join(' ')
+  const icon = executable + ',0'
+  const add = async (key: string, name: string | null, value: string): Promise<void> => {
+    await run(
+      'reg.exe',
+      ['add', key, ...(name === null ? ['/ve'] : ['/v', name]), '/d', value, '/f'],
+      { windowsHide: true }
+    )
   }
 
+  await add(browser, null, 'Zhi Browser')
+  await add(capabilities, 'ApplicationName', 'Zhi Browser')
+  await add(capabilities, 'ApplicationDescription', 'Zhi Browser 个人 AI 浏览器')
+  await add(browser + '\\DefaultIcon', null, icon)
+  await add(browser + '\\shell\\open\\command', null, command)
+  for (const protocol of URL_PROTOCOLS)
+    await add(capabilities + '\\URLAssociations', protocol, 'ZhiBrowserURL')
+  for (const [id, title] of [
+    ['ZhiBrowserURL', 'Zhi Browser URL'],
+    ['ZhiBrowserHTML', 'Zhi Browser HTML 文档']
+  ]) {
+    const key = 'HKCU\\Software\\Classes\\' + id
+    await add(key, null, title)
+    await add(key + '\\DefaultIcon', null, icon)
+    await add(key + '\\shell\\open\\command', null, command)
+    if (id === 'ZhiBrowserURL') await add(key, 'URL Protocol', '')
+  }
+  for (const ext of FILE_EXTENSIONS) {
+    await add(capabilities + '\\FileAssociations', ext, 'ZhiBrowserHTML')
+    await add('HKCU\\Software\\Classes\\' + ext + '\\OpenWithProgids', 'ZhiBrowserHTML', '')
+  }
+  // Publish the candidate only after its launch commands and associations are in place.
+  await add(
+    'HKCU\\Software\\RegisteredApplications',
+    'ZhiBrowser',
+    'Software\\Clients\\StartMenuInternet\\ZhiBrowser\\Capabilities'
+  )
+  for (const protocol of URL_PROTOCOLS) app.setAsDefaultProtocolClient(protocol, executable, args)
+}
+
+async function requestDefaultBrowser(): Promise<void> {
   try {
-    const exePath = process.execPath
-
-    const browserPath = 'HKCU\\Software\\Clients\\StartMenuInternet\\ZhiBrowser'
-    execSync(`reg add "${browserPath}" /ve /d "Zhi Browser" /f`)
-
-    const capabilitiesPath = `${browserPath}\\Capabilities`
-    execSync(`reg add "${capabilitiesPath}" /v ApplicationName /d "Zhi Browser" /f`)
-    execSync(`reg add "${capabilitiesPath}" /v ApplicationDescription /d "Zhi Browser 个人 AI 浏览器" /f`)
-
-    const urlAssocPath = `${capabilitiesPath}\\URLAssociations`
-    execSync(`reg add "${urlAssocPath}" /v http /d "ZhiBrowserURL" /f`)
-    execSync(`reg add "${urlAssocPath}" /v https /d "ZhiBrowserURL" /f`)
-
-    const browserDefaultIconPath = `${browserPath}\\DefaultIcon`
-    execSync(`reg add "${browserDefaultIconPath}" /ve /d "${exePath},0" /f`)
-
-    const browserCommandPath = `${browserPath}\\shell\\open\\command`
-    execSync(`reg add "${browserCommandPath}" /ve /d "\\"${exePath}\\" \\"%1\\"" /f`)
-
-    const urlClassPath = 'HKCU\\Software\\Classes\\ZhiBrowserURL'
-    execSync(`reg add "${urlClassPath}" /ve /d "Zhi Browser URL" /f`)
-    execSync(`reg add "${urlClassPath}" /v "URL Protocol" /d "" /f`)
-
-    const urlClassDefaultIconPath = `${urlClassPath}\\DefaultIcon`
-    execSync(`reg add "${urlClassDefaultIconPath}" /ve /d "${exePath},0" /f`)
-
-    const urlClassCommandPath = `${urlClassPath}\\shell\\open\\command`
-    execSync(`reg add "${urlClassCommandPath}" /ve /d "\\"${exePath}\\" \\"%1\\"" /f`)
-
-    execSync(`reg add "HKCU\\Software\\RegisteredApplications" /v ZhiBrowser /d "Software\\Clients\\StartMenuInternet\\ZhiBrowser\\Capabilities" /f`)
-
-    execSync(`reg add "HKCU\\Software\\Classes\\.htm\\OpenWithProgids" /v ZhiBrowserURL /d "" /f`)
-    execSync(`reg add "HKCU\\Software\\Classes\\.html\\OpenWithProgids" /v ZhiBrowserURL /d "" /f`)
-  } catch (error) {
-    console.error('[default-browser] Failed to write registry:', error)
-  }
-
-  dialog
-    .showMessageBox({
+    if (process.platform !== 'win32') {
+      if (!URL_PROTOCOLS.every((protocol) => app.setAsDefaultProtocolClient(protocol)))
+        throw new Error()
+      return
+    }
+    await registerWindowsBrowser()
+    const { response } = await dialog.showMessageBox({
       type: 'info',
       title: '设置默认浏览器',
-      message:
-        '已向系统注册 Zhi Browser 为 HTTP/HTTPS 处理程序。\n\nWindows 要求您在系统设置中手动确认默认浏览器，点击"打开设置"前往。',
+      message: 'Zhi Browser 已注册。请在 Windows 默认应用设置中选择它。',
       buttons: ['打开设置', '稍后再说'],
       defaultId: 0,
       cancelId: 1
     })
-    .then(({ response }) => {
-      if (response === 0) {
-        shell.openExternal('ms-settings:defaultapps')
-      }
+    if (response === 0) await shell.openExternal('ms-settings:defaultapps')
+  } catch {
+    await dialog.showMessageBox({
+      type: 'error',
+      title: '设置默认浏览器',
+      message: '注册或打开系统设置失败。请检查当前账户权限后重试。',
+      buttons: ['关闭']
     })
+  }
+}
+
+export function setAsDefaultBrowser(): Promise<void> {
+  if (!registration)
+    registration = requestDefaultBrowser().finally(() => {
+      registration = null
+    })
+  return registration
 }
 
 export function isDefaultBrowser(): boolean {
-  return app.isDefaultProtocolClient('http') && app.isDefaultProtocolClient('https')
+  return URL_PROTOCOLS.every((protocol) => app.isDefaultProtocolClient(protocol))
 }

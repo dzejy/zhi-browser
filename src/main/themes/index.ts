@@ -1,9 +1,9 @@
-import { ipcMain } from 'electron'
 import { app } from 'electron'
 import { getPreferences } from '../settings'
 import { getUiLanguage } from '../../shared/i18n'
 import { registerThemeAssetProtocol } from './asset-server'
-import { createCustomTheme, type CustomThemeInput } from './custom-theme'
+import { registerUIHandler } from '../trusted-renderer'
+import { createCustomTheme, discardNewCustomTheme, type CustomThemeInput } from './custom-theme'
 import { ThemeInstaller } from './installer'
 import { ThemeRegistry } from './registry'
 import type { ThemeSnapshot, ThemeSummary } from './types'
@@ -43,16 +43,25 @@ export class ThemeSystem {
   }
 
   async installFromWebStore(urlOrId: string): Promise<ThemeSnapshot> {
-    const theme = await this.installer.installFromWebStore(urlOrId)
-    this.registry.add(theme)
-    return this.activate(theme.id)
+    await this.installer.installFromWebStore(urlOrId, theme => this.registry.addAndActivate(theme))
+    const snapshot = this.registry.getActiveSnapshot()
+    this.broadcast(snapshot)
+    return snapshot
   }
 
   createFromInput(input: unknown): ThemeSnapshot {
     if (!isCustomThemeInput(input)) throw new Error('自创主题输入无效')
-    const theme = createCustomTheme(this.registry.getThemesDir(), input, this.getLocale())
-    this.registry.add(theme)
-    return this.activate(theme.id)
+    const directory = this.registry.getThemesDir()
+    const theme = createCustomTheme(directory, input, this.getLocale())
+    let snapshot: ThemeSnapshot
+    try {
+      snapshot = this.registry.addAndActivate(theme)
+    } catch (error) {
+      discardNewCustomTheme(directory, theme.id)
+      throw error
+    }
+    this.broadcast(snapshot)
+    return snapshot
   }
 
   remove(themeId: string): ThemeSnapshot {
@@ -67,14 +76,12 @@ export class ThemeSystem {
   }
 
   private registerIpc(): void {
-    ipcMain.handle('themes:list', () => this.listThemes())
-    ipcMain.handle('themes:get-active', () => this.getActiveSnapshot())
-    ipcMain.handle('themes:activate', (_event, themeId: string) => this.activate(themeId))
-    ipcMain.handle('themes:install-from-cws', (_event, urlOrId: string) =>
-      this.installFromWebStore(urlOrId)
-    )
-    ipcMain.handle('themes:create-custom', (_event, input: unknown) => this.createFromInput(input))
-    ipcMain.handle('themes:remove', (_event, themeId: string) => this.remove(themeId))
+    registerUIHandler('themes:list', () => this.listThemes())
+    registerUIHandler('themes:get-active', () => this.getActiveSnapshot())
+    registerUIHandler('themes:activate', (id: string) => this.activate(id))
+    registerUIHandler('themes:install-from-cws', (input: string) => this.installFromWebStore(input))
+    registerUIHandler('themes:create-custom', (input: unknown) => this.createFromInput(input))
+    registerUIHandler('themes:remove', (id: string) => this.remove(id))
   }
 
   private getLocale(): string {

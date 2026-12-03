@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { app } from 'electron'
+import { writeJsonFileAtomic } from '../storage'
 import type { ThemeRegistryState, ThemeSnapshot, ThemeSpec, ThemeSummary } from './types'
 import { createBuiltinTheme, parseChromeTheme } from './parser'
 import { mapThemeToSnapshot } from './token-mapper'
@@ -13,6 +14,8 @@ const BUILTIN_THEME = createBuiltinTheme()
 
 export class ThemeRegistry {
   private state: ThemeRegistryState = { activeThemeId: BUILTIN_THEME.id, themes: [] }
+
+  private needsRecoveryCopy = false
 
   constructor() {
     this.ensureDir()
@@ -55,7 +58,7 @@ export class ThemeRegistry {
 
   refreshLocale(preferredLocale: string): void {
     let changed = false
-    this.state.themes = this.state.themes.map((theme) => {
+    const themes = this.state.themes.map((theme) => {
       if (!theme.path) return theme
       try {
         const localized = parseChromeTheme(
@@ -65,34 +68,31 @@ export class ThemeRegistry {
           preferredLocale,
           theme.installedAt
         )
-        changed = changed || localized.name !== theme.name || localized.description !== theme.description
+        // A locally edited manifest can change its assets or colors without changing its name.
+        changed = changed || JSON.stringify(localized) !== JSON.stringify(theme)
         return localized
       } catch {
         return theme
       }
     })
     if (changed) {
-      this.save()
-      this.writeActiveSnapshot()
+      this.save({ ...this.state, themes })
     }
   }
 
-  add(theme: ThemeSpec): void {
-    if (theme.id === BUILTIN_THEME.id) return
-    const index = this.state.themes.findIndex((item) => item.id === theme.id)
-    if (index >= 0) this.state.themes[index] = theme
-    else this.state.themes.push(theme)
-    this.save()
+  addAndActivate(theme: ThemeSpec): ThemeSnapshot {
+    if (theme.id === BUILTIN_THEME.id) throw new Error('不能替换内置主题')
+    const themes = this.state.themes.filter(item => item.id !== theme.id)
+    this.save({ activeThemeId: theme.id, themes: [...themes, theme] })
+    return this.getActiveSnapshot()
   }
 
   remove(themeId: string): void {
-    if (themeId === BUILTIN_THEME.id) return
-    this.state.themes = this.state.themes.filter((theme) => theme.id !== themeId)
-    if (this.state.activeThemeId === themeId) {
-      this.state.activeThemeId = BUILTIN_THEME.id
-      this.writeActiveSnapshot()
-    }
-    this.save()
+    if (themeId === BUILTIN_THEME.id || !this.get(themeId)) return
+    this.save({
+      activeThemeId: this.state.activeThemeId === themeId ? BUILTIN_THEME.id : this.state.activeThemeId,
+      themes: this.state.themes.filter(theme => theme.id !== themeId)
+    })
   }
 
   get(themeId: string): ThemeSpec | null {
@@ -100,10 +100,10 @@ export class ThemeRegistry {
   }
 
   activate(themeId: string): ThemeSnapshot {
-    const theme = this.get(themeId) || BUILTIN_THEME
-    this.state.activeThemeId = theme.id
-    this.save()
-    return this.writeActiveSnapshot()
+    const theme = this.get(themeId)
+    if (!theme) throw new Error('找不到该主题，请重新选择')
+    this.save({ ...this.state, activeThemeId: theme.id })
+    return this.getActiveSnapshot()
   }
 
   getActiveTheme(): ThemeSpec {
@@ -111,21 +111,7 @@ export class ThemeRegistry {
   }
 
   getActiveSnapshot(): ThemeSnapshot {
-    try {
-      if (fs.existsSync(ACTIVE_PATH)) {
-        const parsed = JSON.parse(fs.readFileSync(ACTIVE_PATH, 'utf-8')) as unknown
-        if (isThemeSnapshot(parsed)) return parsed
-      }
-    } catch {
-      /* active snapshot is a startup cache only */
-    }
-    return this.writeActiveSnapshot()
-  }
-
-  private writeActiveSnapshot(): ThemeSnapshot {
-    const snapshot = mapThemeToSnapshot(this.getActiveTheme())
-    fs.writeFileSync(ACTIVE_PATH, JSON.stringify(snapshot, null, 2), 'utf-8')
-    return snapshot
+    return mapThemeToSnapshot(this.getActiveTheme())
   }
 
   private ensureDir(): void {
@@ -136,26 +122,27 @@ export class ThemeRegistry {
     try {
       if (!fs.existsSync(REGISTRY_PATH)) return
       const parsed = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf-8')) as unknown
-      if (!isRegistryState(parsed)) return
-      this.state = parsed
+      if (!isRecord(parsed) || !Array.isArray(parsed.themes)) throw new Error('主题索引格式无效')
+      const themes = parsed.themes.filter(isThemeSpec).filter(theme => theme.id !== BUILTIN_THEME.id)
+      this.needsRecoveryCopy = themes.length !== parsed.themes.length
+      const active = themes.find(theme => theme.id === parsed.activeThemeId)
+      this.state = { themes, activeThemeId: active?.id ?? BUILTIN_THEME.id }
     } catch {
+      this.needsRecoveryCopy = true
       this.state = { activeThemeId: BUILTIN_THEME.id, themes: [] }
     }
   }
 
-  private save(): void {
+  private save(next: ThemeRegistryState): void {
     this.ensureDir()
-    fs.writeFileSync(REGISTRY_PATH, JSON.stringify(this.state, null, 2), 'utf-8')
+    writeJsonFileAtomic(REGISTRY_PATH, next, this.needsRecoveryCopy ? REGISTRY_PATH + '.recovery' : undefined)
+    this.needsRecoveryCopy = false
+    this.state = next
+    // Preserve the on-disk snapshot for existing consumers. The registry is authoritative.
+    try { writeJsonFileAtomic(ACTIVE_PATH, this.getActiveSnapshot()) } catch {
+      console.warn('[Themes] 无法刷新主题快照缓存')
+    }
   }
-}
-
-function isRegistryState(value: unknown): value is ThemeRegistryState {
-  if (!isRecord(value)) return false
-  return (
-    typeof value.activeThemeId === 'string' &&
-    Array.isArray(value.themes) &&
-    value.themes.every(isThemeSpec)
-  )
 }
 
 function isThemeSpec(value: unknown): value is ThemeSpec {
@@ -165,20 +152,12 @@ function isThemeSpec(value: unknown): value is ThemeSpec {
     typeof value.name === 'string' &&
     typeof value.version === 'string' &&
     typeof value.path === 'string' &&
-    isRecord(value.colors) &&
-    isRecord(value.images) &&
-    isRecord(value.properties)
+    isStringMap(value.colors) && isStringMap(value.images) && isStringMap(value.properties)
   )
 }
 
-function isThemeSnapshot(value: unknown): value is ThemeSnapshot {
-  return (
-    isRecord(value) &&
-    typeof value.id === 'string' &&
-    typeof value.name === 'string' &&
-    isRecord(value.tokens) &&
-    Object.values(value.tokens).every((item) => typeof item === 'string')
-  )
+function isStringMap(value: unknown): boolean {
+  return isRecord(value) && Object.values(value).every(item => typeof item === 'string')
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

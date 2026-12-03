@@ -4,6 +4,9 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const previewCache = new Map<number, string>()
+const cacheTimers = new Map<number, ReturnType<typeof setTimeout>>()
+const captures = new Map<number, object>()
+let previewRequest = 0
 const PREVIEW_WIDTH = 320
 const PREVIEW_HEIGHT = 200
 let previewWindow: BrowserWindow | null = null
@@ -38,6 +41,7 @@ function getPreviewWindow(): BrowserWindow {
   previewWindow.setIgnoreMouseEvents(true)
   previewWindow.setAlwaysOnTop(true, 'screen-saver')
   previewWindow.on('closed', () => {
+    previewRequest++
     previewWindow = null
   })
   return previewWindow
@@ -50,6 +54,7 @@ function clearBlurHideTimer(): void {
 }
 
 function hidePreviewWindow(): void {
+  previewRequest++
   clearBlurHideTimer()
   if (previewWindow && !previewWindow.isDestroyed()) {
     previewWindow.hide()
@@ -64,7 +69,7 @@ function attachParentFocusFallback(parent: BrowserWindow): void {
     clearBlurHideTimer()
     blurHideTimer = setTimeout(() => {
       hidePreviewWindow()
-    }, 1000)
+    }, 500)
   })
 
   parent.on('focus', () => {
@@ -131,25 +136,30 @@ export function registerTabPreviewHandlers(
 
     const view = getTabViewById(tabId)
     if (!view || view.webContents.isDestroyed()) return null
-
+    const token = {}
+    captures.set(tabId, token)
     try {
       const image = await view.webContents.capturePage()
-      if (image.isEmpty()) return null
+      if (view.webContents.isDestroyed() || captures.get(tabId) !== token || image.isEmpty()) return null
 
       const resized = image.resize({ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
       const dataUrl = resized.toDataURL()
 
       previewCache.set(tabId, dataUrl)
-      setTimeout(() => previewCache.delete(tabId), 5000)
+      const oldTimer = cacheTimers.get(tabId)
+      if (oldTimer) clearTimeout(oldTimer)
+      cacheTimers.set(tabId, setTimeout(() => clearTabPreview(tabId), 5000))
 
       return dataUrl
     } catch {
       return null
+    } finally {
+      if (captures.get(tabId) === token) captures.delete(tabId)
     }
   })
 
   ipcMain.handle('tabPreview:clear', async (_event, tabId: number) => {
-    previewCache.delete(tabId)
+    clearTabPreview(tabId)
   })
 
   ipcMain.handle(
@@ -160,14 +170,19 @@ export function registerTabPreviewHandlers(
         attachParentFocusFallback(parent)
       }
       clearBlurHideTimer()
+      const requestId = ++previewRequest
       const win = getPreviewWindow()
       const x = Math.round(options.x - PREVIEW_WIDTH / 2)
       const y = Math.round(options.y)
       win.setBounds({ x, y, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
-      await win.loadURL(
-        'data:text/html;charset=utf-8,' + encodeURIComponent(renderPreviewHtml(options))
-      )
-      win.showInactive()
+      try {
+        await win.loadURL(
+          'data:text/html;charset=utf-8,' + encodeURIComponent(renderPreviewHtml(options))
+        )
+        if (requestId === previewRequest && !win.isDestroyed()) win.showInactive()
+      } catch {
+        // Rapid hover changes may cancel the previous preview navigation.
+      }
     }
   )
 
@@ -178,4 +193,17 @@ export function registerTabPreviewHandlers(
 
 export function clearTabPreview(tabId: number): void {
   previewCache.delete(tabId)
+  captures.delete(tabId)
+  const timer = cacheTimers.get(tabId)
+  if (timer) clearTimeout(timer)
+  cacheTimers.delete(tabId)
+}
+
+export function disposeTabPreview(): void {
+  hidePreviewWindow()
+  for (const timer of cacheTimers.values()) clearTimeout(timer)
+  cacheTimers.clear()
+  captures.clear()
+  previewCache.clear()
+  if (previewWindow && !previewWindow.isDestroyed()) previewWindow.destroy()
 }

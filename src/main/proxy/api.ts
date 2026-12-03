@@ -6,9 +6,9 @@ export function setApiConfig(port: number, sec: string): void {
   secret = sec
 }
 
-async function apiRequest(method: string, requestPath: string, body?: unknown): Promise<unknown> {
+async function apiRequest(method: string, requestPath: string, body?: unknown, timeoutMs = 5000): Promise<unknown> {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 5000)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
 
   try {
     const options: RequestInit = {
@@ -36,6 +36,11 @@ async function apiRequest(method: string, requestPath: string, body?: unknown): 
   } finally {
     clearTimeout(timeout)
   }
+}
+
+export async function isCoreReady(): Promise<boolean> {
+  const info = await apiRequest('GET', '/version', undefined, 350)
+  return Boolean(info && typeof info === 'object' && 'version' in info)
 }
 
 export async function getProxies(): Promise<Record<string, unknown>> {

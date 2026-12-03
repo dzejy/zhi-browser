@@ -1,6 +1,4 @@
-import { app } from 'electron'
-import * as fs from 'fs'
-import * as path from 'path'
+import { getPreferences, updatePreferences } from '../settings'
 import { HibernatedTabState, HibernationPrefs } from './types'
 
 interface TabAdapter {
@@ -15,37 +13,27 @@ interface TabAdapter {
     | undefined
   getTabOrder(): string[]
   getActiveTabId(): string
-  loadUrl(tabId: string, url: string): void
+  loadUrl(tabId: string, url: string, restoreScrollY?: number): void
+  suspendTab(tabId: string): Promise<void>
 }
-
-const PLACEHOLDER_URL = 'about:blank'
-const PREF_FILE = path.join(app.getPath('userData'), 'hibernation.json')
 
 const lastActive: Map<string, number> = new Map()
 const hibernatedTabs: Map<string, HibernatedTabState> = new Map()
-let prefs: HibernationPrefs = { enabled: false, timeoutMinutes: 30, whitelist: [] }
 let adapter: TabAdapter | null = null
 let timer: ReturnType<typeof setInterval> | null = null
 
-function loadPrefs(): void {
-  try {
-    if (fs.existsSync(PREF_FILE)) {
-      prefs = { ...prefs, ...JSON.parse(fs.readFileSync(PREF_FILE, 'utf-8')) }
-    }
-  } catch {}
-}
-
-function savePrefs(): void {
-  try {
-    fs.writeFileSync(PREF_FILE, JSON.stringify(prefs, null, 2), 'utf-8')
-  } catch {}
-}
-
 export function initHibernationManager(tabAdapter: TabAdapter): void {
   adapter = tabAdapter
-  loadPrefs()
   if (timer) clearInterval(timer)
   timer = setInterval(checkHibernation, 60000)
+}
+
+export function disposeHibernation(): void {
+  if (timer) clearInterval(timer)
+  timer = null
+  adapter = null
+  lastActive.clear()
+  hibernatedTabs.clear()
 }
 
 export function recordTabActive(tabId: string): void {
@@ -53,12 +41,11 @@ export function recordTabActive(tabId: string): void {
 }
 
 export function getHibernationPrefs(): HibernationPrefs {
-  return { ...prefs }
+  return getPreferences().hibernation
 }
 
 export function setHibernationPrefs(p: Partial<HibernationPrefs>): void {
-  prefs = { ...prefs, ...p }
-  savePrefs()
+  updatePreferences({ hibernation: p })
 }
 
 export function isTabHibernated(tabId: string): boolean {
@@ -76,38 +63,84 @@ export function getHibernatedTabIds(): string[] {
 function isWhitelisted(url: string): boolean {
   try {
     const u = new URL(url)
-    return prefs.whitelist.some((w) => u.hostname.includes(w))
+    return getHibernationPrefs().whitelist.some((w) => u.hostname.includes(w))
   } catch {
     return false
   }
 }
 
-export async function hibernateTab(tabId: string): Promise<boolean> {
-  if (!adapter) return false
+// Each frame returns only a flag and scroll position. Form values stay inside the page.
+const inspectDocument = `(() => {
+  const edited = document.querySelector('[data-zhi-unsaved-edit]') ||
+    Array.from(document.querySelectorAll('textarea, input, select, [contenteditable]')).some(field => {
+      if (field.isContentEditable) return Boolean(field.textContent.trim())
+      if (field.tagName === 'SELECT') {
+        if (!field.multiple && !Array.from(field.options).some(o => o.defaultSelected)) return field.selectedIndex > 0
+        return Array.from(field.options).some(o => o.selected !== o.defaultSelected)
+      }
+      if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked
+      return !['hidden', 'button', 'submit', 'reset', 'image', 'range', 'color'].includes(field.type) &&
+        typeof field.value === 'string' && field.value !== field.defaultValue
+    })
+  return { edited: Boolean(edited), y: scrollY }
+})()`
+
+async function inspectPage(contents: Electron.WebContents): Promise<number | null> {
+  let timeout: ReturnType<typeof setTimeout> | undefined
+  try {
+    const frames = contents.mainFrame.framesInSubtree
+    if (!frames.length || frames.length > 64) return null
+    const mainIndex = frames.indexOf(contents.mainFrame)
+    const result = await Promise.race([
+      Promise.all(frames.map(frame => frame.executeJavaScript(inspectDocument))) as Promise<Array<{ edited: boolean; y: number }>>,
+      new Promise<null>(resolve => { timeout = setTimeout(() => resolve(null), 2000) })
+    ])
+    if (!result || result.some(frame => frame?.edited !== false)) return null
+    const y = result[mainIndex]?.y
+    return Number.isFinite(y) ? y : null
+  } catch {
+    return null
+  } finally {
+    if (timeout) clearTimeout(timeout)
+  }
+}
+
+export async function hibernateTab(tabId: string, allowActive = true): Promise<boolean> {
+  const source = adapter
+  if (!source || (!allowActive && source.getActiveTabId() === tabId)) return false
   if (hibernatedTabs.has(tabId)) return true
-  const tab = adapter.getTab(tabId)
+  const tab = source.getTab(tabId)
   if (!tab) return false
-  if (!tab.url || tab.url === PLACEHOLDER_URL) return false
+  if (!/^(https?:|file:)/i.test(tab.url) || tab.view.webContents.isDestroyed() ||
+    tab.view.webContents.isLoadingMainFrame()) return false
   if (tab.isAudible) return false
   if (isWhitelisted(tab.url)) return false
 
-  let scrollY = 0
-  try {
-    const result = await tab.view.webContents.executeJavaScript('window.scrollY || 0')
-    if (typeof result === 'number') scrollY = result
-  } catch {}
+  const url = tab.url
+  const lastAccess = lastActive.get(tabId)
+  const scrollY = await inspectPage(tab.view.webContents)
+  if (scrollY === null) return false
 
-  hibernatedTabs.set(tabId, {
+  if (source !== adapter || source.getTab(tabId) !== tab || tab.url !== url || lastActive.get(tabId) !== lastAccess ||
+    (!allowActive && source.getActiveTabId() === tabId) ||
+    tab.view.webContents.isDestroyed() || tab.view.webContents.isLoadingMainFrame()) return false
+  if (hibernatedTabs.has(tabId)) return true
+  const snapshot: HibernatedTabState = {
     tabId,
     url: tab.url,
     title: tab.title,
     favicon: tab.favicon,
     scrollY,
     hibernatedAt: Date.now()
-  })
-
-  adapter.loadUrl(tabId, PLACEHOLDER_URL)
-  return true
+  }
+  hibernatedTabs.set(tabId, snapshot)
+  try {
+    await source.suspendTab(tabId)
+    return hibernatedTabs.get(tabId) === snapshot
+  } catch {
+    if (hibernatedTabs.get(tabId) === snapshot) wakeTab(tabId)
+    return false
+  }
 }
 
 export function wakeTab(tabId: string): boolean {
@@ -115,7 +148,7 @@ export function wakeTab(tabId: string): boolean {
   const state = hibernatedTabs.get(tabId)
   if (!state) return false
   hibernatedTabs.delete(tabId)
-  adapter.loadUrl(tabId, state.url)
+  adapter.loadUrl(tabId, state.url, state.scrollY)
   recordTabActive(tabId)
   return true
 }
@@ -127,13 +160,14 @@ export async function hibernateOthers(): Promise<number> {
   let count = 0
   for (const id of order) {
     if (id === active) continue
-    const ok = await hibernateTab(id)
+    const ok = await hibernateTab(id, false)
     if (ok) count++
   }
   return count
 }
 
 async function checkHibernation(): Promise<void> {
+  const prefs = getHibernationPrefs()
   if (!adapter || !prefs.enabled) return
   const now = Date.now()
   const threshold = prefs.timeoutMinutes * 60 * 1000
@@ -143,7 +177,7 @@ async function checkHibernation(): Promise<void> {
     if (hibernatedTabs.has(id)) continue
     const last = lastActive.get(id) ?? now
     if (now - last >= threshold) {
-      await hibernateTab(id).catch(() => {})
+      await hibernateTab(id, false).catch(() => {})
     }
   }
 }
@@ -151,4 +185,8 @@ async function checkHibernation(): Promise<void> {
 export function notifyTabClosed(tabId: string): void {
   hibernatedTabs.delete(tabId)
   lastActive.delete(tabId)
+}
+
+export function discardHibernation(tabId: string): void {
+  hibernatedTabs.delete(tabId)
 }

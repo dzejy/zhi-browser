@@ -20,6 +20,12 @@ import type {
   ExtractedPageContent
 } from '../shared/aiTypes'
 
+interface ShortcutChangeResult {
+  success: boolean
+  conflict?: { id: string; label: string }
+  error?: string
+}
+
 interface FindResult {
   activeMatchOrdinal: number
   matches: number
@@ -74,6 +80,8 @@ interface ExtensionInfo {
   icons: Record<string, string>
   hasPopup: boolean
   hasOptions: boolean
+  popupUrl: string
+  optionsUrl: string
   permissions: string[]
   hostPermissions: string[]
   installedAt: number
@@ -139,7 +147,7 @@ type DownloadProgress = Record<string, unknown>
 
 export interface PreloadAPI {
   // Tab commands
-  createTab(url?: string): void
+  createTab(url?: string, foreground?: boolean): void
   closeTab(tabId: string): void
   switchTab(tabId: string): void
   loadUrl(tabId: string, url: string): void
@@ -155,6 +163,7 @@ export interface PreloadAPI {
   restoreClosed(): void
   moveTab(tabId: string, toIndex: number): void
   openUrl(url: string, newTab?: boolean): void
+  setAllMenuSectionTitle(label: string): void
   tabContextMenu(tabId: string): Promise<void>
   duplicateTab(tabId: string): Promise<void>
   closeOtherTabs(tabId: string): Promise<void>
@@ -184,14 +193,14 @@ export interface PreloadAPI {
   removeBookmark(url: string): Promise<void>
   getBookmarks(): Promise<BookmarkItem[]>
   updateBookmark(id: string, title: string, url: string): Promise<BookmarkItem[]>
-  clearBookmarks(): Promise<void>
+  clearBookmarks(): Promise<{ success: boolean }>
   toggleBookmarkBar(): Promise<boolean>
   getBookmarkBarVisible(): Promise<boolean>
 
   // History
   getHistory(limit?: number, query?: string): Promise<HistoryItem[]>
-  clearHistory(): Promise<void>
-  removeHistoryEntry(id: string): Promise<void>
+  clearHistory(): Promise<{ success: boolean }>
+  removeHistoryEntry(id: string): Promise<{ success: boolean }>
   historyGetAll(options?: {
     limit?: number
     offset?: number
@@ -208,9 +217,10 @@ export interface PreloadAPI {
     url: string
     title: string
     folder?: string
+    favicon?: string
   }): Promise<{ success: boolean; id?: string }>
   bookmarksDelete(ids: string[]): Promise<{ success: boolean }>
-  bookmarksUpdate(id: string, updates: Record<string, unknown>): Promise<{ success: boolean }>
+  bookmarksUpdate(id: string, updates: Record<string, unknown>): Promise<{ success: boolean; error?: string }>
   bookmarksGetFolders(): Promise<string[]>
   bookmarksSearch(keyword: string): Promise<BookmarkItem[]>
   bookmarksGetForAI(query: string): Promise<Array<{ title: string; url: string; folder: string }>>
@@ -239,6 +249,7 @@ export interface PreloadAPI {
 
   // AdBlock Zhi
   getAdBlockState(): Promise<AdBlockState>
+  toggleAdBlock(): Promise<AdBlockState>
   setAdBlockEnabled(enabled: boolean): Promise<AdBlockState>
   addAdBlockWhitelist(hostname: string): Promise<AdBlockState>
   removeAdBlockWhitelist(hostname: string): Promise<AdBlockState>
@@ -260,7 +271,8 @@ export interface PreloadAPI {
   youAskCurrentPage(): Promise<AIResponse>
   explainCurrentPage(): Promise<AIResponse>
   askCurrentPage(question: string): Promise<AIResponse>
-  chatWithAI(message: string): Promise<AIResponse>
+  cancelAIRequest(): Promise<void>
+  chatWithAI(message: string, history?: Array<{role: 'user' | 'assistant'; content: string}>): Promise<AIResponse>
   aiSearchLibrary(query: string): Promise<AIResponse>
   translateSelection(): Promise<AIResponse>
   explainSelection(): Promise<AIResponse>
@@ -353,6 +365,9 @@ export interface PreloadAPI {
   // Reader mode
   readerEnter(): Promise<{ success: boolean; article?: unknown; error?: string }>
   readerExit(): Promise<boolean>
+  readerState(): Promise<{reader: boolean; translating: boolean; available: boolean}>
+  onReadingModesChanged(callback: () => void): () => void
+  onPageAction(callback: (action: 'reader' | 'translate') => void): () => void
   readerCanExtract(): Promise<boolean>
 
   // Resource sniffer
@@ -392,13 +407,11 @@ export interface PreloadAPI {
   downloaderGetConfig(): Promise<{ enabled: boolean; type: string; path: string }>
 
   // Builtin downloader
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   builtinDownloadStart(options: any): Promise<{ success: boolean; id?: string; error?: string }>
   builtinDownloadPause(id: string): Promise<{ success: boolean }>
   builtinDownloadResume(id: string): Promise<{ success: boolean }>
   builtinDownloadCancel(id: string): Promise<{ success: boolean }>
   builtinDownloadRemove(id: string): Promise<{ success: boolean }>
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   builtinDownloadGetList(): Promise<BuiltinDownloadTask[]>
   builtinDownloadGetTask(id: string): Promise<BuiltinDownloadTask | null>
   builtinDownloadClearCompleted(): Promise<{ success: boolean }>
@@ -418,6 +431,7 @@ export interface PreloadAPI {
   tabPreviewHide(): Promise<void>
 
   // Web panel
+  onWebPanelsChanged(callback: () => void): () => void
   webPanelGetAll(): Promise<WebPanelItem[]>
   webPanelAdd(item: { name: string; url: string; icon: string }): Promise<WebPanelItem>
   webPanelRemove(id: string): Promise<boolean>
@@ -555,7 +569,8 @@ export interface PreloadAPI {
     name: string
     icon: string
     color: string
-  }): Promise<{ success: boolean; id?: string }>
+    activate?: boolean
+  }): Promise<{ success: boolean; id?: string; workspace?: import('../main/workspace/types').Workspace }>
   workspaceRemove(id: string): Promise<{ success: boolean }>
   workspaceUpdate(
     id: string,
@@ -581,15 +596,16 @@ export interface PreloadAPI {
       currentKey: string
       enabled: boolean
       scope: 'global' | 'app'
+      registrationError?: string
     }>
   >
+  shortcutsSetRecording(recording: boolean): void
   shortcutsUpdate(
     id: string,
     newKey: string
-  ): Promise<{ success: boolean; conflict?: { id: string; label: string } }>
-  shortcutsToggle(id: string, enabled: boolean): Promise<{ success: boolean }>
-  shortcutsReset(id: string): Promise<{
-    success: boolean
+  ): Promise<ShortcutChangeResult>
+  shortcutsToggle(id: string, enabled: boolean): Promise<ShortcutChangeResult>
+  shortcutsReset(id: string): Promise<ShortcutChangeResult & {
     item?: {
       id: string
       label: string
@@ -598,9 +614,10 @@ export interface PreloadAPI {
       currentKey: string
       enabled: boolean
       scope: 'global' | 'app'
+      registrationError?: string
     }
   }>
-  shortcutsResetAll(): Promise<{ success: boolean }>
+  shortcutsResetAll(): Promise<ShortcutChangeResult>
   shortcutsOpenSettings(): Promise<{ success: boolean }>
   shortcutsCloseSettings(): Promise<{ success: boolean }>
   onShortcutsChanged(
@@ -613,6 +630,7 @@ export interface PreloadAPI {
         currentKey: string
         enabled: boolean
         scope: 'global' | 'app'
+        registrationError?: string
       }>
     ) => void
   ): () => void
@@ -629,7 +647,7 @@ export interface PreloadAPI {
     action: 'copy' | 'save' | 'pin'
     dataUrl: string
     rect?: { x: number; y: number; width: number; height: number }
-  }): Promise<{ success: boolean }>
+  }): Promise<{ success: boolean; canceled?: boolean; error?: string }>
   screenshotCancel(): Promise<{ success: boolean }>
   screenshotLongCapture(): Promise<{
     success: boolean
@@ -674,7 +692,7 @@ export interface PreloadAPI {
     type: 'open-url' | 'run-js' | 'set-pref' | 'launch-app'
     payload: string
     createdAt: number
-  }): Promise<{ success: boolean }>
+  }): Promise<{ success: boolean; error?: string }>
 
   // Hibernation
   hibernationGetList(): Promise<string[]>
@@ -695,6 +713,7 @@ export interface PreloadAPI {
 
   // Quick Note
   quickNoteToggle(): Promise<{ success: boolean }>
+  quickNoteFlushBeforeClose(drafts: { id: string; title: string; content: string }[]): boolean
   quickNoteGetAll(): Promise<
     Array<{ id: string; title: string; content: string; updatedAt: number }>
   >
@@ -714,22 +733,13 @@ export interface PreloadAPI {
   passwordAutoCheck(url: string): Promise<
     Array<{ id: string; username: string }>
   >
-  passwordAutoSave(data: {
-    url: string
-    username: string
-    password: string
-    title: string
-  }): Promise<{ success: boolean }>
-  passwordAutoFill(id: string, webContentsId?: number): Promise<{
-    success: boolean
-    username?: string
-    password?: string
-  }>
+  passwordAutoSave(token: string): Promise<{ success: boolean; error?: string }>
+  passwordAutoFill(id: string, webContentsId: number): Promise<{ success: boolean }>
   onPasswordSavePrompt(
     cb: (data: {
       url: string
       username: string
-      password: string
+      token: string
       existing: boolean
     }) => void
   ): () => void

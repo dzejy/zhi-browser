@@ -1,4 +1,5 @@
-import { ipcMain, session } from 'electron'
+import { registerUIHandler } from '../trusted-renderer'
+import { session } from 'electron'
 import { resourceSniffer } from './resourceSniffer'
 
 export function registerSnifferHandlers(
@@ -11,7 +12,7 @@ export function registerSnifferHandlers(
     notifyRenderer('sniffer:resource-found', { tabId, count })
   })
 
-  ipcMain.handle('sniffer:getResources', async () => {
+  registerUIHandler('sniffer:getResources', async () => {
     try {
       const tabId = getActiveTabId()
       if (!tabId) return []
@@ -21,7 +22,7 @@ export function registerSnifferHandlers(
     }
   })
 
-  ipcMain.handle('sniffer:getResourcesForTab', async (_event, tabId: number) => {
+  registerUIHandler('sniffer:getResourcesForTab', async (tabId: number) => {
     try {
       return resourceSniffer.getResourcesForTab(tabId)
     } catch {
@@ -29,7 +30,7 @@ export function registerSnifferHandlers(
     }
   })
 
-  ipcMain.handle('sniffer:clearTab', async (_event, tabId: number) => {
+  registerUIHandler('sniffer:clearTab', async (tabId: number) => {
     resourceSniffer.clearResourcesForTab(tabId)
     return true
   })

@@ -574,6 +574,171 @@ button {
   font-size: calc(21px * var(--ui-scale));
 }
 
+.extensions-toolbar-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.extensions-manage-btn.active {
+  color: var(--color-accent);
+  background: var(--bg-active);
+}
+
+.extensions-toolbar-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 80;
+  width: min(360px, calc(100vw - 24px));
+  max-height: min(520px, calc(100vh - 88px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-toolbar) 94%, #ffffff);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-menu);
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.extensions-toolbar-menu * {
+  -webkit-app-region: no-drag;
+}
+
+.extensions-toolbar-menu-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.extensions-toolbar-menu-head strong,
+.extensions-toolbar-main strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extensions-toolbar-menu-head span,
+.extensions-toolbar-main span,
+.extensions-toolbar-empty {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.extensions-toolbar-list {
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+}
+
+.extensions-toolbar-empty {
+  padding: 18px 10px;
+  text-align: center;
+}
+
+.extensions-toolbar-item {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.extensions-toolbar-item:hover {
+  background: var(--bg-hover);
+}
+
+.extensions-toolbar-item.is-disabled {
+  opacity: 0.6;
+}
+
+.extensions-toolbar-icon {
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.extensions-toolbar-icon img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+.extensions-toolbar-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.extensions-toolbar-main span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extensions-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.extensions-toolbar-actions button,
+.extensions-toolbar-manage {
+  height: 28px;
+  padding: 0 10px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.extensions-toolbar-actions button:hover:not(:disabled),
+.extensions-toolbar-manage:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.extensions-toolbar-actions button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.extensions-toolbar-manage {
+  width: calc(100% - 12px);
+  margin: 0 6px 6px;
+  flex: 0 0 34px;
+  font-weight: 600;
+  color: var(--color-accent);
+  background: var(--bg-active);
+}
+
+.tab-bar {
+  overflow: visible;
+}
+
 .hbar-workspaces {
   display: flex;
   align-items: center;
@@ -8500,6 +8665,11 @@ textarea {
   min-height: 100%;
 }
 
+.all-embedded-page .ext-page,
+.all-embedded-page .ext-page * {
+  -webkit-app-region: no-drag;
+}
+
 /* Super menu scrollbar unification (right-side vertical bar) */
 .all-menu-page,
 .all-menu-page * {
@@ -8548,6 +8718,10 @@ textarea {
     rgba(35, 40, 54, 0.94);
 }
 
+.panel-only-shell > .toast {
+  position: fixed;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -8581,4 +8755,24 @@ textarea {
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
   box-shadow: none;
+}
+
+/* Panel WebContentsViews are already positioned below chrome by the main process.
+   Keep embedded panel content from inheriting the main-shell floating panel offset. */
+.panel-only-shell .panel-only-panel {
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-height: none !important;
+  border-left: 0 !important;
+  transform: none !important;
+}
+
+.settings-panel .settings-copy p,
+:root[data-ui-variant='lumen'] .settings-panel .settings-group-title {
+  color: var(--text-secondary);
 }

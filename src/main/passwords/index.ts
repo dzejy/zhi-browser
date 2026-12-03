@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { isTrustedUIEvent } from '../trusted-renderer'
 import {
   getAllPasswords,
   getPassword,
@@ -9,7 +10,8 @@ import {
 } from './store'
 
 export function registerPasswordHandlers(): void {
-  ipcMain.handle('passwords:getAll', () => {
+  ipcMain.handle('passwords:getAll', (event) => {
+    if (!isTrustedUIEvent(event)) return []
     try {
       return getAllPasswords()
     } catch {
@@ -17,7 +19,8 @@ export function registerPasswordHandlers(): void {
     }
   })
 
-  ipcMain.handle('passwords:getPassword', (_event, id: string) => {
+  ipcMain.handle('passwords:getPassword', (event, id: string) => {
+    if (!isTrustedUIEvent(event)) return null
     try {
       return getPassword(id)
     } catch {
@@ -27,7 +30,8 @@ export function registerPasswordHandlers(): void {
 
   ipcMain.handle(
     'passwords:add',
-    (_event, data: { url: string; username: string; password: string; title: string }) => {
+    (event, data: { url: string; username: string; password: string; title: string }) => {
+      if (!isTrustedUIEvent(event)) return { success: false }
       try {
         const id = addPassword(data)
         return { success: true, id }
@@ -40,10 +44,11 @@ export function registerPasswordHandlers(): void {
   ipcMain.handle(
     'passwords:update',
     (
-      _event,
+      event,
       id: string,
       data: Partial<{ url: string; username: string; password: string; title: string }>
     ) => {
+      if (!isTrustedUIEvent(event)) return { success: false }
       try {
         const success = updatePassword(id, data)
         return { success }
@@ -53,7 +58,8 @@ export function registerPasswordHandlers(): void {
     }
   )
 
-  ipcMain.handle('passwords:delete', (_event, id: string) => {
+  ipcMain.handle('passwords:delete', (event, id: string) => {
+    if (!isTrustedUIEvent(event)) return { success: false }
     try {
       const success = deletePassword(id)
       return { success }
@@ -62,7 +68,8 @@ export function registerPasswordHandlers(): void {
     }
   })
 
-  ipcMain.handle('passwords:search', (_event, keyword: string) => {
+  ipcMain.handle('passwords:search', (event, keyword: string) => {
+    if (!isTrustedUIEvent(event)) return []
     try {
       return searchPasswords(keyword)
     } catch {

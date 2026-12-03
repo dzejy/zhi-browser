@@ -1,4 +1,4 @@
-import { ipcMain, Notification, clipboard, net, session } from 'electron'
+import { app, ipcMain, Notification, clipboard } from 'electron'
 import {
   getAllScripts,
   getScript,
@@ -9,9 +9,14 @@ import {
   setScriptStorage,
   deleteScriptStorage,
   listScriptStorageKeys,
-  cacheExternalAssets
+  cacheExternalAssets,
+  fetchScriptAsset
 } from './store'
-import { parseMetadata } from './metadata-parser'
+import { parseMetadata, type UserScript } from './metadata-parser'
+import { registerUIHandler } from '../trusted-renderer'
+import { authorizeGM, prepareScripts, revokeScriptContexts } from './injector'
+import { cookieScope, httpUrl } from './grants'
+
 
 type GMCallArgs = Record<string, unknown>
 
@@ -20,7 +25,7 @@ let autoUpdateTimer: ReturnType<typeof setInterval> | null = null
 export function registerUserScriptIPC(openInTab: (url: string, active: boolean) => void): void {
   startUserScriptAutoUpdate()
 
-  ipcMain.handle('userscript:get-all', () => {
+  registerUIHandler('userscript:get-all', () => {
     try {
       const scripts = getAllScripts()
       return scripts.map((script) => ({
@@ -35,7 +40,7 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
     }
   })
 
-  ipcMain.handle('userscript:get-code', (_event, id: string) => {
+  registerUIHandler('userscript:get-code', (id: string) => {
     try {
       const script = getScript(id)
       return script?.code || ''
@@ -44,9 +49,10 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
     }
   })
 
-  ipcMain.handle('userscript:install', async (_event, code: string) => {
+  registerUIHandler('userscript:install', async (code: string) => {
     try {
       const script = installScript(code)
+      revokeScriptContexts(script.id)
       await cacheExternalAssets(script).catch((error) => {
         console.warn('[UserScript] Cache external assets failed:', error)
       })
@@ -56,15 +62,15 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
     }
   })
 
-  ipcMain.handle('userscript:install-from-url', async (_event, url: string) => {
+  registerUIHandler('userscript:install-from-url', async (url: string) => {
     try {
-      const response = await net.fetch(url)
-      const code = await response.text()
+      const code = (await fetchScriptAsset(url)).toString('utf8')
       const meta = parseMetadata(code)
       if (!meta.name || meta.name === 'Unnamed Script') {
         return { success: false, error: '无效的用户脚本文件' }
       }
       const script = installScript(code)
+      revokeScriptContexts(script.id)
       await cacheExternalAssets(script).catch((error) => {
         console.warn('[UserScript] Cache external assets failed:', error)
       })
@@ -74,55 +80,58 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
     }
   })
 
-  ipcMain.handle('userscript:remove', (_event, id: string) => {
+  registerUIHandler('userscript:remove', (id: string) => {
     try {
       removeScript(id)
+      revokeScriptContexts(id)
       return true
     } catch {
       return false
     }
   })
 
-  ipcMain.handle('userscript:toggle', (_event, id: string, enabled: boolean) => {
+  registerUIHandler('userscript:toggle', (id: string, enabled: boolean) => {
     try {
       toggleScript(id, enabled)
+      if (!enabled) revokeScriptContexts(id)
       return true
     } catch {
       return false
     }
   })
 
-  ipcMain.handle('userscript:update', async (_event, id: string) => {
+  registerUIHandler('userscript:update', async (id: string) => {
     const script = getScript(id)
     if (!script || (!script.meta.updateURL && !script.meta.downloadURL)) {
       return { success: false, error: '没有更新地址' }
     }
     const url = script.meta.downloadURL || script.meta.updateURL
     try {
-      const response = await net.fetch(url)
-      const code = await response.text()
-      const newMeta = parseMetadata(code)
-      if (newMeta.version !== script.meta.version) {
-        const updated = installScript(code)
-        await cacheExternalAssets(updated).catch((error) => {
-          console.warn('[UserScript] Cache external assets failed:', error)
-        })
-        return { success: true, newVersion: newMeta.version }
-      }
-      return { success: false, error: '已是最新版本' }
+      return await updateInstalledScript(script, url)
     } catch (error) {
       return { success: false, error: String(error) }
     }
   })
 
-  ipcMain.handle('userscript:gm-call', async (_event, scriptId: string, method: string, args: GMCallArgs) => {
+  // The initial bootstrap must finish before the parser runs inline page scripts.
+  ipcMain.on('userscript:prepare', event => {
+    try { event.returnValue = prepareScripts(event) }
+    catch (error) {
+      console.warn('[UserScript] 无法准备页面脚本', String(error))
+      event.returnValue = []
+    }
+  })
+  ipcMain.handle('userscript:gm-call', async (event, token: string, method: string, args: GMCallArgs) => {
+    const context = authorizeGM(event, token, method)
+    const scriptId = context.script.id
+    const pageUrl = event.senderFrame!.url
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('用户脚本参数无效')
     try {
       switch (method) {
         case 'getValue': {
           const storage = getScriptStorage(scriptId)
           const key = String(args.key)
-          const value = storage[key]
-          return value !== undefined ? value : args.defaultValue
+          return Object.hasOwn(storage, key) ? storage[key] : args.defaultValue
         }
         case 'setValue': {
           setScriptStorage(scriptId, String(args.key), args.value)
@@ -152,21 +161,28 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
           if ((typeof args.data === 'string' || args.data instanceof ArrayBuffer) && requestMethod !== 'GET') {
             fetchOptions.body = args.data
           }
-          const response = await net.fetch(String(args.url), fetchOptions)
-          const responseText = await response.text()
-          return {
-            status: response.status,
-            statusText: response.statusText,
-            responseText,
-            responseHeaders: Object.fromEntries(response.headers.entries()),
-            finalUrl: response.url
+          const id = args.requestId
+          if (typeof id !== 'string' || !id || context.requests.has(id)) throw new Error('请求编号无效')
+          const controller = new AbortController()
+          const timeout = typeof args.timeout === 'number' && Number.isFinite(args.timeout) && args.timeout > 0
+            ? Math.min(args.timeout, 2_147_483_647) : 30_000
+          const timer = setTimeout(() => controller.abort(), timeout)
+          context.requests.set(id, controller)
+          try {
+            const response = await event.sender.session.fetch(httpUrl(args.url, pageUrl).href, {
+              ...fetchOptions, signal: controller.signal
+            })
+            return {
+              status: response.status, statusText: response.statusText, responseText: await response.text(),
+              responseHeaders: Object.fromEntries(response.headers.entries()), finalUrl: response.url
+            }
+          } finally {
+            clearTimeout(timer)
+            context.requests.delete(id)
           }
         }
         case 'download': {
-          const url = typeof args.url === 'string' ? args.url : ''
-          if (!url) return false
-          // Electron's session download manager handles save location and progress.
-          openInTab(url, false)
+          event.sender.downloadURL(httpUrl(args.url, pageUrl).href)
           return true
         }
         case 'cookie': {
@@ -175,29 +191,31 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
             args.details && typeof args.details === 'object'
               ? (args.details as Record<string, unknown>)
               : {}
+          const url = cookieScope(pageUrl, details)
+          const cookies = event.sender.session.cookies
           if (action === 'list' || action === 'get') {
-            return session.defaultSession.cookies.get({
-              url: typeof details.url === 'string' ? details.url : undefined,
+            return cookies.get({
+              url,
               name: typeof details.name === 'string' ? details.name : undefined
             })
           }
-          if (action === 'set' && typeof details.url === 'string' && typeof details.name === 'string') {
-            await session.defaultSession.cookies.set({
-              url: details.url,
+          if (action === 'set' && typeof details.name === 'string') {
+            await cookies.set({
+              url,
               name: details.name,
               value: typeof details.value === 'string' ? details.value : '',
-              domain: typeof details.domain === 'string' ? details.domain : undefined,
               path: typeof details.path === 'string' ? details.path : undefined
             })
             return true
           }
-          if (action === 'delete' && typeof details.url === 'string' && typeof details.name === 'string') {
-            await session.defaultSession.cookies.remove(details.url, details.name)
+          if (action === 'delete' && typeof details.name === 'string') {
+            await cookies.remove(url, details.name)
             return true
           }
           return null
         }
         case 'abortRequest': {
+          if (typeof args.requestId === 'string') context.requests.get(args.requestId)?.abort()
           return true
         }
         case 'notification': {
@@ -208,8 +226,7 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
                 ? args.text
                 : typeof args.body === 'string'
                   ? args.body
-                  : '',
-            icon: typeof args.image === 'string' ? args.image : undefined
+                  : ''
           })
           notification.show()
           return true
@@ -219,7 +236,7 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
           return true
         }
         case 'openInTab': {
-          openInTab(String(args.url), args.active !== false)
+          openInTab(httpUrl(args.url, pageUrl).href, args.active !== false)
           return true
         }
         case 'registerMenuCommand': {
@@ -242,23 +259,40 @@ function startUserScriptAutoUpdate(): void {
       console.warn('[UserScript] Auto update failed:', error)
     })
   }, 12 * 60 * 60 * 1000)
+  autoUpdateTimer.unref()
+  app.once('will-quit', () => {
+    if (autoUpdateTimer) clearInterval(autoUpdateTimer)
+    autoUpdateTimer = null
+  })
+}
+
+async function updateInstalledScript(script: UserScript, url: string): Promise<{ success: boolean; newVersion?: string; error?: string }> {
+  const code = (await fetchScriptAsset(url)).toString('utf8')
+  const meta = parseMetadata(code)
+  if (meta.name !== script.meta.name || meta.namespace !== script.meta.namespace) {
+    throw new Error('更新文件与已安装脚本的身份不匹配')
+  }
+  if (meta.version === script.meta.version) return { success: false, error: '已是最新版本' }
+  const scopeExpanded = meta.grant.some(x => x !== 'none' && !script.meta.grant.includes(x)) ||
+    meta.match.some(x => !script.meta.match.includes(x)) ||
+    meta.include.some(x => !script.meta.include.includes(x)) ||
+    script.meta.exclude.some(x => !meta.exclude.includes(x))
+  if (scopeExpanded) throw new Error('更新更改了权限或匹配范围，请审阅脚本后重新安装')
+  if (getScript(script.id)?.code !== script.code) throw new Error('用户脚本已更改，请重新检查')
+  const updated = installScript(code)
+  revokeScriptContexts(updated.id)
+  await cacheExternalAssets(updated).catch(error => console.warn('[UserScript] Cache external assets failed:', error))
+  return { success: true, newVersion: meta.version }
 }
 
 async function runUserScriptAutoUpdate(): Promise<void> {
   for (const script of getAllScripts()) {
-    const url = script.meta.updateURL || script.meta.downloadURL
+    const url = script.meta.downloadURL || script.meta.updateURL
     if (!url || !/^https?:\/\//i.test(url)) continue
     try {
-      const response = await net.fetch(url)
-      if (!response.ok) continue
-      const code = await response.text()
-      const newMeta = parseMetadata(code)
-      if (newMeta.version && newMeta.version !== script.meta.version) {
-        const updated = installScript(code)
-        await cacheExternalAssets(updated).catch(() => {})
-      }
+      await updateInstalledScript(script, url)
     } catch {
-      /* ignore one script update failure */
+      /* leave the installed version in place if an update cannot be applied */
     }
   }
 }

@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { randomUUID } from 'crypto'
 import { app, session } from 'electron'
 import {
   addManagedBookmark,
@@ -16,12 +17,13 @@ import { ExtensionInstaller } from './installer'
 import { ExtensionRegistry } from './registry'
 import { registerExtensionIpcHandlers } from './ipc-handlers'
 import { resolveManifestMessage } from './i18n-router'
-import { CHROME_BRIDGE_METHODS } from './polyfills/chrome-api-bridge.config'
+import { CHROME_BRIDGE_METHODS, validateChromeBridgePermission } from './polyfills/chrome-api-bridge.config'
 import { getPermissionDetails, readInstallManifest, scorePermissionRisk } from './crx-validator'
 import { confirmExtensionInstall } from './permission-prompt'
 import {
   checkWebStoreUpdate,
   diffPermissions,
+  isVersionNewer,
   type ExtensionUpdateCandidate
 } from './updater'
 import { DeclarativeNetRequestPolyfill } from './polyfills/declarative-net-request'
@@ -41,6 +43,8 @@ export class ExtensionSystem {
   private dnr: DeclarativeNetRequestPolyfill
   private swKeepalive: ServiceWorkerKeepalive
   private ses: Electron.Session
+  private readonly activeOperations = new Set<string>()
+  private destroyed = false
   private updateTimer: ReturnType<typeof setInterval> | null = null
 
   constructor() {
@@ -73,20 +77,19 @@ export class ExtensionSystem {
 
   async installFromLocal(dirPath: string): Promise<ExtensionInfo> {
     const extensionPath = this.installer.getLocalExtensionPath(dirPath)
-    const ext = (await this.ses.extensions.loadExtension(extensionPath, {
-      allowFileAccess: true
-    })) as ElectronExtension
-    this.registerRuntimePolyfills(ext)
-
-    this.registry.add({
-      id: ext.id,
-      path: extensionPath,
-      enabled: true,
-      installedAt: Date.now(),
-      source: 'local'
+    return this.withExtensionOperation('local:' + path.resolve(extensionPath), async () => {
+      const ext = await this.ses.extensions.loadExtension(extensionPath, { allowFileAccess: true }) as ElectronExtension
+      const previous = this.registry.get(ext.id)
+      try {
+        return this.registerInstalled(ext, {
+          id: ext.id, path: extensionPath, enabled: true, installedAt: previous?.installedAt || Date.now(), source: 'local'
+        })
+      } catch (error) {
+        this.unload(ext.id)
+        if (previous?.enabled && !this.destroyed) await this.activateRegistered(previous)
+        throw error
+      }
     })
-
-    return this.toExtensionInfo(ext)
   }
 
   async installFromWebStore(urlOrId: string): Promise<ExtensionInfo> {
@@ -95,70 +98,44 @@ export class ExtensionSystem {
       throw new Error('无效的 Chrome Web Store URL 或扩展 ID')
     }
 
-    const crxPath = await this.installer.downloadCrx(extensionId)
-    const unpackedPath = await this.installer.unpackCrx(crxPath, extensionId)
-    await this.confirmPreparedInstall(unpackedPath, 'Chrome Web Store')
-    const ext = (await this.ses.extensions.loadExtension(unpackedPath, {
-      allowFileAccess: true
-    })) as ElectronExtension
-    this.registerRuntimePolyfills(ext)
-
-    this.registry.add({
-      id: ext.id,
-      path: unpackedPath,
-      enabled: true,
-      installedAt: Date.now(),
-      source: 'webstore'
+    return this.withExtensionOperation(extensionId, async () => {
+      if (this.registry.getAll().some((entry) => this.getManagedStorePaths(entry)?.storeId === extensionId)) {
+        throw new Error('扩展已安装，请使用扩展更新功能')
+      }
+      const crxPath = await this.installer.downloadCrx(extensionId)
+      const directory = await this.installer.unpackCrx(crxPath, extensionId)
+      return this.installPrepared(directory, 'Chrome Web Store', 'webstore')
     })
-
-    return this.toExtensionInfo(ext)
   }
 
   async installFromCrxFile(filePath: string): Promise<ExtensionInfo> {
     const crxPath = this.installer.getLocalCrxPath(filePath)
-    const unpackedPath = await this.installer.unpackCrx(
-      crxPath,
-      `crx-${Date.now().toString(36)}`,
-      false
-    )
-    await this.confirmPreparedInstall(unpackedPath, 'CRX 文件')
-    const ext = (await this.ses.extensions.loadExtension(unpackedPath, {
-      allowFileAccess: true
-    })) as ElectronExtension
-    this.registerRuntimePolyfills(ext)
-
-    this.registry.add({
-      id: ext.id,
-      path: unpackedPath,
-      enabled: true,
-      installedAt: Date.now(),
-      source: 'crx'
-    })
-
-    return this.toExtensionInfo(ext)
+    const directory = await this.installer.unpackCrx(crxPath, `crx-${randomUUID()}`, false)
+    return this.installPrepared(directory, 'CRX 文件', 'crx')
   }
 
   async installFromCrxUrl(url: string): Promise<ExtensionInfo> {
     const crxPath = await this.installer.downloadCrxFromUrl(url)
-    const unpackedPath = await this.installer.unpackCrx(
-      crxPath,
-      `crx-${Date.now().toString(36)}`
-    )
-    await this.confirmPreparedInstall(unpackedPath, 'CRX 直链')
-    const ext = (await this.ses.extensions.loadExtension(unpackedPath, {
-      allowFileAccess: true
-    })) as ElectronExtension
+    const directory = await this.installer.unpackCrx(crxPath, `crx-${randomUUID()}`)
+    return this.installPrepared(directory, 'CRX 直链', 'crx')
+  }
+
+  private async installPrepared(directory: string, label: string, source: 'crx' | 'webstore'): Promise<ExtensionInfo> {
+    const ext = await this.loadPreparedExtension(directory, label)
+    try {
+      return this.registerInstalled(ext, { id: ext.id, path: directory, enabled: true, installedAt: Date.now(), source })
+    } catch (error) {
+      this.unload(ext.id)
+      this.discardManaged(directory)
+      throw error
+    }
+  }
+
+  private registerInstalled(ext: ElectronExtension, entry: RegistryEntry): ExtensionInfo {
+    if (this.destroyed) throw new Error('扩展系统已关闭')
     this.registerRuntimePolyfills(ext)
-
-    this.registry.add({
-      id: ext.id,
-      path: unpackedPath,
-      enabled: true,
-      installedAt: Date.now(),
-      source: 'crx'
-    })
-
-    return this.toExtensionInfo(ext)
+    this.registry.add(entry)
+    return this.toExtensionInfo(ext, entry)
   }
 
   getPermissionsDetail(extensionId: string): PermissionDetails | null {
@@ -171,64 +148,166 @@ export class ExtensionSystem {
     return getPermissionDetails(extensionPath)
   }
 
+  private async loadPreparedExtension(directory: string, sourceLabel: string): Promise<ElectronExtension> {
+    try {
+      await this.confirmPreparedInstall(directory, sourceLabel)
+      return await this.ses.extensions.loadExtension(directory, { allowFileAccess: true }) as ElectronExtension
+    } catch (error) {
+      try { this.installer.discardPreparedDirectory(directory) } catch (cleanupError) {
+        console.warn('[Extensions] Failed to clean prepared install:', cleanupError)
+      }
+      throw error
+    }
+  }
+
   async checkUpdates(): Promise<ExtensionUpdateCandidate[]> {
     const candidates: ExtensionUpdateCandidate[] = []
     for (const entry of this.registry.getAll()) {
+      const managed = this.getManagedStorePaths(entry)
+      if (this.destroyed) break
+      if (!managed || fs.existsSync(managed.backup)) continue
       const version = this.getEntryVersion(entry)
-      const candidate = await checkWebStoreUpdate(entry, version)
+      const candidate = await checkWebStoreUpdate(entry, version, managed.storeId)
       if (candidate) candidates.push(candidate)
     }
     return candidates
   }
 
   async applyUpdate(extensionId: string): Promise<ExtensionInfo> {
+    return this.withExtensionOperation(extensionId, () => this.applyUpdateLocked(extensionId))
+  }
+
+  private async applyUpdateLocked(extensionId: string): Promise<ExtensionInfo> {
     const entry = this.registry.get(extensionId)
     if (!entry) throw new Error('扩展不在注册表中')
-    if (entry.source !== 'webstore') throw new Error('只有 Chrome Web Store 扩展支持自动更新')
-
+    const managed = this.getManagedStorePaths(entry)
+    if (!managed) throw new Error('只能更新浏览器管理的商店扩展')
+    if (fs.existsSync(managed.backup)) throw new Error('请先启用扩展验证上次更新，再检查更新')
     const oldManifest = readInstallManifest(entry.path)
-    const crxPath = await this.installer.downloadCrx(extensionId)
-    const updatePath = await this.installer.unpackCrx(
-      crxPath,
-      `${extensionId}-update-${Date.now().toString(36)}`
-    )
-    const newManifest = readInstallManifest(updatePath)
-    const added = diffPermissions(
-      oldManifest.permissions,
-      oldManifest.hostPermissions,
-      newManifest.permissions,
-      newManifest.hostPermissions
-    )
-    if (added.permissions.length || added.hostPermissions.length) {
-      const accepted = await confirmExtensionInstall({
-        manifest: newManifest,
-        risk: scorePermissionRisk(newManifest),
-        sourceLabel: '扩展更新权限变更'
-      })
-      if (!accepted) {
-        fs.rmSync(updatePath, { recursive: true, force: true })
-        throw new Error('用户拒绝权限变更')
+    const crxPath = await this.installer.downloadCrx(managed.storeId)
+    const staged = await this.installer.unpackCrx(crxPath, `update-${randomUUID()}`)
+    let detached = false
+    let backedUp = false
+    let replaced = false
+    try {
+      const next = readInstallManifest(staged)
+      if (!isVersionNewer(next.version, oldManifest.version)) throw new Error('商店未返回较新的扩展版本')
+      const added = diffPermissions(
+        oldManifest.permissions,
+        oldManifest.hostPermissions,
+        next.permissions,
+        next.hostPermissions
+      )
+      if (added.permissions.length || added.hostPermissions.length) {
+        const accepted = await confirmExtensionInstall({
+          manifest: next,
+          risk: scorePermissionRisk(next),
+          sourceLabel: '扩展更新权限变更'
+        })
+        if (!accepted) throw new Error('用户拒绝权限变更')
       }
+      if (this.destroyed) throw new Error('扩展系统已关闭')
+      if (this.isLoaded(extensionId)) {
+        this.unload(extensionId)
+        detached = true
+      }
+      // Chromium derives an unpacked extension's ID from its path when its manifest has no key.
+      fs.renameSync(entry.path, managed.backup)
+      backedUp = true
+      fs.renameSync(staged, entry.path)
+      replaced = true
+      if (!entry.enabled) return this.toDisabledInfo(entry)
+      const updated = await this.activate(entry)
+      this.discardManaged(managed.backup)
+      return this.toExtensionInfo(updated, entry)
+    } catch (error) {
+      try {
+        if (replaced) fs.renameSync(entry.path, staged)
+        if (backedUp) fs.renameSync(managed.backup, entry.path)
+        if (detached && !this.destroyed) await this.activate(entry)
+      } catch (recoveryError) {
+        throw new Error(`更新失败，原版本文件已保留，但自动恢复失败。更新：${String(error)}。恢复：${String(recoveryError)}`)
+      }
+      throw error
+    } finally {
+      this.discardManaged(staged)
     }
+  }
 
-    this.unregisterRuntimePolyfills(extensionId)
-    this.removeLoadedExtension(extensionId)
-    const ext = (await this.ses.extensions.loadExtension(updatePath, {
-      allowFileAccess: true
-    })) as ElectronExtension
-    this.registerRuntimePolyfills(ext)
-    this.registry.add({
-      ...entry,
-      id: ext.id,
-      path: updatePath,
-      enabled: true
-    })
-    const oldPath = path.resolve(entry.path)
-    const extensionsRoot = path.resolve(this.installer.getExtensionsDir())
-    if (entry.path !== updatePath && oldPath.startsWith(extensionsRoot)) {
-      fs.rmSync(entry.path, { recursive: true, force: true })
+  private getManagedStorePaths(entry: RegistryEntry): { storeId: string; backup: string } | undefined {
+    if (entry.source !== 'webstore') return undefined
+    const root = path.resolve(this.installer.getExtensionsDir())
+    const directory = path.resolve(entry.path)
+    const match = /^([a-p]{32})(?:-update-[a-z0-9]+)?$/.exec(path.basename(directory))
+    if (path.dirname(directory) !== root || !match) return undefined
+    return { storeId: match[1], backup: path.join(root, `.previous-${entry.id}`) }
+  }
+
+  private discardManaged(directory: string): void {
+    try { this.installer.discardPreparedDirectory(directory) } catch (error) {
+      console.warn('[Extensions] Could not clean managed directory:', error)
     }
-    return this.toExtensionInfo(ext, this.registry.get(ext.id))
+  }
+
+  private unload(id: string): void {
+    if (this.isLoaded(id)) this.ses.extensions.removeExtension(id)
+    this.unregisterRuntimePolyfills(id)
+  }
+
+  private async activate(entry: RegistryEntry): Promise<ElectronExtension> {
+    const ext = await this.ses.extensions.loadExtension(entry.path, { allowFileAccess: true }) as ElectronExtension
+    try {
+      if (entry.source === 'webstore' && ext.id !== entry.id) throw new Error('扩展标识与已安装版本不同')
+      if (this.destroyed) throw new Error('扩展系统已关闭')
+      this.registerRuntimePolyfills(ext)
+      return ext
+    } catch (error) {
+      this.unload(ext.id)
+      throw error
+    }
+  }
+
+  // Disabled updates are validated on first enable, without executing extension code while disabled.
+  private async activateRegistered(entry: RegistryEntry): Promise<ElectronExtension> {
+    const managed = this.getManagedStorePaths(entry)
+    if (!managed || !fs.existsSync(managed.backup)) return this.activate(entry)
+    if (!fs.existsSync(entry.path)) {
+      fs.renameSync(managed.backup, entry.path)
+      return this.activate(entry)
+    }
+    try {
+      const ext = await this.activate(entry)
+      this.discardManaged(managed.backup)
+      return ext
+    } catch (error) {
+      if (this.destroyed) throw error
+      const failed = path.join(this.installer.getExtensionsDir(), `.failed-${randomUUID()}`)
+      fs.renameSync(entry.path, failed)
+      try {
+        fs.renameSync(managed.backup, entry.path)
+      } catch (recoveryError) {
+        fs.renameSync(failed, entry.path)
+        throw recoveryError
+      }
+      this.discardManaged(failed)
+      console.warn('[Extensions] Restoring previous version after load failure:', error)
+      return this.activate(entry)
+    }
+  }
+
+  private assertOperationAvailable(extensionId: string): void {
+    if (this.destroyed) throw new Error('扩展系统已关闭')
+    if (this.activeOperations.has(extensionId)) throw new Error('扩展正在处理中，请稍后重试')
+  }
+
+  private async withExtensionOperation<T>(extensionId: string, action: () => Promise<T>): Promise<T> {
+    this.assertOperationAvailable(extensionId)
+    this.activeOperations.add(extensionId)
+    try {
+      return await action()
+    } finally {
+      this.activeOperations.delete(extensionId)
+    }
   }
 
   async handleChromeApiCall(
@@ -238,6 +317,9 @@ export class ExtensionSystem {
     if (!CHROME_BRIDGE_METHODS.has(payload.method)) {
       throw new Error(`Unsupported chrome API: ${payload.method}`)
     }
+    const extension = this.ses.extensions.getAllExtensions().find((item) => item.id === payload.extensionId)
+    if (!extension) throw new Error('扩展未启用或未安装')
+    validateChromeBridgePermission(payload.method, getStringArray(extension.manifest.permissions))
     switch (payload.method) {
       case 'bookmarks.getTree':
         return [
@@ -319,48 +401,68 @@ export class ExtensionSystem {
   }
 
   uninstall(extensionId: string): void {
-    this.unregisterRuntimePolyfills(extensionId)
-    this.removeLoadedExtension(extensionId)
+    this.assertOperationAvailable(extensionId)
+    const entry = this.registry.get(extensionId)
+    if (!entry) return
     this.registry.remove(extensionId)
+    try {
+      this.unload(extensionId)
+    } catch (error) {
+      this.registry.add(entry)
+      throw error
+    }
+    const managed = this.getManagedStorePaths(entry)
+    if (managed) {
+      this.discardManaged(entry.path)
+      this.discardManaged(managed.backup)
+    } else if (entry.source === 'crx') {
+      const installed = path.resolve(entry.path)
+      const root = path.resolve(this.installer.getExtensionsDir())
+      // Both legacy timestamp names and current UUID names are generated under this root.
+      if (path.dirname(installed) === root && /^crx-[a-z0-9-]+$/.test(path.basename(installed))) {
+        this.discardManaged(installed)
+      }
+    }
   }
 
   async enable(extensionId: string): Promise<void> {
-    const entry = this.registry.get(extensionId)
-    if (!entry) throw new Error('扩展不在注册表中')
-
-    if (!this.isLoaded(extensionId)) {
-      const ext = (await this.ses.extensions.loadExtension(entry.path, {
-        allowFileAccess: true
-      })) as ElectronExtension
-      if (ext.id !== entry.id) {
-        this.unregisterRuntimePolyfills(entry.id)
-        this.registerRuntimePolyfills(ext)
-        this.registry.remove(entry.id)
-        this.registry.add({ ...entry, id: ext.id, enabled: true })
+    return this.withExtensionOperation(extensionId, async () => {
+      const entry = this.registry.get(extensionId)
+      if (!entry) throw new Error('扩展不在注册表中')
+      if (this.isLoaded(extensionId)) {
+        this.registry.setEnabled(extensionId, true)
         return
       }
-      this.registerRuntimePolyfills(ext)
-    }
-    this.registry.setEnabled(extensionId, true)
+      const ext = await this.activateRegistered(entry)
+      try {
+        this.registry.add({ ...entry, id: ext.id, enabled: true }, entry.id)
+      } catch (error) {
+        this.unload(ext.id)
+        throw error
+      }
+    })
   }
 
   disable(extensionId: string): void {
-    this.unregisterRuntimePolyfills(extensionId)
-    this.removeLoadedExtension(extensionId)
+    this.assertOperationAvailable(extensionId)
+    const entry = this.registry.get(extensionId)
+    if (!entry) return
     this.registry.setEnabled(extensionId, false)
+    try {
+      this.unload(extensionId)
+    } catch (error) {
+      this.registry.setEnabled(extensionId, entry.enabled)
+      throw error
+    }
   }
 
   async reload(extensionId: string): Promise<void> {
-    const entry = this.registry.get(extensionId)
-    if (!entry) throw new Error('扩展不在注册表中')
-
-    this.removeLoadedExtension(extensionId)
-    if (entry.enabled) {
-      const ext = (await this.ses.extensions.loadExtension(entry.path, {
-        allowFileAccess: true
-      })) as ElectronExtension
-      this.registerRuntimePolyfills(ext)
-    }
+    return this.withExtensionOperation(extensionId, async () => {
+      const entry = this.registry.get(extensionId)
+      if (!entry) throw new Error('扩展不在注册表中')
+      this.unload(extensionId)
+      if (entry.enabled) await this.activateRegistered(entry)
+    })
   }
 
   getAllInfo(): ExtensionInfo[] {
@@ -374,7 +476,7 @@ export class ExtensionSystem {
     }
 
     for (const entry of entries) {
-      if (!entry.enabled && !infos.some((info) => info.id === entry.id)) {
+      if (!infos.some((info) => info.id === entry.id)) {
         infos.push(this.toDisabledInfo(entry))
       }
     }
@@ -383,28 +485,28 @@ export class ExtensionSystem {
   }
 
   destroy(): void {
+    this.destroyed = true
     if (this.updateTimer) clearInterval(this.updateTimer)
+    this.updateTimer = null
     this.swKeepalive.destroy()
   }
 
   private async loadRegisteredExtensions(): Promise<void> {
-    const entries = this.registry.getEnabled()
-
-    for (const entry of entries) {
+    for (const entry of this.registry.getAll()) {
       try {
-        if (!fs.existsSync(entry.path)) {
-          console.warn(`[Extensions] Missing path: ${entry.path}`)
-          continue
+        // Recover an interruption between the two directory renames, even for disabled items.
+        const managed = this.getManagedStorePaths(entry)
+        if (managed && !fs.existsSync(entry.path) && fs.existsSync(managed.backup)) {
+          fs.renameSync(managed.backup, entry.path)
         }
-        const ext = (await this.ses.extensions.loadExtension(entry.path, {
-          allowFileAccess: true
-        })) as ElectronExtension
+        if (!entry.enabled || this.destroyed) continue
+        const ext = await this.activateRegistered(entry)
         if (ext.id !== entry.id) {
-          this.unregisterRuntimePolyfills(entry.id)
-          this.registry.remove(entry.id)
-          this.registry.add({ ...entry, id: ext.id })
+          try { this.registry.add({ ...entry, id: ext.id }, entry.id) } catch (error) {
+            this.unload(ext.id)
+            throw error
+          }
         }
-        this.registerRuntimePolyfills(ext)
       } catch (error) {
         console.error(`[Extensions] Failed to load ${entry.path}:`, error)
       }
@@ -416,6 +518,8 @@ export class ExtensionSystem {
     const action = getRecord(manifest.action)
     const browserAction = getRecord(manifest.browser_action)
     const optionsUi = getRecord(manifest.options_ui)
+    const popupPage = getString(action.default_popup) || getString(browserAction.default_popup)
+    const optionsPage = getString(optionsUi.page) || getString(manifest.options_page)
     return {
       id: ext.id,
       name: ext.name || getString(manifest.name) || '未知扩展',
@@ -425,8 +529,10 @@ export class ExtensionSystem {
       path: ext.path,
       url: ext.url,
       icons: getStringRecord(manifest.icons),
-      hasPopup: Boolean(getString(action.default_popup) || getString(browserAction.default_popup)),
-      hasOptions: Boolean(getString(optionsUi.page) || getString(manifest.options_page)),
+      hasPopup: Boolean(popupPage),
+      hasOptions: Boolean(optionsPage),
+      popupUrl: getExtensionPageUrl(ext.id, popupPage),
+      optionsUrl: getExtensionPageUrl(ext.id, optionsPage),
       permissions: getStringArray(manifest.permissions),
       hostPermissions: getStringArray(manifest.host_permissions),
       installedAt: entry?.installedAt || Date.now(),
@@ -447,6 +553,8 @@ export class ExtensionSystem {
     const action = getRecord(manifest.action)
     const browserAction = getRecord(manifest.browser_action)
     const optionsUi = getRecord(manifest.options_ui)
+    const popupPage = getString(action.default_popup) || getString(browserAction.default_popup)
+    const optionsPage = getString(optionsUi.page) || getString(manifest.options_page)
     return {
       id: entry.id,
       name: getString(manifest.name) || '未知扩展',
@@ -456,8 +564,10 @@ export class ExtensionSystem {
       path: entry.path,
       url: `chrome-extension://${entry.id}/`,
       icons: getStringRecord(manifest.icons),
-      hasPopup: Boolean(getString(action.default_popup) || getString(browserAction.default_popup)),
-      hasOptions: Boolean(getString(optionsUi.page) || getString(manifest.options_page)),
+      hasPopup: Boolean(popupPage),
+      hasOptions: Boolean(optionsPage),
+      popupUrl: getExtensionPageUrl(entry.id, popupPage),
+      optionsUrl: getExtensionPageUrl(entry.id, optionsPage),
       permissions: getStringArray(manifest.permissions),
       hostPermissions: getStringArray(manifest.host_permissions),
       installedAt: entry.installedAt,
@@ -469,14 +579,7 @@ export class ExtensionSystem {
     return this.ses.extensions.getAllExtensions().some((extension) => extension.id === extensionId)
   }
 
-  private removeLoadedExtension(extensionId: string): void {
-    if (!this.isLoaded(extensionId)) return
-    try {
-      this.ses.extensions.removeExtension(extensionId)
-    } catch (error) {
-      console.warn(`[Extensions] Failed to remove ${extensionId}:`, error)
-    }
-  }
+
 
   private registerRuntimePolyfills(ext: ElectronExtension): void {
     this.dnr.registerExtension(ext.id, ext.path, ext.manifest)
@@ -500,6 +603,7 @@ export class ExtensionSystem {
   private async runSilentUpdatePass(): Promise<void> {
     const candidates = await this.checkUpdates()
     for (const candidate of candidates) {
+      if (this.destroyed) break
       try {
         await this.applyUpdate(candidate.id)
       } catch (error) {
@@ -551,7 +655,6 @@ export class ExtensionSystem {
     const risk = scorePermissionRisk(manifest)
     const accepted = await confirmExtensionInstall({ manifest, risk, sourceLabel })
     if (!accepted) {
-      fs.rmSync(unpackedPath, { recursive: true, force: true })
       throw new Error('用户取消安装')
     }
   }
@@ -584,6 +687,15 @@ function getStringRecord(value: unknown): Record<string, string> {
 
 function readString(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+function getExtensionPageUrl(extensionId: string, page: string): string {
+  if (!page) return ''
+  try {
+    return new URL(page.replace(/^\/+/, ''), `chrome-extension://${extensionId}/`).toString()
+  } catch {
+    return `chrome-extension://${extensionId}/${page.replace(/^\/+/, '')}`
+  }
 }
 
 function readNumber(value: unknown): number {

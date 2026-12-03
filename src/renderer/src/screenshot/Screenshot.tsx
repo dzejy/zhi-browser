@@ -26,6 +26,8 @@ interface Rect {
 
 export default function Screenshot(): React.JSX.Element {
   const [source, setSource] = useState<SourceData | null>(null)
+  const [error, setError] = useState('')
+  const finishing = useRef(false)
   const [phase, setPhase] = useState<'select' | 'annotate'>('select')
   const [rect, setRect] = useState<Rect | null>(null)
   const [tool, setTool] = useState<ToolType>('select')
@@ -42,12 +44,18 @@ export default function Screenshot(): React.JSX.Element {
   const imgRef = useRef<HTMLImageElement | null>(null)
 
   useEffect(() => {
+    let mounted = true
+    let requestedSource = ''
     const applySource = (data: SourceData): void => {
-      setSource(data)
+      if (!mounted || requestedSource === data.dataUrl) return
+      requestedSource = data.dataUrl
       const img = new Image()
       img.onload = (): void => {
+        if (!mounted || requestedSource !== data.dataUrl) return
         imgRef.current = img
+        setSource(data)
       }
+      img.onerror = () => { if (mounted) setError('无法读取截图，请重新截图') }
       img.src = data.dataUrl
     }
     const off = window.api.onScreenshotSource(applySource)
@@ -64,6 +72,7 @@ export default function Screenshot(): React.JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => {
+      mounted = false
       off?.()
       window.removeEventListener('keydown', onKey)
     }
@@ -78,12 +87,18 @@ export default function Screenshot(): React.JSX.Element {
     if (!ctx) return
     ctx.clearRect(0, 0, rect.w, rect.h)
     if (imgRef.current) {
+      const image = imgRef.current
+      // Match the centered background-size: cover preview even when the captured
+      // tab has a different aspect ratio from the screen-sized annotation window.
+      const scale = Math.max(window.innerWidth / image.naturalWidth, window.innerHeight / image.naturalHeight)
+      const offsetX = (image.naturalWidth * scale - window.innerWidth) / 2
+      const offsetY = (image.naturalHeight * scale - window.innerHeight) / 2
       ctx.drawImage(
-        imgRef.current,
-        rect.x * (source?.scaleFactor ?? 1),
-        rect.y * (source?.scaleFactor ?? 1),
-        rect.w * (source?.scaleFactor ?? 1),
-        rect.h * (source?.scaleFactor ?? 1),
+        image,
+        (rect.x + offsetX) / scale,
+        (rect.y + offsetY) / scale,
+        rect.w / scale,
+        rect.h / scale,
         0,
         0,
         rect.w,
@@ -103,14 +118,14 @@ export default function Screenshot(): React.JSX.Element {
           drawText(ctx, ann)
           break
         case 'mosaic':
-          if (imgRef.current) drawMosaic(ctx, imgRef.current, ann)
+          drawMosaic(ctx, ann)
           break
         case 'number':
           drawNumber(ctx, ann)
           break
       }
     }
-  }, [rect, annotations, drawing, source])
+  }, [rect, annotations, drawing])
 
   useEffect(() => {
     if (phase === 'annotate') renderCanvas()
@@ -118,6 +133,7 @@ export default function Screenshot(): React.JSX.Element {
 
   const onMouseDown = (e: React.MouseEvent): void => {
     if (phase === 'select') {
+      if (!source) return
       setStartPt({ x: e.clientX, y: e.clientY })
       setRect({ x: e.clientX, y: e.clientY, w: 0, h: 0 })
       return
@@ -188,14 +204,22 @@ export default function Screenshot(): React.JSX.Element {
     setAnnotations((prev) => prev.slice(0, -1))
   }
 
-  const finishWith = (action: 'copy' | 'save' | 'pin'): void => {
-    if (!rect || !canvasRef.current) return
-    const dataUrl = canvasRef.current.toDataURL('image/png')
-    window.api.screenshotComplete({
-      action,
-      dataUrl,
-      rect: { x: rect.x, y: rect.y, width: rect.w, height: rect.h }
-    })
+  const finishWith = async (action: 'copy' | 'save' | 'pin'): Promise<void> => {
+    if (!rect || !canvasRef.current || finishing.current) return
+    finishing.current = true
+    setError('')
+    try {
+      const result = await window.api.screenshotComplete({
+        action,
+        dataUrl: canvasRef.current.toDataURL('image/png'),
+        rect: { x: rect.x, y: rect.y, width: rect.w, height: rect.h }
+      })
+      if (!result.success && !result.canceled) setError(result.error || '截图操作失败，请重试')
+    } catch {
+      setError('截图操作失败，请重试')
+    } finally {
+      finishing.current = false
+    }
   }
 
   const submitText = (): void => {
@@ -231,6 +255,7 @@ export default function Screenshot(): React.JSX.Element {
           style={{ backgroundImage: `url(${source.dataUrl})` }}
         />
       )}
+      {error && <div className="shot-error" role="alert">{error}</div>}
       {phase === 'select' && rect && (
         <div
           className="shot-selection"

@@ -1,9 +1,13 @@
-export const TRANSLATE_PAGE_SCRIPT = `
-(function zhiTranslateCollect() {
-  if (window.__zhiTranslateActive) return [];
-  window.__zhiTranslateActive = true;
+import { visibleDocument } from '../reader/inject'
 
-  const style = document.createElement('style');
+export function createTranslateCollectScript(runId: string): string {
+  return `
+(function zhiTranslateCollect() {
+  const doc = ${visibleDocument};
+  if (doc.defaultView.__zhiTranslateActive) return [];
+  doc.defaultView.__zhiTranslateActive = ${JSON.stringify(runId)};
+
+  const style = doc.createElement('style');
   style.id = 'zhi-translate-style';
   style.textContent = \`
     .zhi-translate-block {
@@ -52,10 +56,10 @@ export const TRANSLATE_PAGE_SCRIPT = `
       40% { opacity: 1; transform: scale(1.2); }
     }
   \`;
-  document.head.appendChild(style);
+  doc.head.appendChild(style);
 
   const textBlockSelector = 'p, h1, h2, h3, h4, h5, h6, li, td, th, blockquote, figcaption, dt, dd, summary, caption';
-  const allElements = document.querySelectorAll(textBlockSelector);
+  const allElements = doc.querySelectorAll(textBlockSelector);
   const toTranslate = [];
   const seen = new Set();
 
@@ -81,14 +85,14 @@ export const TRANSLATE_PAGE_SCRIPT = `
     );
     if (hasTextBlockChild) continue;
 
-    const textKey = text.slice(0, 100);
+    const textKey = text;
     if (seen.has(textKey)) continue;
     seen.add(textKey);
 
-    const id = 'zhi-' + Date.now().toString(36) + '-' + toTranslate.length;
+    const id = 'zhi-' + ${JSON.stringify(runId)} + '-' + toTranslate.length;
     el.setAttribute('data-zhi-translate-source', id);
 
-    const block = document.createElement('div');
+    const block = doc.createElement('div');
     block.className = 'zhi-translate-block';
     block.setAttribute('data-zhi-translate-id', id);
     block.innerHTML = '<span class="zhi-translate-loading-wrap"><span class="zhi-translate-dot"></span><span class="zhi-translate-dot"></span><span class="zhi-translate-dot"></span></span>';
@@ -98,30 +102,38 @@ export const TRANSLATE_PAGE_SCRIPT = `
   }
 
   if (toTranslate.length === 0) {
-    window.__zhiTranslateActive = false;
-    document.getElementById('zhi-translate-style')?.remove();
+    doc.defaultView.__zhiTranslateActive = false;
+    doc.getElementById('zhi-translate-style')?.remove();
   }
 
   return toTranslate;
 })();
 `
 
-export const TRANSLATE_REMOVE_SCRIPT = `
+}
+
+export function createTranslateRemoveScript(runId?: string): string {
+  return `
 (function() {
-  document.querySelectorAll('.zhi-translate-block').forEach(el => el.remove());
-  document.querySelectorAll('[data-zhi-translate-source]').forEach(el => el.removeAttribute('data-zhi-translate-source'));
-  const style = document.getElementById('zhi-translate-style');
+  const doc = ${visibleDocument};
+  if (${JSON.stringify(runId ?? '')} && doc.defaultView.__zhiTranslateActive !== ${JSON.stringify(runId ?? '')}) return;
+  doc.querySelectorAll('.zhi-translate-block').forEach(el => el.remove());
+  doc.querySelectorAll('[data-zhi-translate-source]').forEach(el => el.removeAttribute('data-zhi-translate-source'));
+  const style = doc.getElementById('zhi-translate-style');
   if (style) style.remove();
-  window.__zhiTranslateActive = false;
+  doc.defaultView.__zhiTranslateActive = false;
 })();
 `
+
+}
 
 export function createTranslateApplyScript(id: string, translated: string): string {
   return `
     (function() {
-      const block = document.querySelector('.zhi-translate-block[data-zhi-translate-id=${JSON.stringify(id)}]');
+  const doc = ${visibleDocument};
+      const block = doc.querySelector('.zhi-translate-block[data-zhi-translate-id=${JSON.stringify(id)}]');
       if (!block) return;
-      const inline = document.createElement('span');
+      const inline = doc.createElement('span');
       inline.className = 'zhi-translate-inline';
       inline.textContent = ${JSON.stringify(translated)};
       block.replaceChildren(inline);

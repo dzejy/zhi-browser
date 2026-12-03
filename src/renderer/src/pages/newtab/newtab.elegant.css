@@ -1,7 +1,5 @@
 /* Generated from codex/ui-v3-polish:src/renderer/src/pages/newtab/newtab.css. Keep scoped to the in-app 雅 mode. */
 @scope (:root[data-ui-variant='elegant']) {
-@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap');
-
 /* ========== Base & Scope ========== */
 /* To avoid affecting other parts of the browser, we scope these to .newtab-page */
 .newtab-page {

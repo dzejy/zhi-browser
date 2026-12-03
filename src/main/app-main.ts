@@ -1,10 +1,23 @@
-import { app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, clipboard, session, screen, dialog } from 'electron'
+import { registerAppRenderer, rendererArguments, isTrustedUIEvent as validateSender } from './trusted-renderer'
+import {
+  app,
+  BaseWindow,
+  BrowserWindow,
+  WebContentsView,
+  ipcMain,
+  clipboard,
+  session,
+  screen,
+  dialog,
+  Menu,
+  type MenuItemConstructorOptions
+} from 'electron'
 import { appendFileSync, existsSync, statSync } from 'node:fs'
 import { join, resolve } from 'path'
 import { pathToFileURL } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import { TabManager } from './tabs'
-import { readJSON, writeJSON } from './storage'
+import { readJsonFile, writeJSON } from './storage'
 import {
   addBookmark,
   addManagedBookmark,
@@ -68,6 +81,7 @@ import {
   DARK_BG_COLOR,
   CHROME_BG_COLOR,
   getWindowBackgroundColor,
+  refreshAllTabsDarkMode,
   registerDarkModeHandlers
 } from './darkMode'
 import { registerTranslateHandlers } from './translate'
@@ -76,7 +90,7 @@ import { registerUserScriptIPC } from './userscript/ipc-handler'
 import { registerReaderHandlers } from './reader'
 import { registerSnifferHandlers } from './sniffer'
 import { registerDownloaderHandlers, registerBuiltinDownloaderHandlers } from './downloader'
-import { registerTabPreviewHandlers } from './tab-preview'
+import { disposeTabPreview, registerTabPreviewHandlers } from './tab-preview'
 import {
   registerWebPanelHandlers,
   getWebPanelOffset,
@@ -87,11 +101,13 @@ import { registerMouseGestureHandlers } from './mouse-gesture'
 import { executeGestureAction } from './mouse-gesture-actions'
 import {
   registerSplitViewHandlers,
+  closeSplitView,
   relayoutSplitView,
   isSplitViewActive,
   getLeftViewWidth
 } from './split-view'
-import { registerProxyHandlers, proxyAutoStart } from './proxy'
+import { stopCore } from './proxy/core'
+import { registerProxyHandlers, proxyAutoStart, toggleProxy } from './proxy'
 import { registerPasswordHandlers } from './passwords'
 import { getIncognitoSession, registerIncognitoHandlers } from './incognito'
 import { registerWorkspaceHandlers } from './workspace'
@@ -113,7 +129,7 @@ import {
   registerCommandPaletteHandlers,
   toggleCommandPalette
 } from './command-palette'
-import { registerHibernationHandlers, initHibernation, hibernateOthers } from './hibernation'
+import { registerHibernationHandlers, initHibernation, hibernateOthers, disposeHibernation } from './hibernation'
 import { initQuickNote, registerQuickNoteHandlers, toggleQuickNote } from './quick-note'
 import { registerPasswordHandlers as registerPasswordAutoHandlers } from './password'
 import { getExtensionSystem } from './extensions'
@@ -126,7 +142,12 @@ const WINDOW_BRAND = IS_DEV_VARIANT ? 'Zhi Browser [DEV]' : 'Zhi Browser'
 let win: BaseWindow
 let uiView: WebContentsView
 let tabManager: TabManager
+let appliedWebDarkMode = false
 let sessionSaved = false
+let pendingSession: PersistedSession | undefined
+let sessionRecoveryPath: string | undefined
+let checkpointTimer: ReturnType<typeof setTimeout> | undefined
+let lastCheckpoint = ''
 let panelView: WebContentsView | null = null
 let panelVisible = false
 let panelCloseTimeout: ReturnType<typeof setTimeout> | null = null
@@ -137,8 +158,9 @@ let quickSearchMenuWindow: BrowserWindow | null = null
 let themeMenuWindow: BrowserWindow | null = null
 let pendingStartupUrl: string | null = null
 let appIsQuitting = false
+let uiShellRecoveryAttempts = 0
 
-const STARTUP_FILE_EXTENSIONS = new Set(['.html', '.htm', '.xhtml', '.svg'])
+const STARTUP_FILE_EXTENSIONS = new Set(['.html', '.htm', '.shtml', '.xht', '.xhtml', '.mhtml', '.svg'])
 
 function getStartupIntentLogPath(): string {
   try {
@@ -185,6 +207,9 @@ function ensureMainWindow(): boolean {
   if (isMainWindowAlive()) return true
 
   sessionSaved = false
+  pendingSession = undefined
+  sessionRecoveryPath = undefined
+  lastCheckpoint = ''
   try {
     createWindow()
     return true
@@ -199,6 +224,18 @@ function extractUrlFromArgs(args: string[], workingDirectory?: string): string |
   const isSchemeUrl = (value: string): boolean => /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//.test(value)
   const isSwitch = (value: string): boolean => /^--?\w+/.test(value)
   const isProjectEntry = (value: string): boolean => value === '.' || value === './' || value === '.\\'
+  const normalizePathForCompare = (value: string): string =>
+    value.replace(/\\/g, '/').toLowerCase()
+  const internalStartupFileCandidates = new Set(
+    [
+      resolve(process.cwd(), 'src/renderer/index.html'),
+      resolve(process.cwd(), 'out/renderer/index.html')
+    ].map(normalizePathForCompare)
+  )
+  const isInternalStartupFile = (value: string): boolean => {
+    const normalized = normalizePathForCompare(resolve(value))
+    return internalStartupFileCandidates.has(normalized)
+  }
   const hasAllowedFileExtension = (value: string): boolean => {
     const normalized = value.replace(/\\/g, '/').toLowerCase()
     const clean = normalized.split(/[?#]/, 1)[0]
@@ -219,6 +256,7 @@ function extractUrlFromArgs(args: string[], workingDirectory?: string): string |
       if (!existsSync(resolved)) continue
       try {
         if (!statSync(resolved).isFile()) continue
+        if (isInternalStartupFile(resolved)) continue
         return pathToFileURL(resolved).toString()
       } catch {
         continue
@@ -232,7 +270,7 @@ function extractUrlFromArgs(args: string[], workingDirectory?: string): string |
     return toFileUrlIfLocalFile(match[0])
   }
 
-  logStartupIntent('[startup-intent] parse args begin', { args, workingDirectory })
+  logStartupIntent('[startup-intent] parse args begin', { argumentCount: args.length })
   const userArgs = args.slice(1)
   for (let i = userArgs.length - 1; i >= 0; i--) {
     const rawArg = userArgs[i]
@@ -240,32 +278,24 @@ function extractUrlFromArgs(args: string[], workingDirectory?: string): string |
     if (!arg || isSwitch(arg) || isProjectEntry(arg)) continue
 
     if (/^https?:\/\//i.test(arg) || /^file:\/\//i.test(arg) || /^zhi:\/\//i.test(arg)) {
-      logStartupIntent('[startup-intent] matched url argument', { raw: rawArg, normalized: arg })
+      logStartupIntent('[startup-intent] matched url argument')
       return arg
     }
 
     if (isSchemeUrl(arg)) {
-      logStartupIntent('[startup-intent] matched generic scheme argument', { raw: rawArg, normalized: arg })
+      logStartupIntent('[startup-intent] matched generic scheme argument')
       return arg
     }
 
     const localFileUrl = toFileUrlIfLocalFile(arg)
     if (localFileUrl) {
-      logStartupIntent('[startup-intent] matched local file argument', {
-        raw: rawArg,
-        normalized: arg,
-        resolved: localFileUrl
-      })
+      logStartupIntent('[startup-intent] matched local file argument')
       return localFileUrl
     }
 
     const embeddedFileUrl = extractEmbeddedPath(arg)
     if (embeddedFileUrl) {
-      logStartupIntent('[startup-intent] matched embedded local file argument', {
-        raw: rawArg,
-        normalized: arg,
-        resolved: embeddedFileUrl
-      })
+      logStartupIntent('[startup-intent] matched embedded local file argument')
       return embeddedFileUrl
     }
   }
@@ -273,14 +303,15 @@ function extractUrlFromArgs(args: string[], workingDirectory?: string): string |
   return null
 }
 
-const gotTheLock = app.requestSingleInstanceLock()
+const allowMultiInstanceForQA = process.env['ZHI_ALLOW_MULTI_INSTANCE_FOR_QA'] === '1'
+const gotTheLock = allowMultiInstanceForQA ? true : app.requestSingleInstanceLock()
 
 if (!gotTheLock) {
   app.quit()
 } else {
   app.on('second-instance', (_event, commandLine, workingDirectory) => {
     const url = extractUrlFromArgs(commandLine, workingDirectory)
-    logStartupIntent('[startup-intent] second-instance', { commandLine, workingDirectory, url })
+    logStartupIntent('[startup-intent] second-instance', { hasTarget: !!url })
     if (!ensureMainWindow()) {
       pendingStartupUrl = url
       return
@@ -389,28 +420,6 @@ function sendToPanel(channel: string, ...args: unknown[]): void {
   }
 }
 
-function isTrustedRendererShell(sender: Electron.WebContents): boolean {
-  let url = ''
-  try {
-    if (sender.isDestroyed()) return false
-    url = sender.getURL()
-  } catch {
-    return false
-  }
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    return url.startsWith(process.env['ELECTRON_RENDERER_URL'])
-  }
-  return url.startsWith('file://') && url.replace(/\\/g, '/').includes('/renderer/index.html')
-}
-
-function validateSender(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
-  return (
-    (isUiViewAlive() && event.sender === uiView.webContents) ||
-    (isPanelViewAlive() && event.sender === panelView?.webContents) ||
-    isTrustedRendererShell(event.sender)
-  )
-}
-
 function broadcastBookmarkBarVisibility(visible: boolean): void {
   sendToUi('bookmarkBar:visibility-changed', visible)
   sendToPanel('bookmarkBar:visibility-changed', visible)
@@ -498,7 +507,14 @@ function installAppMenu(): void {
     },
     isDevToolsEnabled: () => getSettings().devToolsEnabled,
     isBookmarkBarVisible: () => getPreferences().showBookmarkBar,
-    setBookmarkBarVisible
+    setBookmarkBarVisible: (visible) => {
+      try {
+        setBookmarkBarVisible(visible)
+      } catch {
+        installAppMenu()
+        sendToUi('browser:toast', { id: 'bookmark-bar-save', text: '书签栏设置未保存', tone: 'error', duration: 2200 })
+      }
+    }
   })
 }
 
@@ -605,28 +621,96 @@ function createWindow(): void {
   uiView = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: rendererArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
     }
   })
 
-  // Transparent below the painted chrome, so the page view begins without a filled strip.
-  uiView.setBackgroundColor('#00000000')
+  registerAppRenderer(uiView.webContents)
+
+  // Keep the UI shell opaque. Transparent WebContentsView backgrounds can fail to composite
+  // reliably on Windows and leave the chrome area visually black while the renderer is alive.
+  uiView.setBackgroundColor(prefs.webDarkMode ? DARK_BG_COLOR : CHROME_BG_COLOR)
 
   win.contentView.addChildView(uiView)
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    uiView.webContents.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    uiView.webContents.loadFile(join(__dirname, '../renderer/index.html'))
+  const loadUiShell = (): void => {
+    if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
+      uiView.webContents.loadURL(process.env['ELECTRON_RENDERER_URL'])
+    } else {
+      uiView.webContents.loadFile(join(__dirname, '../renderer/index.html'))
+    }
   }
+
+  const recoverUiShell = (reason: string): void => {
+    if (uiShellRecoveryAttempts >= 2) return
+    uiShellRecoveryAttempts += 1
+    logStartupIntent('[ui-shell] recover attempt', {
+      reason,
+      attempt: uiShellRecoveryAttempts
+    })
+    setTimeout(() => {
+      if (!isUiViewAlive()) return
+      try {
+        loadUiShell()
+      } catch (error) {
+        console.error('[ui-shell] recover failed', error)
+      }
+    }, 220)
+  }
+
+  uiView.webContents.on(
+    'did-fail-load',
+    (_event, errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+      if (!isMainFrame) return
+      logStartupIntent('[ui-shell] did-fail-load', { errorCode })
+      recoverUiShell(`did-fail-load:${errorCode}`)
+    }
+  )
+
+  uiView.webContents.on('render-process-gone', (_event, details) => {
+    logStartupIntent('[ui-shell] render-process-gone', details)
+    recoverUiShell(`render-process-gone:${details.reason}`)
+  })
+
+  uiView.webContents.on('did-finish-load', () => {
+    uiShellRecoveryAttempts = 0
+  })
+
+  uiView.webContents.on('context-menu', (_event, params) => {
+    const menuItems: MenuItemConstructorOptions[] = []
+
+    if (params.isEditable) {
+      menuItems.push(
+        { label: '剪切', role: 'cut' },
+        { label: '复制', role: 'copy' },
+        { label: '粘贴', role: 'paste' },
+        { type: 'separator' },
+        { label: '全选', role: 'selectAll' }
+      )
+    } else if (params.selectionText) {
+      menuItems.push(
+        { label: '复制', role: 'copy', enabled: Boolean(params.selectionText) },
+        { type: 'separator' },
+        { label: '全选', role: 'selectAll' }
+      )
+    }
+
+    if (menuItems.length === 0) return
+    const menu = Menu.buildFromTemplate(menuItems)
+    menu.popup({ window: win })
+  })
+
+  loadUiShell()
 
   tabManager = new TabManager(
     win,
     uiView,
     () => {
       pushBrowserState()
+      scheduleSessionCheckpoint()
     },
     openAIPanelFromAction,
     (payload) => {
@@ -642,11 +726,13 @@ function createWindow(): void {
   panelView = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: rendererArguments,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
     }
   })
+  registerAppRenderer(panelView.webContents)
   panelView.setBackgroundColor('#1e2026')
   panelView.webContents.on('did-finish-load', () => {
     panelReady = true
@@ -684,21 +770,29 @@ function createWindow(): void {
     panelView,
     getActiveTabUrl: () => tabManager.getActiveTabUrl()
   })
+  const getVisiblePageContents = (): Electron.WebContents | null => {
+    const tab = tabManager.getActiveTab()
+    if (!tab || tab.isNewTab || tab.internalPage || tab.error) return null
+    return tabManager.getActiveWebContents()
+  }
   registerAIIPC({
     uiView,
     panelView,
-    getActiveWebContents: () => tabManager.getActiveWebContents()
+    getActiveWebContents: getVisiblePageContents
   })
   registerPasswordHandlers()
   registerWorkspaceHandlers({
     onLayoutChanged: () => updateLayout(),
     validateSender
   })
-  initShortcuts()
+  initShortcuts(items => {
+    sendToUi('shortcuts:changed', items)
+    sendToPanel('shortcuts:changed', items)
+  })
   registerShortcutHandlers()
   initCommandPalette(
     () => win,
-    () => tabManager.getActiveWebContents(),
+    getVisiblePageContents,
     (url) => tabManager.createTab(url)
   )
   initQuickNote(() => win)
@@ -706,40 +800,18 @@ function createWindow(): void {
   registerAction('screenshot:capture', () => { openScreenshotWindow().catch(() => {}) })
   registerAction('screenshot:pin', () => { openScreenshotWindow().catch(() => {}) })
   registerAction('screenshot:long', () => {
-    const wc = tabManager.getActiveWebContents()
+    const wc = getVisiblePageContents()
     captureLongScreenshotToClipboard(wc).catch(() => {})
   })
   registerAction('command-palette:toggle', () => { toggleCommandPalette() })
   registerAction('quick-note:toggle', () => { toggleQuickNote() })
   registerAction('tab:hibernate-others', () => { hibernateOthers().catch(() => {}) })
-  registerAction('translate:page', () => {
-    const wc = tabManager.getActiveWebContents()
-    if (wc) {
-      import('./translate/orchestrator').then(m => m.translatePage(wc)).catch(() => {})
-    }
-  })
-  registerAction('reader:toggle', () => {
-    const wc = tabManager.getActiveWebContents()
-    if (wc) wc.send('reader:toggle')
-  })
+  registerAction('translate:page', () => sendToUi('browser:page-action', 'translate'))
+  registerAction('reader:toggle', () => sendToUi('browser:page-action', 'reader'))
   registerAction('proxy:toggle', () => {
-    import('./proxy/core').then(m => {
-      const running = m.isCoreRunning()
-      if (running) {
-        m.stopCore()
-      } else {
-        import('./proxy/subscription').then(s => m.startCore(s.getConfigPath())).catch(() => {})
-      }
-    }).catch(() => {})
-  })
-  registerAction('darkmode:toggle', () => {
-    import('./darkMode').then(m => {
-      const next = !m.isDarkMode()
-      const settings = getSettings()
-      if (updateSettings({ ...settings, webDarkMode: next })) {
-        m.refreshAllTabsDarkMode(() => tabManager.getAllTabViews()).catch(() => {})
-      }
-    }).catch(() => {})
+    void toggleProxy(getPreferences, updatePreferences).then(result => {
+      if (!result.success) console.warn('[Proxy]', result.error)
+    }).catch(error => console.warn('[Proxy]', String(error)))
   })
 
   // App-scope shortcut actions (window-local, dispatched via before-input-event)
@@ -874,14 +946,15 @@ function createWindow(): void {
 
   registerAction('ai:toggle', () => sendToUi('browser:toggle-ai-panel'))
 
-  registerScreenshotHandlers(() => tabManager.getActiveWebContents())
+  registerScreenshotHandlers(getVisiblePageContents)
   registerCommandPaletteHandlers()
   registerHibernationHandlers()
   initHibernation({
     getTab: tabManager.getTab.bind(tabManager),
     getTabOrder: tabManager.getTabOrder.bind(tabManager),
     getActiveTabId: tabManager.getActiveTabId.bind(tabManager),
-    loadUrl: tabManager.loadUrl.bind(tabManager)
+    loadUrl: tabManager.loadUrl.bind(tabManager),
+    suspendTab: tabManager.suspendTab.bind(tabManager)
   })
   registerQuickNoteHandlers()
   registerPasswordAutoHandlers((channel, payload) => {
@@ -897,17 +970,11 @@ function createWindow(): void {
     },
     getActiveTabWebContents: () => tabManager.getActiveWebContents()
   })
-  registerTranslateHandlers(() => {
-    const activeView = tabManager.getActiveTabView()
-    return activeView?.webContents ?? null
-  })
+  registerTranslateHandlers(getVisiblePageContents)
   registerUserScriptIPC((url, active) => {
     tabManager.createTab(url, { background: !active })
   })
-  registerReaderHandlers(() => {
-    const activeView = tabManager.getActiveTabView()
-    return activeView?.webContents ?? null
-  })
+  registerReaderHandlers(getVisiblePageContents, () => sendToUi('reader:modes-changed'))
   registerSnifferHandlers(
     () => {
       const activeView = tabManager.getActiveTabView()
@@ -926,7 +993,11 @@ function createWindow(): void {
       leftIconBar: fullscreen ? 0 : getWebPanelRailWidth(),
       verticalTab: fullscreen ? 0 : getVerticalTabWidth()
     }
-  }, () => updateLayout())
+  }, () => {
+    updateLayout()
+    sendToUi('webpanel:changed')
+    sendToPanel('webpanel:changed')
+  })
 
   registerMouseGestureHandlers((action) => {
     executeGestureAction(
@@ -939,7 +1010,7 @@ function createWindow(): void {
       () => tabManager.closeTab(tabManager.getActiveTabId()),
       () => tabManager.restoreClosed()
     )
-  })
+  }, getVisiblePageContents)
   registerSplitViewHandlers(
     () => win,
     getBrowserContentBounds,
@@ -960,25 +1031,15 @@ function createWindow(): void {
       width: isSplitViewActive() ? getLeftViewWidth(availableWidth) : availableWidth
     }
   })
-  registerDarkModeHandlers({
-    getAllViews: () => tabManager.getAllTabViews(),
-    validateSender: (event) => {
-      return (
-        event.sender === uiView.webContents ||
-        event.sender === panelView?.webContents ||
-        isTrustedRendererShell(event.sender)
-      )
-    },
-    onDarkModeChanged: (enabled) => {
-      win.setBackgroundColor(getWindowBackgroundColor())
-      if (!enabled) {
-        tabManager.releaseDarkModeHiddenViews()
-      }
-    },
-    onSettingsChanged: (updated) => {
-      sendToUi('browser:settings', updated)
-      sendToPanel('browser:settings', updated)
-    }
+  appliedWebDarkMode = getPreferences().webDarkMode
+  const toggleWebDarkMode = registerDarkModeHandlers({
+    validateSender,
+    onSettingsChanged: publishSettings
+  })
+  registerAction('darkmode:toggle', () => {
+    void toggleWebDarkMode().catch(() => sendToUi('browser:toast', {
+      id: 'dark-mode-save', text: '网页暗色模式未保存，请检查本地存储后重试', tone: 'error', duration: 2200
+    }))
   })
 
   startShortcuts()
@@ -1009,7 +1070,7 @@ function createWindow(): void {
 
   // Handle keyboard shortcuts from uiView via the central shortcut registry.
   uiView.webContents.on('before-input-event', (event, input) => {
-    if (dispatchAppShortcut(input)) {
+    if (dispatchAppShortcut(input, uiView.webContents, true)) {
       event.preventDefault()
     }
   })
@@ -1027,6 +1088,7 @@ function createWindow(): void {
   })
 
   win.on('close', () => {
+    adBlockController.stop()
     try {
       const isMaximized = win.isMaximized()
       if (!isMaximized) {
@@ -1044,7 +1106,10 @@ function createWindow(): void {
       /* window may already be torn down */
     }
     saveSession()
+    disposeTabPreview()
+    closeSplitView(() => win)
     tabManager.destroyAll()
+    disposeHibernation()
   })
   win.on('closed', () => {
     panelView = null
@@ -1097,12 +1162,33 @@ function pushBrowserState(): void {
   }
 }
 
-function saveSession(): void {
-  if (sessionSaved) return
-  sessionSaved = true
+function scheduleSessionCheckpoint(): void {
+  if (checkpointTimer || appIsQuitting || sessionSaved || pendingSession) return
+  // Coalesce navigation, title and tab changes. Repeated loading / hover updates
+  // with an unchanged set of recoverable pages need no filesystem write.
+  checkpointTimer = setTimeout(() => {
+    checkpointTimer = undefined
+    if (!isMainWindowAlive() || getPreferences().startup.behavior !== 'restoreSession') return
+    const snapshot = tabManager.getSessionData()
+    const key = JSON.stringify(snapshot)
+    if (key !== lastCheckpoint && writeJSON('session.json', snapshot, sessionRecoveryPath)) {
+      lastCheckpoint = key
+      sessionRecoveryPath = undefined
+    }
+  }, 1000)
+}
 
-  const sessionData = tabManager.getSessionData()
-  writeJSON('session.json', sessionData)
+function saveSession(): void {
+  if (checkpointTimer) clearTimeout(checkpointTimer)
+  checkpointTimer = undefined
+  if (sessionSaved || !tabManager) return
+  // A second quit/close callback can retry even after the first one removed the tab views.
+  pendingSession ??= tabManager.getSessionData()
+  if (writeJSON('session.json', pendingSession, sessionRecoveryPath)) {
+    sessionSaved = true
+    pendingSession = undefined
+    sessionRecoveryPath = undefined
+  }
 }
 
 function restoreSession(): void {
@@ -1143,28 +1229,40 @@ function restoreSession(): void {
   }
 
   if (prefs.startup.behavior === 'restoreSession') {
-    const saved = readJSON<PersistedSession>('session.json', { tabs: [], activeIndex: 0 })
-    if (saved.tabs.length > 0) {
-      // Restore every saved tab in deferred-load mode so we don't spawn N
-      // renderer processes simultaneously at startup. The active tab's load is
-      // triggered immediately by the switchTab call below; the rest load when
-      // the user first switches to them.
-      for (let i = 0; i < saved.tabs.length; i++) {
-        const tabData = saved.tabs[i]
-        const url = tabData.url && tabData.url !== 'about:blank' ? tabData.url : undefined
-        tabManager.createTab(url, {
+    const sessionPath = join(app.getPath('userData'), 'browser-data', 'session.json')
+    let saved: PersistedSession | null | undefined
+    try {
+      saved = readJsonFile(sessionPath) as PersistedSession | null | undefined
+    } catch {
+      saved = null
+    }
+    const markDamaged = (): void => {
+      sessionRecoveryPath ??= `${sessionPath}.recovery-${Date.now()}`
+    }
+    if (Array.isArray(saved?.tabs)) {
+      let firstRestoredId = ''
+      let activeId = ''
+      for (const [index, tabData] of saved.tabs.entries()) {
+        const url = typeof tabData?.url === 'string' ? tabData.url.trim() : ''
+        if (!URL.canParse(url) || !/^(?:https?:\/\/|file:\/\/|chrome-extension:\/\/|zhi:\/\/|about:blank$)/i.test(url)) {
+          markDamaged()
+          continue
+        }
+        const id = tabManager.createTab(url, {
+          restoredId: tabData.id,
           background: true,
           insertMode: 'atEnd',
           pinned: Boolean(tabData.isPinned)
         })
+        firstRestoredId ||= id
+        if (index === saved.activeIndex) activeId = id
       }
-
-      const tabOrder = tabManager.getTabOrder()
-      const targetIdx = Math.min(saved.activeIndex, tabOrder.length - 1)
-      if (targetIdx >= 0 && tabOrder[targetIdx]) {
-        tabManager.switchTab(tabOrder[targetIdx])
+      if (firstRestoredId) {
+        tabManager.switchTab(activeId || firstRestoredId)
+        return
       }
-      return
+    } else if (saved !== undefined) {
+      markDamaged()
     }
   }
 
@@ -1266,6 +1364,22 @@ function getBrowserContentBounds(): { x: number; y: number; width: number; heigh
 
 // ===== IPC Handlers =====
 
+async function publishSettings(updated: ReturnType<typeof getSettings>): Promise<ReturnType<typeof getSettings>> {
+  if (updated.restoreSession) scheduleSessionCheckpoint()
+  installAppMenu()
+  sendToUi('browser:settings', updated)
+  sendToPanel('browser:settings', updated)
+  broadcastBookmarkBarVisibility(updated.showBookmarkBar)
+  if (appliedWebDarkMode !== updated.webDarkMode) {
+    appliedWebDarkMode = updated.webDarkMode
+    win.setBackgroundColor(getWindowBackgroundColor())
+    if (!appliedWebDarkMode) tabManager.releaseDarkModeHiddenViews()
+    await refreshAllTabsDarkMode(() => tabManager.getAllTabViews())
+    return getSettings()
+  }
+  return updated
+}
+
 function setupIPC(): void {
   const validateUiSender = (
     event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent
@@ -1320,6 +1434,11 @@ function setupIPC(): void {
 
   ipcMain.on('ui-overlay-hide', () => {
     tabManager.setModalOverlayActive(false)
+  })
+
+  ipcMain.on('panel:request-current-type', (event) => {
+    if (!validateSender(event) || event.sender !== panelView?.webContents) return
+    sendPanelType()
   })
 
   ipcMain.on('panel:show', (event, args: { type?: unknown }) => {
@@ -1379,7 +1498,7 @@ function setupIPC(): void {
 
   ipcMain.handle('default-browser:set', (event) => {
     if (!validateSender(event)) return
-    setAsDefaultBrowser()
+    return setAsDefaultBrowser()
   })
 
   ipcMain.handle('default-browser:is-default', (event) => {
@@ -1388,9 +1507,9 @@ function setupIPC(): void {
   })
 
   // Tab commands
-  ipcMain.on('tab:create', (event, args: { url?: string }) => {
+  ipcMain.on('tab:create', (event, args: { url?: string; foreground?: boolean }) => {
     if (!validateSender(event)) return
-    tabManager.createTab(args?.url)
+    tabManager.createTab(args?.url, args?.foreground === true ? { background: false } : undefined)
     if (!args?.url) {
       uiView.webContents.send('browser:focus-address-bar')
     }
@@ -1477,6 +1596,12 @@ function setupIPC(): void {
     } else {
       tabManager.loadUrl(tabManager.getActiveTabId(), args.url)
     }
+  })
+
+  ipcMain.on('tab:set-all-menu-section-title', (event, args: { label: string }) => {
+    if (!validateSender(event)) return
+    const label = typeof args?.label === 'string' ? args.label : ''
+    tabManager.setAllMenuSectionTitle(label)
   })
 
   ipcMain.handle('tab:context-menu', (event, tabId: string) => {
@@ -1572,7 +1697,7 @@ function setupIPC(): void {
       url?: string
     ) => {
       try {
-        if (!validateSender(event)) return []
+        if (!validateSender(event)) return typeof titleOrUpdates === 'object' ? { success: false } : []
         const updates =
           typeof titleOrUpdates === 'object'
             ? titleOrUpdates
@@ -1590,8 +1715,10 @@ function setupIPC(): void {
         })
         broadcastBookmarksChanged()
         return typeof titleOrUpdates === 'object' ? { success: true } : updated
-      } catch {
-        return typeof titleOrUpdates === 'object' ? { success: false } : []
+      } catch (error) {
+        return typeof titleOrUpdates === 'object'
+          ? { success: false, error: error instanceof Error ? error.message : '书签保存失败' }
+          : getBookmarks()
       }
     }
   )
@@ -2068,32 +2195,17 @@ window.addEventListener('mouseleave',()=>{});
 
   ipcMain.handle('settings:update', (event, args: BrowserSettingsPatch) => {
     if (!validateSender(event)) return null
-    const updated = updateSettings(args)
-    installAppMenu()
-    sendToUi('browser:settings', updated)
-    sendToPanel('browser:settings', updated)
-    broadcastBookmarkBarVisibility(updated.showBookmarkBar)
-    return updated
+    return publishSettings(updateSettings(args))
   })
 
   ipcMain.handle('settings:reset', (event) => {
     if (!validateSender(event)) return null
-    const updated = resetSettings()
-    installAppMenu()
-    sendToUi('browser:settings', updated)
-    sendToPanel('browser:settings', updated)
-    broadcastBookmarkBarVisibility(updated.showBookmarkBar)
-    return updated
+    return publishSettings(resetSettings())
   })
 
   ipcMain.handle('settings:reset-group', (event, group: string) => {
     if (!validateSender(event)) return null
-    const updated = resetPreferenceGroup(group)
-    installAppMenu()
-    sendToUi('browser:settings', updated)
-    sendToPanel('browser:settings', updated)
-    broadcastBookmarkBarVisibility(updated.showBookmarkBar)
-    return updated
+    return publishSettings(resetPreferenceGroup(group))
   })
 
   ipcMain.handle('settings:export', async (event) => {
@@ -2105,10 +2217,7 @@ window.addEventListener('mouseleave',()=>{});
     if (!validateSender(event)) return { success: false }
     const result = await importPreferencesFromFile()
     if (result.success && result.prefs) {
-      installAppMenu()
-      sendToUi('browser:settings', result.prefs)
-      sendToPanel('browser:settings', result.prefs)
-      broadcastBookmarkBarVisibility(result.prefs.showBookmarkBar)
+      await publishSettings(result.prefs)
     }
     return result
   })
@@ -2150,8 +2259,8 @@ app.whenReady().then(() => {
   // so the renderer can query state immediately on mount. These calls are cheap
   // (just hooking up listeners) and don't actually do work.
   pendingStartupUrl = extractUrlFromArgs(process.argv, process.cwd())
-  logStartupIntent('[startup-intent] process argv', { argv: process.argv, cwd: process.cwd() })
-  logStartupIntent('[startup-intent] initial resolved target', { url: pendingStartupUrl })
+  logStartupIntent('[startup-intent] process argv', { argumentCount: process.argv.length })
+  logStartupIntent('[startup-intent] initial resolved target', { hasTarget: !!pendingStartupUrl })
   registerDownloaderHandlers()
   registerBuiltinDownloaderHandlers(
     () => getPreferences(),
@@ -2200,7 +2309,7 @@ app.whenReady().then(() => {
     getExtensionSystem()
       .initialize()
       .catch((err) => console.warn('[startup] extension init failed', err))
-    proxyAutoStart(getPreferences).catch((err) =>
+    proxyAutoStart(getPreferences, updatePreferences).catch((err) =>
       console.warn('[startup] proxy auto-start failed', err)
     )
   }
@@ -2219,5 +2328,5 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   appIsQuitting = true
   saveSession()
-  import('./proxy/core').then(m => m.stopCore()).catch(() => {})
+  void stopCore().catch(() => {})
 })

@@ -15,6 +15,21 @@ fileAssociations:
   - ext: htm
     name: HTML Document
     role: Viewer
+  - ext: shtml
+    name: HTML Document
+    role: Viewer
+  - ext: xht
+    name: XHTML Document
+    role: Viewer
+  - ext: xhtml
+    name: XHTML Document
+    role: Viewer
+  - ext: mhtml
+    name: MHTML Document
+    role: Viewer
+  - ext: svg
+    name: SVG Document
+    role: Viewer
 
 directories:
   buildResources: build

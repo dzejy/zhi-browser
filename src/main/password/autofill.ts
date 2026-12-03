@@ -1,13 +1,14 @@
-import { WebContents } from 'electron'
+import type { WebFrameMain } from 'electron'
 import { buildAutofillScript } from './detector'
 
 export async function performAutofill(
-  wc: WebContents,
+  frame: WebFrameMain,
+  origin: string,
   username: string,
   password: string
 ): Promise<boolean> {
   try {
-    const result = await wc.executeJavaScript(buildAutofillScript(username, password), true)
+    const result = await frame.executeJavaScript(buildAutofillScript(origin, username, password), true)
     return Boolean(result)
   } catch {
     return false

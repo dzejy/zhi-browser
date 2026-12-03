@@ -1,5 +1,5 @@
 import { DownloadItem as AppDownloadItem } from '../shared/types'
-import { shell, session, DownloadItem, app, dialog } from 'electron'
+import { shell, session, DownloadItem, app } from 'electron'
 import { readJSON, writeJSON } from './storage'
 import { getSettings } from './settings'
 import { existsSync, mkdirSync } from 'fs'
@@ -7,7 +7,7 @@ import { join } from 'path'
 
 const DOWNLOADS_FILE = 'downloads.json'
 
-const activeDownloads: Map<string, { item: DownloadItem; appItem: AppDownloadItem }> = new Map()
+const activeDownloads: Map<string, { item: DownloadItem; appItem: AppDownloadItem; hidden: boolean }> = new Map()
 let completedDownloads: AppDownloadItem[] = []
 let onUpdateCallback: ((item: AppDownloadItem) => void) | null = null
 let onCompletedCallback: ((item: AppDownloadItem) => void) | null = null
@@ -28,17 +28,19 @@ export function setOnDownloadCompleted(cb: (item: AppDownloadItem) => void): voi
 }
 
 export function getDownloads(): AppDownloadItem[] {
-  const active = Array.from(activeDownloads.values()).map((d) => d.appItem)
+  const active = [...activeDownloads.values()].filter((d) => !d.hidden).map((d) => d.appItem)
   return [...active, ...completedDownloads]
 }
 
 export function loadCompletedDownloads(): void {
-  completedDownloads = readJSON<Partial<AppDownloadItem>[]>(DOWNLOADS_FILE, [])
-    .map(normalizeDownload)
+  const stored = readJSON<unknown>(DOWNLOADS_FILE, [])
+  completedDownloads = (Array.isArray(stored) ? stored : []).map(normalizeDownload)
     .filter((item): item is AppDownloadItem => item !== null)
 }
 
-function normalizeDownload(item: Partial<AppDownloadItem>): AppDownloadItem | null {
+function normalizeDownload(value: unknown): AppDownloadItem | null {
+  if (!value || typeof value !== 'object') return null
+  const item = value as Partial<AppDownloadItem>
   if (typeof item.id !== 'string' || !item.id.trim()) return null
   const state = DOWNLOAD_STATES.includes(item.state as AppDownloadItem['state'])
     ? (item.state as AppDownloadItem['state'])
@@ -70,12 +72,15 @@ function sanitizeFilename(filename: string): string {
 }
 
 function getUniqueSavePath(dir: string, filename: string): string {
-  const safe = sanitizeFilename(filename)
+  const safe = sanitizeFilename(filename).replace(/[. ]+$/, '') || 'download'
   const ext = safe.includes('.') ? '.' + safe.split('.').pop()! : ''
   const base = ext ? safe.slice(0, -ext.length) : safe
-  if (!existsSync(join(dir, safe))) return join(dir, safe)
+  // Chromium can announce two downloads before creating either destination.
+  const reserved = new Set([...activeDownloads.values()].map(d => d.appItem.savePath.toLowerCase()))
+  const taken = (file: string): boolean => existsSync(file) || reserved.has(file.toLowerCase())
+  if (!taken(join(dir, safe))) return join(dir, safe)
   let i = 1
-  while (existsSync(join(dir, `${base} (${i})${ext}`))) {
+  while (taken(join(dir, `${base} (${i})${ext}`))) {
     i++
   }
   return join(dir, `${base} (${i})${ext}`)
@@ -102,19 +107,9 @@ export function setupDownloadHandler(): void {
       const savePath = getUniqueSavePath(saveDir, item.getFilename())
       item.setSavePath(savePath)
     } else {
-      dialog
-        .showSaveDialog({
-          title: '保存文件',
-          defaultPath: join(downloadDir, item.getFilename())
-        })
-        .then((result) => {
-          if (result.canceled || !result.filePath) {
-            item.cancel()
-          } else {
-            item.setSavePath(result.filePath)
-          }
-        })
-        .catch(() => item.cancel())
+      // Electron owns the sheet and cancellation. setSavePath is valid only
+      // during will-download, not after a second, asynchronous dialog returns.
+      item.setSaveDialogOptions({ title: '保存文件', defaultPath: join(downloadDir, sanitizeFilename(item.getFilename())) })
     }
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
 
@@ -129,14 +124,15 @@ export function setupDownloadHandler(): void {
       startedAt: Date.now()
     }
 
-    activeDownloads.set(id, { item, appItem })
+    const active = { item, appItem, hidden: false }
+    activeDownloads.set(id, active)
 
     item.on('updated', (_event, state) => {
       appItem.receivedBytes = item.getReceivedBytes()
       appItem.totalBytes = item.getTotalBytes()
       appItem.savePath = item.getSavePath()
       appItem.state = state === 'interrupted' ? 'interrupted' : 'progressing'
-      onUpdateCallback?.(appItem)
+      if (!active.hidden) onUpdateCallback?.(appItem)
     })
 
     item.once('done', (_event, state) => {
@@ -146,8 +142,10 @@ export function setupDownloadHandler(): void {
         state === 'completed' ? 'completed' : state === 'cancelled' ? 'cancelled' : 'interrupted'
 
       activeDownloads.delete(id)
+      if (active.hidden) return
       if (getSettings().saveDownloadsHistory) {
         completedDownloads.unshift(appItem)
+        completedDownloads.length = Math.min(100, completedDownloads.length)
         saveCompletedDownloads()
       }
       onUpdateCallback?.(appItem)
@@ -168,7 +166,7 @@ function findDownload(downloadId: string): AppDownloadItem | undefined {
 
 export function openDownloadFile(downloadId: string): void {
   const download = findDownload(downloadId)
-  if (download?.savePath && existsSync(download.savePath)) {
+  if (download?.state === 'completed' && download.savePath && existsSync(download.savePath)) {
     shell.openPath(download.savePath).catch(() => {
       /* ignore */
     })
@@ -187,12 +185,17 @@ export function showDownloadInFolder(downloadId: string): void {
 }
 
 export function removeDownload(downloadId: string): void {
-  activeDownloads.delete(downloadId)
-  completedDownloads = completedDownloads.filter((d) => d.id !== downloadId)
-  writeJSON(DOWNLOADS_FILE, completedDownloads)
+  const active = activeDownloads.get(downloadId)
+  if (active) {
+    active.hidden = true
+    return
+  }
+  const next = completedDownloads.filter((d) => d.id !== downloadId)
+  if (!writeJSON(DOWNLOADS_FILE, next)) throw new Error('下载记录未能保存')
+  completedDownloads = next
 }
 
 export function clearDownloads(): void {
+  if (!writeJSON(DOWNLOADS_FILE, [])) throw new Error('下载记录未能清除')
   completedDownloads = []
-  writeJSON(DOWNLOADS_FILE, [])
 }

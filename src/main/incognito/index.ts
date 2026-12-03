@@ -2,20 +2,17 @@ import { ipcMain, session, Session } from 'electron'
 
 let incognitoSession: Session | null = null
 let incognitoTabCount = 0
+let sessionNumber = 0
 let currentProxyRules: string | null = null
 
 export function getIncognitoSession(): Session {
   if (!incognitoSession) {
-    incognitoSession = session.fromPartition('incognito', { cache: false })
+    incognitoSession = session.fromPartition(`incognito-${++sessionNumber}`, { cache: false })
     if (currentProxyRules) {
       incognitoSession.setProxy({ proxyRules: currentProxyRules }).catch(() => {})
     }
   }
   return incognitoSession
-}
-
-export function isIncognito(): boolean {
-  return incognitoTabCount > 0
 }
 
 export function noteIncognitoTabCreated(): void {
@@ -24,16 +21,19 @@ export function noteIncognitoTabCreated(): void {
 
 export function noteIncognitoTabClosed(): void {
   incognitoTabCount = Math.max(0, incognitoTabCount - 1)
-  if (incognitoTabCount === 0) {
-    clearIncognitoData()
+  if (incognitoTabCount === 0 && incognitoSession) {
+    const closedSession = incognitoSession
+    incognitoSession = null
+    // Detach first: a new private tab can open before Chromium finishes clearing the old one.
+    void clearSessionData(closedSession).catch(() => console.warn('[incognito] 旧会话清理失败'))
   }
 }
 
-export function clearIncognitoData(): void {
-  if (!incognitoSession) return
-  incognitoSession.clearStorageData().catch(() => {})
-  incognitoSession.clearCache().catch(() => {})
-  incognitoSession.clearAuthCache().catch(() => {})
+async function clearSessionData(target: Session): Promise<void> {
+  const results = await Promise.allSettled([
+    target.clearStorageData(), target.clearCache(), target.clearAuthCache()
+  ])
+  if (results.some(result => result.status === 'rejected')) throw new Error('无痕数据清理失败')
 }
 
 export function setIncognitoProxy(proxyRules: string | null): void {
@@ -59,15 +59,16 @@ export function registerIncognitoHandlers(callbacks: {
 
   ipcMain.handle('incognito:isActive', () => {
     try {
-      return isIncognito()
+      const active = callbacks.getActiveTabWebContents()
+      return !!active && !active.isDestroyed() && active.session === incognitoSession
     } catch {
       return false
     }
   })
 
-  ipcMain.handle('incognito:clearData', () => {
+  ipcMain.handle('incognito:clearData', async () => {
     try {
-      clearIncognitoData()
+      if (incognitoSession) await clearSessionData(incognitoSession)
       return { success: true }
     } catch {
       return { success: false }

@@ -11,7 +11,9 @@ function makeHistoryId(url: string, visitedAt: number): string {
   return `${visitedAt}:${url}`
 }
 
-function normalizeHistoryItem(item: Partial<HistoryItem>): HistoryItem | null {
+function normalizeHistoryItem(value: unknown): HistoryItem | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const item = value as Partial<HistoryItem>
   if (typeof item.url !== 'string' || !item.url.trim()) return null
   const url = item.url.trim()
   const visitedAt = typeof item.visitedAt === 'number' ? item.visitedAt : Date.now()
@@ -28,7 +30,8 @@ function normalizeHistoryItem(item: Partial<HistoryItem>): HistoryItem | null {
 
 export function getHistory(limit?: number, query?: string): HistoryItem[] {
   if (cache === null) {
-    cache = readJSON<Partial<HistoryItem>[]>(HISTORY_FILE, [])
+    const stored = readJSON<unknown>(HISTORY_FILE, [])
+    cache = (Array.isArray(stored) ? stored : [])
       .map(normalizeHistoryItem)
       .filter((item): item is HistoryItem => item !== null)
   }
@@ -50,47 +53,30 @@ export function addHistory(url: string, title: string, favicon = ''): void {
   if (!url || url === 'about:blank') return
 
   const history = getHistory()
+  const previous = history.find(item => item.url === url)
   const visitedAt = Date.now()
-
-  // Find existing entry for this URL
-  const existingIdx = history.findIndex((h) => h.url === url)
-
-  if (existingIdx >= 0) {
-    // Update existing entry: bump to top, update title if better
-    const existing = history[existingIdx]
-    const betterTitle =
-      title && title !== 'New Tab' && title !== '新标签页' && title !== url ? title : existing.title
-    history.splice(existingIdx, 1)
-    history.unshift({
-      id: makeHistoryId(url, visitedAt),
-      url,
-      title: betterTitle,
-      visitedAt,
-      favicon: favicon || existing.favicon || ''
-    })
-  } else {
-    const item: HistoryItem = { id: makeHistoryId(url, visitedAt), url, title, visitedAt, favicon }
-    history.unshift(item)
+  const betterTitle = title && title !== 'New Tab' && title !== '新标签页' && title !== url
+    ? title : previous?.title || title || url
+  const latest = {
+    id: makeHistoryId(url, visitedAt), url, title: betterTitle, visitedAt,
+    favicon: favicon || previous?.favicon || ''
   }
+  // Navigation is fire-and-forget. Keep the previous list if storage is unavailable.
+  const next = [latest, ...history.filter(item => item.url !== url)].slice(0, MAX_HISTORY)
+  if (writeJSON(HISTORY_FILE, next)) cache = next
+}
 
-  // Limit count
-  if (history.length > MAX_HISTORY) {
-    history.length = MAX_HISTORY
-  }
-
-  cache = history
-  writeJSON(HISTORY_FILE, history)
+function saveDeletion(next: HistoryItem[]): void {
+  if (!writeJSON(HISTORY_FILE, next)) throw new Error('无法保存历史记录，请检查本地存储后重试')
+  cache = next
 }
 
 export function clearHistory(): void {
-  cache = []
-  writeJSON(HISTORY_FILE, [])
+  saveDeletion([])
 }
 
 export function removeHistoryEntry(id: string): void {
-  const history = getHistory()
-  cache = history.filter((item) => item.id !== id && item.url !== id)
-  writeJSON(HISTORY_FILE, cache)
+  saveDeletion(getHistory().filter(item => item.id !== id && item.url !== id))
 }
 
 export function getHistoryPage(options?: { limit?: number; offset?: number; search?: string }): {
@@ -110,8 +96,7 @@ export function getHistoryPage(options?: { limit?: number; offset?: number; sear
 export function removeHistoryEntries(ids: string[]): boolean {
   const idSet = new Set(ids)
   const history = getHistory()
-  cache = history.filter((item) => !idSet.has(item.id || '') && !idSet.has(item.url))
-  writeJSON(HISTORY_FILE, cache)
+  saveDeletion(history.filter((item) => !idSet.has(item.id || '') && !idSet.has(item.url)))
   return true
 }
 

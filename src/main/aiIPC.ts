@@ -6,6 +6,7 @@ import { getPreferences } from './settings'
 import { callAI, testAIConnection } from './aiProvider'
 import { extractPageContent, extractSelection } from './pageExtractor'
 import { getHistoryForAI } from './history'
+import { isTrustedUIEvent } from './trusted-renderer'
 import { getBookmarksForAI } from './bookmarks'
 
 interface AIIPCOptions {
@@ -53,8 +54,53 @@ export function registerAIIPC(options: AIIPCOptions): void {
   const { uiView, panelView, getActiveWebContents } = options
 
   const isValidSender = (event: IpcMainInvokeEvent): boolean => {
-    return event.sender === uiView.webContents || event.sender === panelView?.webContents
+    return (
+      isTrustedUIEvent(event) &&
+      (event.sender === uiView.webContents || event.sender === panelView?.webContents)
+    )
   }
+
+  const pending = new Map<WebContents, AbortController>()
+
+  async function runRequest(
+    sender: WebContents,
+    action: (signal: AbortSignal) => Promise<AIResponse>,
+    page?: WebContents | null
+  ): Promise<AIResponse> {
+    pending.get(sender)?.abort()
+    const controller = new AbortController()
+    const abort = (): void => controller.abort()
+    pending.set(sender, controller)
+    let replaced = false
+    const invalidate = (): void => {
+      replaced = true
+      abort()
+    }
+    const onNavigation = (
+      _event: Electron.Event,
+      _url: string,
+      sameDocument: boolean,
+      mainFrame: boolean
+    ): void => {
+      if (mainFrame && !sameDocument) invalidate()
+    }
+    sender.once('destroyed', abort)
+    page?.on('did-start-navigation', onNavigation)
+    page?.once('destroyed', invalidate)
+    try {
+      const result = await action(controller.signal)
+      return replaced ? { success: false, error: '页面已切换，请重新选择网页内容' } : result
+    } finally {
+      page?.removeListener('did-start-navigation', onNavigation)
+      page?.removeListener('destroyed', invalidate)
+      sender.removeListener('destroyed', abort)
+      if (pending.get(sender) === controller) pending.delete(sender)
+    }
+  }
+
+  ipcMain.handle('ai:cancel', (event) => {
+    if (isValidSender(event)) pending.get(event.sender)?.abort()
+  })
 
   ipcMain.handle('ai:get-status', (event): AIStatus | null => {
     if (!isValidSender(event)) return null
@@ -89,37 +135,67 @@ export function registerAIIPC(options: AIIPCOptions): void {
     if (!isValidSender(event)) return null
     const wc = getActiveWebContents()
     if (!wc) return ''
-    return extractSelection(wc)
+    return extractSelection(wc, getPreferences().ai.maxInputChars)
   })
 
   ipcMain.handle('ai:summarize-page', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handlePageAction(getActiveWebContents, PROMPTS.summarizePage)
+    return runRequest(
+      event.sender,
+      (signal) => handlePageAction(getActiveWebContents, PROMPTS.summarizePage, signal),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:verify-page', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handlePageAction(getActiveWebContents, PROMPTS.verifyPage, { enableWebSearch: true })
+    return runRequest(
+      event.sender,
+      (signal) =>
+        handlePageAction(getActiveWebContents, PROMPTS.verifyPage, signal, {
+          enableWebSearch: true
+        }),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:search-page', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handlePageAction(getActiveWebContents, PROMPTS.searchPage, { enableWebSearch: true })
+    return runRequest(
+      event.sender,
+      (signal) =>
+        handlePageAction(getActiveWebContents, PROMPTS.searchPage, signal, {
+          enableWebSearch: true
+        }),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:debate-page', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handlePageAction(getActiveWebContents, PROMPTS.debatePage)
+    return runRequest(
+      event.sender,
+      (signal) => handlePageAction(getActiveWebContents, PROMPTS.debatePage, signal),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:you-ask-page', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handlePageAction(getActiveWebContents, PROMPTS.youAskPage)
+    return runRequest(
+      event.sender,
+      (signal) => handlePageAction(getActiveWebContents, PROMPTS.youAskPage, signal),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:explain-page', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handlePageAction(getActiveWebContents, PROMPTS.explainPage)
+    return runRequest(
+      event.sender,
+      (signal) => handlePageAction(getActiveWebContents, PROMPTS.explainPage, signal),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:ask-page', async (event, question: string): Promise<AIResponse | null> => {
@@ -127,38 +203,57 @@ export function registerAIIPC(options: AIIPCOptions): void {
     if (!question || typeof question !== 'string' || !question.trim()) {
       return { success: false, error: '问题不能为空' }
     }
-    return handlePageQuestion(getActiveWebContents, question.trim())
+    return runRequest(
+      event.sender,
+      (signal) => handlePageQuestion(getActiveWebContents, question.trim(), signal),
+      getActiveWebContents()
+    )
   })
 
-  ipcMain.handle('ai:chat', async (event, message: string): Promise<AIResponse | null> => {
-    if (!isValidSender(event)) return null
-    if (!message || typeof message !== 'string' || !message.trim()) {
-      return { success: false, error: '消息不能为空' }
+  ipcMain.handle(
+    'ai:chat',
+    async (event, message: string, history?: unknown): Promise<AIResponse | null> => {
+      if (!isValidSender(event)) return null
+      if (!message || typeof message !== 'string' || !message.trim()) {
+        return { success: false, error: '消息不能为空' }
+      }
+      return runRequest(event.sender, (signal) => handleChat(message.trim(), history, signal))
     }
-    return handleChat(message.trim())
-  })
+  )
 
   ipcMain.handle('ai:search-library', async (event, query: string): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
     if (!query || typeof query !== 'string' || !query.trim()) {
       return { success: false, error: '搜索描述不能为空' }
     }
-    return handleBrowserDataSearch(query.trim())
+    return runRequest(event.sender, (signal) => handleBrowserDataSearch(query.trim(), signal))
   })
 
   ipcMain.handle('ai:translate-selection', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handleSelectionAction(getActiveWebContents, PROMPTS.translateSelection)
+    return runRequest(
+      event.sender,
+      (signal) => handleSelectionAction(getActiveWebContents, PROMPTS.translateSelection, signal),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:explain-selection', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handleSelectionAction(getActiveWebContents, PROMPTS.explainSelection)
+    return runRequest(
+      event.sender,
+      (signal) => handleSelectionAction(getActiveWebContents, PROMPTS.explainSelection, signal),
+      getActiveWebContents()
+    )
   })
 
   ipcMain.handle('ai:summarize-selection', async (event): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
-    return handleSelectionAction(getActiveWebContents, PROMPTS.summarizeSelection)
+    return runRequest(
+      event.sender,
+      (signal) => handleSelectionAction(getActiveWebContents, PROMPTS.summarizeSelection, signal),
+      getActiveWebContents()
+    )
   })
 }
 
@@ -176,6 +271,7 @@ function hasUsableAIConfig(): AIResponse | null {
 async function handlePageAction(
   getActiveWebContents: () => WebContents | null,
   systemPrompt: string,
+  signal: AbortSignal,
   options: PageActionOptions = {}
 ): Promise<AIResponse> {
   const configError = hasUsableAIConfig()
@@ -187,7 +283,10 @@ async function handlePageAction(
   }
 
   const prefs = getPreferences()
+  const sourceUrl = wc.getURL()
   const page = await extractPageContent(wc, prefs.ai.maxInputChars)
+  if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
+    return { success: false, error: '页面已切换，请重新选择网页内容' }
   if (!page.text || page.text.length < 10) {
     return { success: false, error: '当前页面没有可提取的正文内容' }
   }
@@ -202,15 +301,20 @@ async function handlePageAction(
 
   const searchMode = getAISearchMode(prefs.ai)
   const shouldUseWebSearch = Boolean(options.enableWebSearch && supportsWebSearch(searchMode))
-  return callAI(prefs, messages, {
+  const reply = await callAI(prefs, messages, {
+    signal,
     extraBody: shouldUseWebSearch ? buildSearchTools(searchMode) : undefined,
     webSearchEnabled: shouldUseWebSearch
   })
+  if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
+    return { success: false, error: '页面已切换，请重新选择网页内容' }
+  return reply
 }
 
 async function handlePageQuestion(
   getActiveWebContents: () => WebContents | null,
-  question: string
+  question: string,
+  signal: AbortSignal
 ): Promise<AIResponse> {
   const configError = hasUsableAIConfig()
   if (configError) return configError
@@ -221,8 +325,11 @@ async function handlePageQuestion(
   }
 
   const prefs = getPreferences()
+  const sourceUrl = wc.getURL()
   const page = await extractPageContent(wc, prefs.ai.maxInputChars)
 
+  if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
+    return { success: false, error: '页面已切换，请重新选择网页内容' }
   const messages: AIMessage[] = [
     { role: 'system', content: PROMPTS.askPage },
     {
@@ -233,23 +340,50 @@ async function handlePageQuestion(
     }
   ]
 
-  return callAI(prefs, messages)
+  const reply = await callAI(prefs, messages, { signal })
+  if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
+    return { success: false, error: '页面已切换，请重新选择网页内容' }
+  return reply
 }
 
-async function handleChat(message: string): Promise<AIResponse> {
+function recentConversation(history: unknown, maxChars: number): AIMessage[] {
+  if (!Array.isArray(history)) return []
+  const turns: AIMessage[] = []
+  let remaining = Math.max(0, Math.min(maxChars, 32000))
+  for (const turn of history.slice(-12).reverse()) {
+    if (
+      !turn ||
+      (turn.role !== 'user' && turn.role !== 'assistant') ||
+      typeof turn.content !== 'string'
+    )
+      continue
+    if (!remaining) break
+    const content = turn.content.slice(0, remaining)
+    turns.unshift({ role: turn.role, content })
+    remaining -= content.length
+  }
+  return turns
+}
+
+async function handleChat(
+  message: string,
+  history: unknown,
+  signal: AbortSignal
+): Promise<AIResponse> {
   const configError = hasUsableAIConfig()
   if (configError) return configError
 
   const prefs = getPreferences()
   const messages: AIMessage[] = [
     { role: 'system', content: PROMPTS.chat },
+    ...recentConversation(history, prefs.ai.maxInputChars),
     { role: 'user', content: message }
   ]
 
-  return callAI(prefs, messages)
+  return callAI(prefs, messages, { signal })
 }
 
-async function handleBrowserDataSearch(query: string): Promise<AIResponse> {
+async function handleBrowserDataSearch(query: string, signal: AbortSignal): Promise<AIResponse> {
   const configError = hasUsableAIConfig()
   if (configError) return configError
 
@@ -269,12 +403,13 @@ async function handleBrowserDataSearch(query: string): Promise<AIResponse> {
     { role: 'user', content: `用户查询: ${query}\n\n${context}` }
   ]
 
-  return callAI(prefs, messages)
+  return callAI(prefs, messages, { signal })
 }
 
 async function handleSelectionAction(
   getActiveWebContents: () => WebContents | null,
-  systemPrompt: string
+  systemPrompt: string,
+  signal: AbortSignal
 ): Promise<AIResponse> {
   const configError = hasUsableAIConfig()
   if (configError) return configError
@@ -284,18 +419,24 @@ async function handleSelectionAction(
     return { success: false, error: '无法获取当前页面' }
   }
 
-  const selection = await extractSelection(wc)
+  const sourceUrl = wc.getURL()
+  const prefs = getPreferences()
+  const selection = await extractSelection(wc, prefs.ai.maxInputChars)
+  if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
+    return { success: false, error: '页面已切换，请重新选择网页内容' }
   if (!selection) {
     return { success: false, error: '请先在网页中选中文字' }
   }
 
-  const prefs = getPreferences()
   const messages: AIMessage[] = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: selection }
   ]
 
-  return callAI(prefs, messages)
+  const reply = await callAI(prefs, messages, { signal })
+  if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
+    return { success: false, error: '页面已切换，请重新选择网页内容' }
+  return reply
 }
 
 function getAISearchMode(aiPrefs: Preferences['ai']): AISearchMode {

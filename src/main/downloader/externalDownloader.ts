@@ -53,11 +53,17 @@ export function sendToDownloader(
   }
 
   try {
+    if (!['http:', 'https:'].includes(new URL(task.url).protocol)) {
+      return { success: false, error: '外部下载器仅支持 HTTP 或 HTTPS 地址' }
+    }
     const args = buildArgs(type, task)
     const child = spawn(config.path, args, {
       detached: true,
       stdio: 'ignore'
     })
+    // Spawn reports OS launch errors asynchronously, including invalid executables.
+    child.once('error', error => console.warn('[downloader] 下载器启动失败', error.message))
+    if (!child.pid) return { success: false, error: '外部下载器未能启动' }
     child.unref()
     return { success: true }
   } catch (error) {

@@ -1,3 +1,4 @@
+import { resolveAddressCommand } from './pages/commands/store'
 import { useState, useEffect, useRef, useCallback, useLayoutEffect } from 'react'
 import { createPortal } from 'react-dom'
 import type { AIResponse, AISelectionAction, AIStatus } from '../../shared/aiTypes'
@@ -84,11 +85,52 @@ interface HistoryItem {
   favicon?: string
 }
 interface AddressSuggestion {
-  type: 'bookmark' | 'history'
+  type: 'default' | 'bookmark' | 'history'
   title: string
   url: string
   favicon?: string
 }
+
+function getBrowserStateSignature(state: BrowserState): string {
+  return JSON.stringify({
+    activeTabId: state.activeTabId,
+    findState: state.findState,
+    tabs: state.tabs.map((tab) => ({
+      id: tab.id,
+      webContentsId: tab.webContentsId,
+      url: tab.url,
+      title: tab.title,
+      favicon: tab.favicon,
+      isLoading: tab.isLoading,
+      canGoBack: tab.canGoBack,
+      canGoForward: tab.canGoForward,
+      error: tab.error,
+      isPinned: tab.isPinned,
+      zoomFactor: tab.zoomFactor,
+      isNewTab: tab.isNewTab,
+      isAudible: tab.isAudible,
+      isMuted: tab.isMuted,
+      isIncognito: tab.isIncognito,
+      isHibernated: tab.isHibernated
+    })),
+    downloads: state.downloads.map((download) => ({
+      id: download.id,
+      filename: download.filename,
+      receivedBytes: download.receivedBytes,
+      totalBytes: download.totalBytes,
+      state: download.state,
+      savePath: download.savePath
+    })),
+    recentlyClosed: state.recentlyClosed.map((tab) => ({
+      id: tab.id,
+      url: tab.url,
+      title: tab.title,
+      favicon: tab.favicon,
+      closedAt: tab.closedAt
+    }))
+  })
+}
+
 interface ToastMessage {
   id: string
   text: string
@@ -333,9 +375,9 @@ interface PasswordFormState {
 }
 
 interface PasswordSavePrompt {
+  token: string
   url: string
   username: string
-  password: string
   existing: boolean
 }
 
@@ -392,6 +434,24 @@ type SidePanelType =
   | 'sniffer'
 
 type SuperMenuPage = SidePanelType | 'shortcuts' | 'commands' | 'extensions' | 'themes' | 'notes'
+
+const SUPER_MENU_PAGE_TITLES: Record<SuperMenuPage, string> = {
+  bookmarks: '书签',
+  history: '历史',
+  downloads: '下载',
+  settings: '设置',
+  proxy: '代理',
+  about: '关于',
+  ai: 'AI 助手',
+  scripts: '用户脚本',
+  webpanel: '网页面板',
+  sniffer: '资源嗅探',
+  shortcuts: '快捷键',
+  commands: '命令',
+  extensions: '扩展',
+  themes: '主题中心',
+  notes: '笔记'
+}
 
 const SIDE_PANEL_TYPES = new Set<SidePanelType>([
   'bookmarks',
@@ -761,6 +821,20 @@ export interface WebPanelItem {
   order: number
 }
 
+interface ToolbarExtensionInfo {
+  id: string
+  name: string
+  version: string
+  description: string
+  enabled: boolean
+  url: string
+  icons: Record<string, string>
+  hasPopup: boolean
+  hasOptions: boolean
+  popupUrl: string
+  optionsUrl: string
+}
+
 interface QuickSearchEngine {
   id: string
   name: string
@@ -932,7 +1006,7 @@ function SearchEngineDropdown({
       setOpen(false)
       setBusy(false)
     }
-  }, [busy, engines, onSelect, selectedEngine.id])
+  }, [busy, currentTheme, engines, onOpenCustomSettings, onSelect, selectedEngine.id])
 
   return (
     <div className="search-engine-dropdown">
@@ -940,7 +1014,7 @@ function SearchEngineDropdown({
         ref={triggerRef}
         type="button"
         className={`search-engine-trigger ${open ? 'is-open' : ''}`}
-        onPointerDown={(event) => {
+        onClick={(event) => {
           event.preventDefault()
           event.stopPropagation()
           handleOpenNativeMenu().catch(() => {
@@ -994,6 +1068,13 @@ function BrowserApp(): React.ReactElement {
     downloads: [],
     recentlyClosed: []
   })
+  const browserStateSignatureRef = useRef('')
+  const applyBrowserState = useCallback((state: BrowserState): void => {
+    const signature = getBrowserStateSignature(state)
+    if (browserStateSignatureRef.current === signature) return
+    browserStateSignatureRef.current = signature
+    setBrowserState(state)
+  }, [])
   const [inputUrl, setInputUrl] = useState('')
   const [activePanel, setActivePanel] = useState<SidePanelType | null>(null)
   const [settings, setSettings] = useState<BrowserSettings | null>(null)
@@ -1039,6 +1120,9 @@ function BrowserApp(): React.ReactElement {
   const [newWorkspaceIcon, setNewWorkspaceIcon] = useState('📁')
   const [newWorkspaceColor, setNewWorkspaceColor] = useState('#6366f1')
   const [toolbarActionPage, setToolbarActionPage] = useState<0 | 1>(0)
+  const [extensionsMenuOpen, setExtensionsMenuOpen] = useState(false)
+  const [toolbarExtensions, setToolbarExtensions] = useState<ToolbarExtensionInfo[]>([])
+  const [extensionsMenuLoading, setExtensionsMenuLoading] = useState(false)
   const [uiVisualMode, setUiVisualMode] = useState<UiVisualMode>(() => readUiVisualMode())
   const [currentTheme, setCurrentTheme] = useState<ThemeId>(() => {
     const saved = window.localStorage.getItem('zhi.theme.current')
@@ -1046,6 +1130,9 @@ function BrowserApp(): React.ReactElement {
   })
   const sidebarHoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const workspaceSyncingRef = useRef(false)
+  const creatingWorkspaceRef = useRef(false)
+  const extensionsButtonRef = useRef<HTMLButtonElement | null>(null)
+  const extensionsMenuRef = useRef<HTMLDivElement | null>(null)
 
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([])
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([])
@@ -1053,10 +1140,8 @@ function BrowserApp(): React.ReactElement {
   const [bookmarkQuery, setBookmarkQuery] = useState('')
   const [showFind, setShowFind] = useState(false)
   const [findText, setFindText] = useState('')
-  const [findResult, setFindResult] = useState<{
-    activeMatchOrdinal: number
-    matches: number
-  } | null>(null)
+  const findResult = browserState.findState?.tabId === browserState.activeTabId &&
+    browserState.findState.text === findText ? browserState.findState : null
   const [toast, setToast] = useState<LocalToastMessage | null>(null)
   const [dragTabId, setDragTabId] = useState<string | null>(null)
   const [dragOverTabId, setDragOverTabId] = useState<string | null>(null)
@@ -1086,7 +1171,6 @@ function BrowserApp(): React.ReactElement {
   const [passwordSavePrompt, setPasswordSavePrompt] = useState<PasswordSavePrompt | null>(null)
   const [passwordFillPrompt, setPasswordFillPrompt] = useState<PasswordFillPrompt | null>(null)
   // Built-in Downloader tasks
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [downloadTasks, setDownloadTasks] = useState<any[]>([])
 
   const addressBarWrapperRef = useRef<HTMLDivElement>(null)
@@ -1097,6 +1181,8 @@ function BrowserApp(): React.ReactElement {
   const loadingTabIdsRef = useRef<Set<string>>(new Set())
   const tabCloseTimers = useRef<Map<string, number>>(new Map())
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const previewRequestRef = useRef(0)
+  const previewAutoHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const addressBlurTimerRef = useRef<number | null>(null)
   const overlayCountRef = useRef(0)
   const themeBtnRef = useRef<HTMLButtonElement>(null)
@@ -1191,7 +1277,7 @@ function BrowserApp(): React.ReactElement {
     setActivePanelId(null)
     window.api.hidePanel()
     window.api.webPanelHide().catch(() => {})
-  }, [])
+  }, [hideOverlay])
 
   const applySettingsSnapshot = useCallback((updated: BrowserSettings): void => {
     setSettings(updated)
@@ -1207,14 +1293,6 @@ function BrowserApp(): React.ReactElement {
       .quickSearchGetEngine()
       .then((engine: string) => {
         setQuickSearchEngine(engine)
-      })
-      .catch(() => {})
-
-    // Load web panels
-    window.api
-      .webPanelGetAll()
-      .then((panels: WebPanelItem[]) => {
-        setWebPanels(panels)
       })
       .catch(() => {})
 
@@ -1269,6 +1347,26 @@ function BrowserApp(): React.ReactElement {
     }
   }, [collapseFullscreenUi, hideOverlay])
 
+  useEffect(() => {
+    if (!extensionsMenuOpen) return
+    const handlePointerDown = (event: MouseEvent): void => {
+      const target = event.target as Node | null
+      if (!target) return
+      if (extensionsButtonRef.current?.contains(target)) return
+      if (extensionsMenuRef.current?.contains(target)) return
+      setExtensionsMenuOpen(false)
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setExtensionsMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [extensionsMenuOpen])
+
   // ---------- Quick Search handlers ----------
   const handleQuickSearchEngineChange = async (engineId: string): Promise<void> => {
     if (engineId === '__custom_settings__') {
@@ -1281,8 +1379,12 @@ function BrowserApp(): React.ReactElement {
       }, 80)
       return
     }
-    setQuickSearchEngine(engineId)
-    await window.api.quickSearchSetEngine(engineId)
+    try {
+      if (!(await window.api.quickSearchSetEngine(engineId))) throw new Error()
+      setQuickSearchEngine(engineId)
+    } catch {
+      showToast('搜索引擎未保存，请检查本地存储后重试', 'error')
+    }
   }
 
   const handleQuickSearch = (): void => {
@@ -1317,6 +1419,21 @@ function BrowserApp(): React.ReactElement {
     }
   }
 
+  useEffect(() => {
+    let current = 0
+    const refresh = async (): Promise<void> => {
+      const version = ++current
+      const [panels, active] = await Promise.all([window.api.webPanelGetAll(), window.api.webPanelGetActive()])
+      if (version !== current) return
+      setWebPanels(panels)
+      setActivePanelId(active)
+      setPanelVisible(!!active)
+    }
+    void refresh().catch(console.error)
+    const unsubscribe = window.api.onWebPanelsChanged(() => { void refresh().catch(console.error) })
+    return () => { ++current; unsubscribe() }
+  }, [])
+
   // ---------- Web Panel handlers ----------
   const handlePanelToggle = async (id: string): Promise<void> => {
     const result = await window.api.webPanelToggle(id)
@@ -1330,12 +1447,12 @@ function BrowserApp(): React.ReactElement {
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       url = 'https://' + url
     }
-    const newPanel = await window.api.webPanelAdd({
-      name: newPanelName.trim(),
-      url,
-      icon: newPanelIcon
-    })
-    setWebPanels((prev) => [...prev, newPanel])
+    try {
+      await window.api.webPanelAdd({ name: newPanelName.trim(), url, icon: newPanelIcon })
+    } catch {
+      showToast('网页面板未保存，请检查网址和存储空间', 'error')
+      return
+    }
     setNewPanelName('')
     setNewPanelUrl('')
     setNewPanelIcon('🌐')
@@ -1343,7 +1460,12 @@ function BrowserApp(): React.ReactElement {
   }
 
   const handleRemovePanel = async (id: string): Promise<void> => {
-    await window.api.webPanelRemove(id)
+    try {
+      if (!await window.api.webPanelRemove(id)) throw new Error()
+    } catch {
+      showToast('网页面板未移除，请重试', 'error')
+      return
+    }
     setWebPanels((prev) => prev.filter((p) => p.id !== id))
     if (activePanelId === id) {
       setActivePanelId(null)
@@ -1354,35 +1476,48 @@ function BrowserApp(): React.ReactElement {
   // ---------- Workspace handlers ----------
   const handleToggleTabLayout = async (): Promise<void> => {
     const next = tabLayoutState === 'horizontal' ? 'vertical' : 'horizontal'
-    setTabLayoutState(next)
-    setToolbarActionPage(0)
-    await window.api.workspaceSetLayout(next)
+    try {
+      if (!(await window.api.workspaceSetLayout(next)).success) throw new Error()
+      setTabLayoutState(next)
+      setToolbarActionPage(0)
+    } catch {
+      showToast('标签布局未保存，请重试', 'error')
+    }
   }
 
   const handleSwitchWorkspace = async (id: string): Promise<void> => {
+    try {
+      if (!(await window.api.workspaceSwitch(id)).success) throw new Error()
+    } catch {
+      showToast('工作区切换失败，请重试', 'error')
+      return
+    }
     setActiveWorkspaceId(id)
-    await window.api.workspaceSwitch(id)
     const workspace = workspaces.find((item) => item.id === id)
     const targetTab = browserState.tabs.find((tab) => workspace?.tabIds.includes(tab.id))
     if (targetTab) {
       handleSwitchTab(targetTab.id)
     } else {
-      handleNewTab()
+      window.api.createTab(undefined, true)
     }
   }
 
   const handleAddWorkspace = async (): Promise<void> => {
+    if (creatingWorkspaceRef.current) return
+    creatingWorkspaceRef.current = true
     const name = newWorkspaceName.trim() || '新工作区'
-    const result = await window.api.workspaceAdd({
-      name,
-      icon: newWorkspaceIcon,
-      color: newWorkspaceColor
-    })
-    if (result.success && result.id) {
-      const fresh = await window.api.workspaceGetAll()
-      setWorkspaces(fresh as WorkspaceItem[])
-      setActiveWorkspaceId(result.id)
-      await window.api.workspaceSwitch(result.id)
+    try {
+      const result = await window.api.workspaceAdd({ name, icon: newWorkspaceIcon, color: newWorkspaceColor, activate: true })
+      if (!result.success || !result.workspace) throw new Error()
+      const workspace = result.workspace
+      setWorkspaces((prev) => [...prev.filter(ws => ws.id !== workspace.id), workspace])
+      setActiveWorkspaceId(workspace.id)
+      window.api.createTab(undefined, true)
+    } catch {
+      showToast('工作区未创建，请检查本地存储', 'error')
+      return
+    } finally {
+      creatingWorkspaceRef.current = false
     }
     setNewWorkspaceName('')
     setNewWorkspaceIcon('📁')
@@ -1394,23 +1529,26 @@ function BrowserApp(): React.ReactElement {
   const handleRemoveWorkspace = async (id: string): Promise<void> => {
     if (id === 'default') return
     if (!confirm('删除该工作区？其中的标签页设置也会移除')) return
-    const r = await window.api.workspaceRemove(id)
-    if (r.success) {
-      const fresh = await window.api.workspaceGetAll()
-      setWorkspaces(fresh as WorkspaceItem[])
+    try {
+      if (!(await window.api.workspaceRemove(id)).success) throw new Error()
+      setWorkspaces((prev) => prev.filter(ws => ws.id !== id))
       if (activeWorkspaceId === id) setActiveWorkspaceId('default')
+    } catch {
+      showToast('工作区未删除，请重试', 'error')
     }
   }
 
-  const handleSidebarMouseEnter = (): void => {
+  const handleSidebarMouseEnter = (event: { clientX: number }): void => {
     if (sidebarHoverTimerRef.current) {
       clearTimeout(sidebarHoverTimerRef.current)
       sidebarHoverTimerRef.current = null
     }
+    if (autoCollapse && sidebarCollapsed && event.clientX > 56) {
+      return
+    }
     setIsHoveringSidebar(true)
     if (autoCollapse && sidebarCollapsed) {
       setSidebarCollapsed(false)
-      window.api.workspaceSetSidebarCollapsed(false).catch(() => {})
     }
   }
 
@@ -1418,19 +1556,27 @@ function BrowserApp(): React.ReactElement {
     if (!autoCollapse) return
     if (sidebarHoverTimerRef.current) clearTimeout(sidebarHoverTimerRef.current)
     sidebarHoverTimerRef.current = setTimeout(() => {
-      setIsHoveringSidebar(false)
-      setSidebarCollapsed(true)
-      window.api.workspaceSetSidebarCollapsed(true).catch(() => {})
+      const sidebar = document.querySelector('.vertical-sidebar')
+      if (sidebar?.matches(':hover')) {
+        sidebarHoverTimerRef.current = null
+        return
+      }
+      setIsHoveringSidebar((current) => (current ? false : current))
+      setSidebarCollapsed((current) => (current ? current : true))
+      sidebarHoverTimerRef.current = null
     }, 300)
   }
 
   const handleToggleAutoCollapse = async (): Promise<void> => {
     const next = !autoCollapse
-    const nextCollapsed = next
-    setAutoCollapse(next)
-    setSidebarCollapsed(nextCollapsed)
-    await window.api.workspaceSetAutoCollapse(next)
-    await window.api.workspaceSetSidebarCollapsed(nextCollapsed)
+    try {
+      if (!(await window.api.workspaceSetAutoCollapse(next)).success) throw new Error()
+      setAutoCollapse(next)
+      if (!(await window.api.workspaceSetSidebarCollapsed(next)).success) throw new Error()
+      setSidebarCollapsed(next)
+    } catch {
+      showToast('侧栏设置未全部保存，请重试', 'error')
+    }
   }
 
   const quickSearchEngines = getQuickSearchEngines(settings)
@@ -1592,17 +1738,18 @@ function BrowserApp(): React.ReactElement {
   const handleToggleBookmark = useCallback(async () => {
     const tab = activeTabRef.current
     if (!tab || tab.isNewTab) return
-    const bms = await window.api.getBookmarks()
-    const exists = bms.some((b: BookmarkItem) => b.url === tab.url)
-    if (exists) {
-      await window.api.removeBookmark(tab.url)
-      showToast('书签已删除')
-    } else {
-      await window.api.addBookmark(tab.url, tab.title, tab.favicon)
-      showToast('已收藏')
+    try {
+      const bms = await window.api.getBookmarks()
+      const existing = bms.find(b => b.url === tab.url)
+      const result = existing
+        ? await window.api.bookmarksDelete([existing.id || existing.url])
+        : await window.api.bookmarksAdd({ url: tab.url, title: tab.title, favicon: tab.favicon })
+      if (!result.success) throw new Error()
+      setBookmarks(await window.api.getBookmarks())
+      showToast(existing ? '书签已删除' : '已收藏')
+    } catch {
+      showToast('书签未保存，请检查本地存储后重试', 'error')
     }
-    const updated = await window.api.getBookmarks()
-    setBookmarks(updated)
   }, [showToast])
 
   const handleToggleBookmarkBar = useCallback(async () => {
@@ -1611,38 +1758,82 @@ function BrowserApp(): React.ReactElement {
   }, [])
 
   const handleToggleDarkMode = useCallback(async () => {
-    const newState = await window.api.toggleDarkMode()
-    setWebDarkMode(newState)
+    try {
+      setWebDarkMode(await window.api.toggleDarkMode())
+    } catch {
+      showToast('网页暗色模式未保存，请检查本地存储后重试', 'error')
+    }
+  }, [showToast])
+
+  const modeReadVersion = useRef(0)
+  const refreshReadingModes = useCallback(async () => {
+    const version = ++modeReadVersion.current
+    const state = await window.api.readerState().catch(() => ({reader: false, available: false, translating: false}))
+    if (version !== modeReadVersion.current) return
+    setReaderActive(state.reader)
+    setReaderAvailable(state.available)
+    setIsTranslating(state.translating)
   }, [])
 
+  const translationAction = useRef(0)
   const handleToggleTranslate = useCallback(async () => {
-    const newState = !isTranslating
-    setIsTranslating(newState)
+    const tab = activeTabRef.current
+    if (!tab || tab.url.startsWith('zhi://') || tab.isNewTab || tab.error) return
+    const version = ++translationAction.current
+    const enable = !isTranslating
+    setIsTranslating(enable)
     try {
-      await window.api.translatePage(newState)
-      showToast(newState ? '沉浸式翻译已开启' : '沉浸式翻译已关闭')
+      await window.api.translatePage(enable)
+      if (version !== translationAction.current || activeTabRef.current?.id !== tab.id || activeTabRef.current?.url !== tab.url) return
+      const state = await window.api.readerState()
+      if (version !== translationAction.current) return
+      setIsTranslating(state.translating)
+      showToast(enable ? (state.translating ? '沉浸式翻译已开启' : '当前页面没有可翻译的段落') : '沉浸式翻译已关闭')
     } catch {
-      setIsTranslating(!newState)
-      showToast('翻译失败', 'error')
+      if (version === translationAction.current) {
+        await refreshReadingModes()
+        showToast('翻译失败', 'error')
+      }
     }
-  }, [isTranslating, showToast])
+  }, [isTranslating, refreshReadingModes, showToast])
 
   const handleToggleReader = useCallback(async () => {
-    if (readerActive) {
-      await window.api.readerExit()
-      setReaderActive(false)
-      return
+    const tab = activeTabRef.current
+    if (!tab || tab.url.startsWith('zhi://') || tab.isNewTab || tab.error) return
+    try {
+      if (readerActive) await window.api.readerExit()
+      else {
+        const result = await window.api.readerEnter()
+        if (!result.success && activeTabRef.current?.id === tab.id) showToast(result.error || '当前页面不适合阅读模式', 'error')
+      }
+    } finally {
+      await refreshReadingModes()
     }
+  }, [readerActive, refreshReadingModes, showToast])
 
-    const result = await window.api.readerEnter()
-    if (result.success) {
-      setReaderActive(true)
-    } else {
-      showToast(result.error || '当前页面不适合阅读模式', 'error')
-    }
-  }, [readerActive, showToast])
+  useEffect(() => window.api.onPageAction(action => {
+    const toggle = action === 'reader' ? handleToggleReader : handleToggleTranslate
+    toggle().catch(console.error)
+  }), [handleToggleReader, handleToggleTranslate])
+
+  useEffect(() => window.api.onReadingModesChanged(() => { void refreshReadingModes() }), [refreshReadingModes])
 
   const handleTabMouseEnter = useCallback((tab: TabState, event: React.MouseEvent) => {
+    const request = ++previewRequestRef.current
+    if (previewTimerRef.current) clearTimeout(previewTimerRef.current)
+    if (previewAutoHideTimerRef.current) clearTimeout(previewAutoHideTimerRef.current)
+    const schedulePreviewAutoHide = (): void => {
+      if (previewAutoHideTimerRef.current) {
+        clearTimeout(previewAutoHideTimerRef.current)
+      }
+      previewAutoHideTimerRef.current = setTimeout(() => {
+        setPreviewTabId(null)
+        setPreviewImage(null)
+        setPreviewKind('image')
+        window.api.tabPreviewHide().catch(() => {})
+      }, 500)
+    }
+
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     const x = window.screenX + rect.left + rect.width / 2
     const y = window.screenY + rect.bottom + 8
@@ -1651,27 +1842,40 @@ function BrowserApp(): React.ReactElement {
     if (tab.isNewTab || tab.url === 'zhi://newtab') {
       window.api.tabPreviewClear(tab.webContentsId).catch(() => {})
       window.api.tabPreviewShow({ x, y, kind: 'newtab' }).catch(() => {})
+      schedulePreviewAutoHide()
       return
     }
 
     previewTimerRef.current = setTimeout(async () => {
-      const image = await window.api.tabPreviewCapture(tab.webContentsId)
-      if (image) {
+      const image = await window.api.tabPreviewCapture(tab.webContentsId).catch(() => null)
+      if (request === previewRequestRef.current && image) {
         window.api.tabPreviewShow({ x, y, image, kind: 'image' }).catch(() => {})
+        schedulePreviewAutoHide()
       }
     }, 400)
   }, [])
 
-  const handleTabMouseLeave = useCallback(() => {
+  const cancelTabPreview = useCallback(() => {
+    previewRequestRef.current++
     if (previewTimerRef.current) {
       clearTimeout(previewTimerRef.current)
       previewTimerRef.current = null
     }
+    if (previewAutoHideTimerRef.current) {
+      clearTimeout(previewAutoHideTimerRef.current)
+      previewAutoHideTimerRef.current = null
+    }
+    window.api.tabPreviewHide().catch(() => {})
+  }, [])
+
+  const handleTabMouseLeave = useCallback(() => {
+    cancelTabPreview()
     setPreviewTabId(null)
     setPreviewImage(null)
     setPreviewKind('image')
-    window.api.tabPreviewHide().catch(() => {})
-  }, [])
+  }, [cancelTabPreview])
+
+  useEffect(() => cancelTabPreview, [cancelTabPreview])
 
   const handleSplitViewOpen = useCallback(
     async (url?: string) => {
@@ -1700,19 +1904,18 @@ function BrowserApp(): React.ReactElement {
 
   const handleSaveDetectedPassword = useCallback(async (): Promise<void> => {
     if (!passwordSavePrompt) return
-    await window.api.passwordAutoSave({
-      url: passwordSavePrompt.url,
-      username: passwordSavePrompt.username,
-      password: passwordSavePrompt.password,
-      title: activeTab?.title || passwordSavePrompt.url
-    })
-    setPasswordSavePrompt(null)
+    const result = await window.api.passwordAutoSave(passwordSavePrompt.token)
+    if (!result.success) {
+      showToast(result.error || '保存提示已过期，请重新提交登录表单', 'error')
+      return
+    }
+    setPasswordSavePrompt(current => current?.token === passwordSavePrompt.token ? null : current)
     showToast(passwordSavePrompt.existing ? '密码已更新' : '密码已保存')
-  }, [activeTab?.title, passwordSavePrompt, showToast])
+  }, [passwordSavePrompt, showToast])
 
   useEffect(() => {
     if (!passwordSavePrompt) return
-    const timer = window.setTimeout(() => setPasswordSavePrompt(null), 3000)
+    const timer = window.setTimeout(() => setPasswordSavePrompt(null), 30000)
     return () => window.clearTimeout(timer)
   }, [passwordSavePrompt])
 
@@ -1720,7 +1923,7 @@ function BrowserApp(): React.ReactElement {
     async (id: string): Promise<void> => {
       if (!passwordFillPrompt) return
       const result = await window.api.passwordAutoFill(id, passwordFillPrompt.webContentsId)
-      setPasswordFillPrompt(null)
+      setPasswordFillPrompt(current => current === passwordFillPrompt ? null : current)
       showToast(result.success ? '已填充密码' : '密码填充失败', result.success ? 'success' : 'error')
     },
     [passwordFillPrompt, showToast]
@@ -1729,7 +1932,7 @@ function BrowserApp(): React.ReactElement {
   // Initial load — get state synchronously on mount so tab bar appears immediately
   useEffect(() => {
     window.api.getBrowserState().then((state: BrowserState) => {
-      setBrowserState(state)
+      applyBrowserState(state)
     })
     window.api.getBookmarks().then(setBookmarks)
     window.api.getBookmarkBarVisible().then(setShowBookmarkBar)
@@ -1744,7 +1947,7 @@ function BrowserApp(): React.ReactElement {
       .splitViewGetState()
       .then((state) => setSplitViewActive(state.active))
       .catch(console.error)
-  }, [applySettingsSnapshot])
+  }, [applyBrowserState, applySettingsSnapshot])
 
   // === Built-in Downloader Init & Handlers ===
   useEffect(() => {
@@ -1758,8 +1961,7 @@ function BrowserApp(): React.ReactElement {
     }
     loadDownloadTasks()
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const unsub = window.api.onDownloadProgress((progress: any) => {
+    const unsub = window.api.onDownloadProgress((progress) => {
       setDownloadTasks((prev) =>
         prev.map((t) => (t.id === progress.id ? { ...t, ...progress } : t))
       )
@@ -1843,7 +2045,7 @@ function BrowserApp(): React.ReactElement {
 
   // Listeners
   useEffect(() => {
-    const unsub1 = window.api.onBrowserState((state: BrowserState) => setBrowserState(state))
+    const unsub1 = window.api.onBrowserState((state: BrowserState) => applyBrowserState(state))
     const unsub2 = window.api.onFocusAddressBar(() => {
       urlInputRef.current?.focus()
       urlInputRef.current?.select()
@@ -1858,7 +2060,6 @@ function BrowserApp(): React.ReactElement {
     const unsub4 = window.api.onToggleBookmark(() => {
       handleToggleBookmark()
     })
-    const unsub5 = window.api.onFindResult((result) => setFindResult(result))
     const unsub6 = window.api.onDownloadUpdate(() => openPanel('downloads'))
     const unsub7 = window.api.onToast((msg: ToastMessage) => {
       setToast(msg)
@@ -1919,7 +2120,6 @@ function BrowserApp(): React.ReactElement {
       unsub2()
       unsub3()
       unsub4()
-      unsub5()
       unsub6()
       unsub7()
       unsub8()
@@ -1943,6 +2143,7 @@ function BrowserApp(): React.ReactElement {
       unsub26()
     }
   }, [
+    applyBrowserState,
     applySettingsSnapshot,
     closePanel,
     handleToggleBookmark,
@@ -2020,11 +2221,11 @@ function BrowserApp(): React.ReactElement {
   }, [activeTab?.id, activeTab?.url])
 
   useEffect(() => {
-    Promise.resolve().then(() => setReaderActive(false))
-    window.api
-      .readerCanExtract()
-      .then(setReaderAvailable)
-      .catch(() => setReaderAvailable(false))
+    ++translationAction.current
+    void refreshReadingModes()
+  }, [activeTab?.id, activeTab?.url, activeTab?.isLoading, refreshReadingModes])
+
+  useEffect(() => {
     if (activeTab?.webContentsId) {
       window.api
         .snifferGetResourcesForTab(activeTab.webContentsId)
@@ -2054,6 +2255,10 @@ function BrowserApp(): React.ReactElement {
       (!isEditingAddress && activeTab.url !== prevActiveTabUrl) ||
       activeTab.isNewTab !== prevActiveTabIsNew)
   ) {
+    if (prevActiveTabId && activeTab.id !== prevActiveTabId) {
+      setShowFind(false)
+      setFindText('')
+    }
     setPrevActiveTabId(activeTab.id)
     setPrevActiveTabUrl(activeTab.url)
     setPrevActiveTabIsNew(activeTab.isNewTab)
@@ -2078,6 +2283,11 @@ function BrowserApp(): React.ReactElement {
 
           const seen = new Set<string>()
           const suggestions: AddressSuggestion[] = []
+          suggestions.push({
+            type: 'default',
+            title: resolveAddressCommand(query)?.label || `使用默认搜索：${query}`,
+            url: query
+          })
           const pushSuggestion = (item: BookmarkItem | HistoryItem, type: AddressSuggestion['type']): void => {
             if (!item.url || seen.has(item.url)) return
             seen.add(item.url)
@@ -2121,12 +2331,16 @@ function BrowserApp(): React.ReactElement {
     const trimmed = inputUrl.trim()
     if (!trimmed) return
     triggerAddressRipple()
-    window.api.loadUrl(activeTab.id, trimmed)
+    window.api.loadUrl(activeTab.id, resolveAddressCommand(trimmed)?.url ?? trimmed)
     setIsEditingAddress(false)
     urlInputRef.current?.blur()
   }
 
   function handleAddressSuggestionNavigate(suggestion: AddressSuggestion): void {
+    if (suggestion.type === 'default') {
+      handleNavigate()
+      return
+    }
     if (!activeTab) return
     triggerAddressRipple()
     setInputUrl(suggestion.url)
@@ -2137,6 +2351,7 @@ function BrowserApp(): React.ReactElement {
   }
 
   function handleUrlKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
     if (e.key === 'ArrowDown' && addressSuggestions.length > 0) {
       e.preventDefault()
       setSelectedAddressSuggestionIndex((idx) => (idx + 1) % addressSuggestions.length)
@@ -2181,6 +2396,41 @@ function BrowserApp(): React.ReactElement {
 
   const handleNewIncognitoTab = useCallback((): void => {
     window.api.incognitoNewTab().catch(() => showToast('无痕标签页创建失败', 'error'))
+  }, [showToast])
+
+  const refreshToolbarExtensions = useCallback(async (): Promise<void> => {
+    setExtensionsMenuLoading(true)
+    try {
+      const list = await window.api.extensionsGetAll()
+      setToolbarExtensions(list as ToolbarExtensionInfo[])
+    } catch {
+      showToast('扩展列表加载失败', 'error')
+    } finally {
+      setExtensionsMenuLoading(false)
+    }
+  }, [showToast])
+
+  const handleOpenExtensionsMenu = useCallback((): void => {
+    setExtensionsMenuOpen((open) => {
+      const next = !open
+      if (next) refreshToolbarExtensions().catch(() => undefined)
+      return next
+    })
+  }, [refreshToolbarExtensions])
+
+  const handleOpenExtensionsManager = useCallback((): void => {
+    setExtensionsMenuOpen(false)
+    if (activeTab) window.api.loadUrl(activeTab.id, 'zhi://extensions')
+    else window.api.createTab('zhi://extensions')
+  }, [activeTab])
+
+  const handleOpenExtensionUrl = useCallback((url: string, fallback: string): void => {
+    if (!url) {
+      showToast(fallback, 'error')
+      return
+    }
+    setExtensionsMenuOpen(false)
+    window.api.openUrl(url, true)
   }, [showToast])
 
   function handleCloseTab(tabId: string, e?: React.MouseEvent): void {
@@ -2274,14 +2524,14 @@ function BrowserApp(): React.ReactElement {
   }
 
   async function handleAdBlockQuickToggle(): Promise<void> {
-    const nextEnabled = !(adBlockState?.enabled ?? false)
-    const nextState = await window.api.setAdBlockEnabled(nextEnabled)
-    if (nextState) {
+    try {
+      const nextState = await window.api.toggleAdBlock()
       setAdBlockState(nextState)
       setSettings((current) => (current ? { ...current, adblock: nextState } : current))
+      showToast(nextState.enabled ? '已启用 AdBlock Zhi' : '已关闭 AdBlock Zhi')
+    } catch {
+      showToast('广告拦截设置未保存，请检查本地存储后重试', 'error')
     }
-    window.api.getCurrentSiteForAdBlock().then(setCurrentAdBlockSite).catch(console.error)
-    showToast(nextEnabled ? '已启用 AdBlock Zhi' : '已关闭 AdBlock Zhi')
   }
 
   function handleOpenBookmark(url: string): void {
@@ -2296,36 +2546,42 @@ function BrowserApp(): React.ReactElement {
     closePanel()
   }
 
-  async function handleDeleteBookmark(url: string, e: React.MouseEvent): Promise<void> {
+  async function handleDeleteBookmark(id: string, e: React.MouseEvent): Promise<void> {
     e.stopPropagation()
-    await window.api.removeBookmark(url)
+    if (!(await window.api.bookmarksDelete([id])).success) {
+      showToast('书签未删除，请检查本地存储后重试', 'error')
+      return
+    }
     const updated = await window.api.getBookmarks()
     setBookmarks(updated)
   }
 
   async function handleClearHistory(): Promise<void> {
-    await window.api.clearHistory()
+    if (!(await window.api.clearHistory()).success) {
+      showToast('历史记录未清除，请检查本地存储后重试', 'error')
+      return
+    }
     setHistoryItems([])
   }
 
   function handleFindKeyDown(e: React.KeyboardEvent<HTMLInputElement>): void {
     if (e.key === 'Enter') {
       if (!activeTab) return
-      if (e.shiftKey) window.api.findNext(activeTab.id, false)
-      else if (findText) window.api.findStart(activeTab.id, findText)
+      if (findText) window.api.findNext(activeTab.id, !e.shiftKey)
     } else if (e.key === 'Escape') handleCloseFind()
   }
 
   function handleFindChange(text: string): void {
     setFindText(text)
-    if (activeTab && text) window.api.findStart(activeTab.id, text)
+    if (!activeTab) return
+    if (text) window.api.findStart(activeTab.id, text)
+    else window.api.findStop(activeTab.id, 'clearSelection')
   }
 
   function handleCloseFind(): void {
     if (activeTab) window.api.findStop(activeTab.id, 'clearSelection')
     setShowFind(false)
     setFindText('')
-    setFindResult(null)
   }
 
   const isCurrentBookmarked = bookmarks.some((b) => activeTab && b.url === activeTab.url)
@@ -2745,6 +3001,117 @@ function BrowserApp(): React.ReactElement {
               ◐
             </button>
             <button
+              ref={themeBtnRef}
+              className="menu-button tabbar-aux-btn theme-btn"
+              onClick={() => handleOpenThemeMenu().catch(console.error)}
+              title="主题菜单"
+              aria-label="主题菜单"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 3a9 9 0 1 0 0 18h.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4 9 9 0 0 0-8-5z" />
+                <circle cx="7.5" cy="10.5" r="1" />
+                <circle cx="10.5" cy="7.5" r="1" />
+                <circle cx="14.5" cy="7.5" r="1" />
+              </svg>
+            </button>
+            <div className="extensions-toolbar-wrap">
+              <button
+                ref={extensionsButtonRef}
+                className={`menu-button tabbar-aux-btn extensions-manage-btn ${extensionsMenuOpen ? 'active' : ''}`}
+                onClick={handleOpenExtensionsMenu}
+                title="扩展"
+                aria-label="扩展"
+                aria-haspopup="menu"
+                aria-expanded={extensionsMenuOpen}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.9"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M14.3 2.8a2.1 2.1 0 0 0-2.1 2.1v1.4h-2.8V4.9a2.1 2.1 0 0 0-4.2 0v2.8H3.8a2.1 2.1 0 1 0 0 4.2h1.4v2.8H3.8a2.1 2.1 0 1 0 0 4.2h2.8v1.4a2.1 2.1 0 1 0 4.2 0v-1.4h2.8v1.4a2.1 2.1 0 1 0 4.2 0v-2.8h1.4a2.1 2.1 0 1 0 0-4.2h-1.4v-2.8h1.4a2.1 2.1 0 1 0 0-4.2h-2.8V4.9a2.1 2.1 0 0 0-2.1-2.1z" />
+                </svg>
+              </button>
+              {extensionsMenuOpen && (
+                <div ref={extensionsMenuRef} className="extensions-toolbar-menu" role="menu">
+                  <div className="extensions-toolbar-menu-head">
+                    <strong>扩展</strong>
+                    <span>{toolbarExtensions.length} 个已安装</span>
+                  </div>
+                  <div className="extensions-toolbar-list">
+                    {extensionsMenuLoading && <div className="extensions-toolbar-empty">正在加载扩展...</div>}
+                    {!extensionsMenuLoading && toolbarExtensions.length === 0 && (
+                      <div className="extensions-toolbar-empty">暂无已安装扩展</div>
+                    )}
+                    {!extensionsMenuLoading &&
+                      toolbarExtensions.map((extension) => {
+                        const iconPath =
+                          extension.icons['128'] ||
+                          extension.icons['48'] ||
+                          extension.icons['32'] ||
+                          extension.icons['16'] ||
+                          ''
+                        return (
+                          <div
+                            key={extension.id}
+                            className={`extensions-toolbar-item ${!extension.enabled ? 'is-disabled' : ''}`}
+                          >
+                            <div className="extensions-toolbar-icon">
+                              {iconPath ? (
+                                <img
+                                  src={`${extension.url}${iconPath}`}
+                                  alt=""
+                                  onError={(event) => (event.currentTarget.style.display = 'none')}
+                                />
+                              ) : (
+                                <span>{extension.name.slice(0, 1).toUpperCase()}</span>
+                              )}
+                            </div>
+                            <div className="extensions-toolbar-main">
+                              <strong>{extension.name}</strong>
+                              <span>{extension.enabled ? extension.description || `v${extension.version}` : '已停用'}</span>
+                            </div>
+                            <div className="extensions-toolbar-actions">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenExtensionUrl(extension.optionsUrl, '这个扩展没有设置页面')}
+                                disabled={!extension.enabled || !extension.optionsUrl}
+                              >
+                                设置
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenExtensionUrl(extension.popupUrl, '这个扩展没有弹窗页面')}
+                                disabled={!extension.enabled || !extension.popupUrl}
+                              >
+                                打开
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })}
+                  </div>
+                  <button className="extensions-toolbar-manage" type="button" onClick={handleOpenExtensionsManager}>
+                    管理扩展
+                  </button>
+                </div>
+              )}
+            </div>
+            <button
               className={`menu-button tabbar-aux-btn ui-visual-mode-btn ui-visual-mode-btn-${uiVisualMode}`}
               onClick={handleToggleUiVisualMode}
               title={uiVisualMode === 'lumen' ? '当前：炫。点击切换到雅' : '当前：雅。点击切换到炫'}
@@ -2753,31 +3120,6 @@ function BrowserApp(): React.ReactElement {
             >
               {uiVisualMode === 'lumen' ? '炫' : '雅'}
             </button>
-            <div className="theme-switcher-wrapper">
-              <button
-                ref={themeBtnRef}
-                className="menu-button tabbar-aux-btn theme-btn"
-                onClick={() => handleOpenThemeMenu().catch(console.error)}
-                title="主题"
-                aria-label="主题"
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M12 3a9 9 0 1 0 0 18h.5a2.5 2.5 0 0 0 0-5H12a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4 9 9 0 0 0-8-5z" />
-                  <circle cx="7.5" cy="10.5" r="1" />
-                  <circle cx="10.5" cy="7.5" r="1" />
-                  <circle cx="14.5" cy="7.5" r="1" />
-                </svg>
-              </button>
-            </div>
             {settings?.toolbar.settingsButton !== false && (
               <button
                 className={`menu-button tabbar-settings-btn tabbar-aux-btn ${activePanel === 'settings' ? 'active' : ''}`}
@@ -2968,7 +3310,13 @@ function BrowserApp(): React.ReactElement {
                         {suggestion.favicon ? (
                           <img src={suggestion.favicon} alt="" />
                         ) : (
-                          <span>{suggestion.type === 'bookmark' ? '★' : '↺'}</span>
+                          <span>
+                            {suggestion.type === 'default'
+                              ? '⌕'
+                              : suggestion.type === 'bookmark'
+                                ? '★'
+                                : '↺'}
+                          </span>
                         )}
                       </span>
                       <span className="address-suggestion-main">
@@ -2976,7 +3324,11 @@ function BrowserApp(): React.ReactElement {
                         <span className="address-suggestion-url">{suggestion.url}</span>
                       </span>
                       <span className="address-suggestion-source">
-                        {suggestion.type === 'bookmark' ? '书签' : '历史'}
+                        {suggestion.type === 'default'
+                          ? '默认'
+                          : suggestion.type === 'bookmark'
+                            ? '书签'
+                            : '历史'}
                       </span>
                     </button>
                   ))}
@@ -3034,6 +3386,7 @@ function BrowserApp(): React.ReactElement {
                 <button
                   className={`action-btn toolbar-page-primary ${isTranslating ? 'active' : ''}`}
                   onClick={() => handleToggleTranslate().catch(console.error)}
+                  disabled={!activeTab || activeTab.isNewTab || (activeTab.url.startsWith('zhi://') || Boolean(activeTab.error))}
                   title="沉浸式翻译"
                   aria-pressed={isTranslating}
                 >
@@ -3350,7 +3703,7 @@ function BrowserApp(): React.ReactElement {
               )}
               {filteredBookmarks.map((b) => (
                 <div
-                  key={b.url}
+                  key={b.id || b.url}
                   className="panel-item"
                   onMouseMove={handlePanelSpotlightMove}
                   onClick={() => handleOpenBookmark(b.url)}
@@ -3369,7 +3722,7 @@ function BrowserApp(): React.ReactElement {
                   <span className="panel-item-url">{b.url}</span>
                   <button
                     className="panel-item-delete"
-                    onClick={(e) => handleDeleteBookmark(b.url, e)}
+                    onClick={(e) => handleDeleteBookmark(b.id || b.url, e)}
                   >
                     ✕
                   </button>
@@ -3737,7 +4090,7 @@ function BrowserApp(): React.ReactElement {
             <div className="password-prompt password-save-prompt">
               <div className="password-prompt-main">
                 <strong>{passwordSavePrompt.existing ? '更新密码？' : '保存密码？'}</strong>
-                <span>{passwordSavePrompt.username || '未填写用户名'}</span>
+                <span title={passwordSavePrompt.url}>{passwordSavePrompt.url} · {passwordSavePrompt.username || '未填写用户名'}</span>
               </div>
               <div className="password-prompt-actions">
                 <button onClick={() => setPasswordSavePrompt(null)}>忽略</button>
@@ -3757,7 +4110,7 @@ function BrowserApp(): React.ReactElement {
             <div className="password-prompt password-fill-prompt">
               <div className="password-prompt-main">
                 <strong>填充密码</strong>
-                <span>{passwordFillPrompt.entries[0]?.username || passwordFillPrompt.url}</span>
+                <span title={passwordFillPrompt.url}>{passwordFillPrompt.url} · {passwordFillPrompt.entries[0]?.username || '未填写用户名'}</span>
               </div>
               <div className="password-prompt-actions">
                 <button onClick={() => setPasswordFillPrompt(null)}>关闭</button>
@@ -3902,6 +4255,8 @@ function App_PanelOnly({
   const [aboutInfo, setAboutInfo] = useState<AboutInfo | null>(null)
   const [toast, setToast] = useState<LocalToastMessage | null>(null)
   const [aiMessages, setAiMessages] = useState<AIChatMessage[]>([])
+  const activeAIRequest = useRef<symbol | null>(null)
+  const completedAITurns = useRef<AIChatMessage[]>([])
   const [aiInput, setAiInput] = useState('')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
@@ -3913,9 +4268,8 @@ function App_PanelOnly({
   const [scriptInstallUrl, setScriptInstallUrl] = useState('')
   const [sniffedResources, setSniffedResources] = useState<SniffedResource[]>([])
   const [webPanelVisible, setWebPanelVisible] = useState(false)
-  const [savedWebPanels, setSavedWebPanels] = useState<
-    Array<{ url: string; title: string; pinned: boolean }>
-  >([])
+  const [savedWebPanels, setSavedWebPanels] = useState<WebPanelItem[]>([])
+  const webPanelOpening = useRef(false)
   const [webPanelInput, setWebPanelInput] = useState('')
   const [detectedDownloaders, setDetectedDownloaders] = useState<Record<string, string | null>>({})
   const [passwordItems, setPasswordItems] = useState<PasswordListItem[]>([])
@@ -3939,11 +4293,27 @@ function App_PanelOnly({
   const [proxyLogs, setProxyLogs] = useState<string[]>([])
   const [toolbarSectionCollapsed, setToolbarSectionCollapsed] = useState(true)
   const [uiFontSectionCollapsed, setUiFontSectionCollapsed] = useState(true)
-  const [hibernationPrefs, setHibernationPrefs] = useState<{
-    enabled: boolean
-    timeoutMinutes: number
-    whitelist: string[]
-  }>({ enabled: false, timeoutMinutes: 30, whitelist: [] })
+  const proxyGroupRef = useRef('')
+  const proxyRequestVersion = useRef(0)
+  const loadProxyNodes = useCallback(async (group: string): Promise<void> => {
+    const version = ++proxyRequestVersion.current
+    proxyGroupRef.current = group
+    setSelectedProxyGroup(group)
+    setProxyNodes([])
+    setProxyDelayMap({})
+    const nodes = group ? await window.api.proxyGetNodes(group) : []
+    if (version === proxyRequestVersion.current) setProxyNodes(nodes)
+  }, [])
+  const loadProxyState = useCallback(async (): Promise<void> => {
+    const version = ++proxyRequestVersion.current
+    const [status, groups] = await Promise.all([window.api.proxyStatus(), window.api.proxyGetGroups()])
+    if (version !== proxyRequestVersion.current) return
+    setProxyStatus(status)
+    setProxyGroups(groups)
+    const nextGroup = groups.find(group => group.name === proxyGroupRef.current)?.name || groups[0]?.name || ''
+    await loadProxyNodes(nextGroup)
+  }, [loadProxyNodes])
+
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const passwordRevealTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const aiMessageListRef = useRef<HTMLDivElement | null>(null)
@@ -3954,6 +4324,11 @@ function App_PanelOnly({
     if (toastTimer.current) clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(null), duration)
   }, [])
+
+  useEffect(() => {
+    if (!isAllMenu) return
+    window.api.setAllMenuSectionTitle(SUPER_MENU_PAGE_TITLES[panelType] || '')
+  }, [isAllMenu, panelType])
 
   const requestConfirm = useCallback(
     (
@@ -4010,26 +4385,37 @@ function App_PanelOnly({
 
   const runAIAction = useCallback(
     async (userLabel: string, request: () => Promise<AIResponse | null>): Promise<void> => {
-      if (aiLoading) return
+      if (activeAIRequest.current) return
+      const ticket = Symbol()
+      activeAIRequest.current = ticket
       setAiLoading(true)
       setAiError(null)
       setAiMessages((current) => [...current, { role: 'user', content: userLabel }])
 
       try {
         const result = await request()
+        if (activeAIRequest.current !== ticket) return
         const text = result?.text
         if (result?.success && text) {
+          completedAITurns.current = [
+            ...completedAITurns.current.slice(-10),
+            { role: 'user', content: userLabel },
+            { role: 'assistant', content: text }
+          ]
           setAiMessages((current) => [...current, { role: 'assistant', content: text }])
         } else {
           setAiError(result?.error || '请求失败')
         }
       } catch {
-        setAiError('请求异常')
+        if (activeAIRequest.current === ticket) setAiError('请求异常')
       } finally {
-        setAiLoading(false)
+        if (activeAIRequest.current === ticket) {
+          activeAIRequest.current = null
+          setAiLoading(false)
+        }
       }
     },
-    [aiLoading]
+    []
   )
 
   const handleAISummarizePage = useCallback(async (): Promise<void> => {
@@ -4074,7 +4460,7 @@ function App_PanelOnly({
     if (!message || aiLoading || !aiStatus?.enabled || !aiStatus?.configured) return
     setAiInput('')
     await runAIAction(message, () =>
-      aiSearchMode ? window.api.aiSearchLibrary(message) : window.api.chatWithAI(message)
+      aiSearchMode ? window.api.aiSearchLibrary(message) : window.api.chatWithAI(message, completedAITurns.current)
     )
   }, [aiInput, aiLoading, aiSearchMode, aiStatus?.configured, aiStatus?.enabled, runAIAction])
 
@@ -4083,10 +4469,28 @@ function App_PanelOnly({
     setAiError(null)
   }, [])
 
+  const cancelPendingAI = useCallback((): void => {
+    if (!activeAIRequest.current) return
+    activeAIRequest.current = null
+    window.api.cancelAIRequest().catch(console.error)
+  }, [])
+  useEffect(() => cancelPendingAI, [cancelPendingAI])
   const handleClearAIMessages = useCallback((): void => {
+    cancelPendingAI()
+    completedAITurns.current = []
+    setAiLoading(false)
     setAiMessages([])
     setAiError(null)
-  }, [])
+  }, [cancelPendingAI])
+
+  const providerUrl = settings?.ai.baseUrl
+  const previousProviderUrl = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (providerUrl !== undefined && previousProviderUrl.current !== undefined && providerUrl !== previousProviderUrl.current) {
+      handleClearAIMessages()
+    }
+    previousProviderUrl.current = providerUrl
+  }, [providerUrl, handleClearAIMessages])
 
   const handleCopyAIMessage = useCallback(
     async (content: string): Promise<void> => {
@@ -4167,9 +4571,17 @@ function App_PanelOnly({
         '将清空浏览历史和下载记录。书签和设置不受影响。',
         '清除',
         async () => {
-          await window.api.clearHistory()
-          await window.api.clearDownloads()
+          if (!(await window.api.clearHistory()).success) {
+            showToast('历史记录未清除，请检查本地存储后重试', 'error')
+            return
+          }
           setHistoryItems([])
+          try {
+            await window.api.clearDownloads()
+          } catch {
+            showToast('历史已清除，下载记录未清除，请重试', 'error')
+            return
+          }
           const downloads = await window.api.getDownloads()
           setBrowserState((current) => ({ ...current, downloads }))
           showToast('已清除')
@@ -4189,7 +4601,6 @@ function App_PanelOnly({
     window.api.getDarkMode().then(setWebDarkMode)
     window.api.getAdBlockState().then(setAdBlockState).catch(console.error)
     window.api.getCurrentSiteForAdBlock().then(setCurrentAdBlockSite).catch(console.error)
-    window.api.hibernationGetPrefs().then(setHibernationPrefs).catch(console.error)
 
     const unsubAdBlock = window.api.onAdBlockStateChanged((state) => {
       setAdBlockState(state)
@@ -4303,6 +4714,7 @@ function App_PanelOnly({
     }
   }, [
     panelType,
+    loadProxyState,
     refreshAIContext,
     settings?.ai.enabled,
     settings?.ai.baseUrl,
@@ -4402,10 +4814,13 @@ function App_PanelOnly({
       .catch(console.error)
   }
 
-  function handleDeleteBookmark(url: string, e: React.MouseEvent): void {
+  function handleDeleteBookmark(id: string, e: React.MouseEvent): void {
     e.stopPropagation()
     requestConfirm('删除这条书签？', '删了就没了，不会进回收站。', '确认删除', async () => {
-      await window.api.removeBookmark(url)
+      if (!(await window.api.bookmarksDelete([id])).success) {
+        showToast('书签未删除，请检查本地存储后重试', 'error')
+        return
+      }
       await loadBookmarkManager()
       showToast('书签已删除')
     })
@@ -4437,7 +4852,7 @@ function App_PanelOnly({
       folder: editingBookmark.folder || '未分类'
     })
     if (!result.success) {
-      setBookmarkEditError('保存失败，请检查地址。')
+      setBookmarkEditError(result.error || '保存失败，请检查地址。')
       return
     }
     await loadBookmarkManager()
@@ -4448,9 +4863,12 @@ function App_PanelOnly({
 
   function handleClearBookmarks(): void {
     requestConfirm('清空所有书签？', '全部删掉，一条不留。想好了？', '确认删除', async () => {
-      await window.api.clearBookmarks()
+      if (!(await window.api.clearBookmarks()).success) {
+        showToast('书签未清空，请检查本地存储后重试', 'error')
+        return
+      }
       await loadBookmarkManager()
-      showToast('已处理')
+      showToast('书签已清空')
     })
   }
 
@@ -4461,15 +4879,22 @@ function App_PanelOnly({
   }
 
   async function handleToggleDarkMode(): Promise<void> {
-    const newState = await window.api.toggleDarkMode()
-    setWebDarkMode(newState)
-    showToast(newState ? '网页暗色模式已开启' : '网页暗色模式已关闭')
+    try {
+      const newState = await window.api.toggleDarkMode()
+      setWebDarkMode(newState)
+      showToast(newState ? '网页暗色模式已开启' : '网页暗色模式已关闭')
+    } catch {
+      showToast('网页暗色模式未保存，请检查本地存储后重试', 'error')
+    }
   }
 
   function handleRemoveHistoryEntry(item: HistoryItem, e: React.MouseEvent): void {
     e.stopPropagation()
-    requestConfirm('删除这条记录？', '只删这一条，其他不动。', '清空', async () => {
-      await window.api.removeHistoryEntry(item.id || item.url)
+    requestConfirm('删除这条记录？', '只删这一条，其他不动。', '删除', async () => {
+      if (!(await window.api.removeHistoryEntry(item.id || item.url)).success) {
+        showToast('删除失败，历史记录仍保留', 'error')
+        return
+      }
       const updated = await window.api.getHistory(200)
       setHistoryItems(updated)
       setSelectedHistoryIds((current) => {
@@ -4487,7 +4912,10 @@ function App_PanelOnly({
       '确认清空历史记录？清完就真没了，别回头问我刚才看过啥。',
       '清空',
       async () => {
-        await window.api.clearHistory()
+        if (!(await window.api.clearHistory()).success) {
+          showToast('历史记录未清除，请检查本地存储后重试', 'error')
+          return
+        }
         setHistoryItems([])
         setSelectedHistoryIds(new Set())
         showToast('历史已清空')
@@ -4547,16 +4975,7 @@ function App_PanelOnly({
         setProxySubscriptionInput(updated.proxy.subscriptionUrl)
         showToast('已保存')
       })
-      .catch(console.error)
-  }
-
-  async function handleHibernationPrefsUpdate(
-    patch: Partial<{ enabled: boolean; timeoutMinutes: number; whitelist: string[] }>
-  ): Promise<void> {
-    const next = { ...hibernationPrefs, ...patch }
-    setHibernationPrefs(next)
-    await window.api.hibernationSetPrefs(next)
-    handleUpdateSettings({ hibernation: next })
+      .catch(() => showToast('设置未保存，请检查本地存储后重试', 'error'))
   }
 
   async function loadBookmarkManager(): Promise<void> {
@@ -4691,33 +5110,6 @@ function App_PanelOnly({
     return 'delay-slow'
   }
 
-  async function loadProxyState(): Promise<void> {
-    const [status, groups] = await Promise.all([
-      window.api.proxyStatus(),
-      window.api.proxyGetGroups()
-    ])
-    setProxyStatus(status)
-    setProxyGroups(groups)
-    const nextGroup = selectedProxyGroup || groups[0]?.name || ''
-    setSelectedProxyGroup(nextGroup)
-    if (nextGroup) {
-      const nodes = await window.api.proxyGetNodes(nextGroup)
-      setProxyNodes(nodes)
-    } else {
-      setProxyNodes([])
-    }
-  }
-
-  async function loadProxyNodes(group: string): Promise<void> {
-    setSelectedProxyGroup(group)
-    if (!group) {
-      setProxyNodes([])
-      return
-    }
-    const nodes = await window.api.proxyGetNodes(group)
-    setProxyNodes(nodes)
-  }
-
   async function handleProxyToggle(enabled: boolean): Promise<void> {
     const result = await window.api.proxyToggle(enabled)
     if (result.success) {
@@ -4756,8 +5148,9 @@ function App_PanelOnly({
   async function handleProxyTestAll(): Promise<void> {
     if (!selectedProxyGroup) return
     const result = await window.api.proxyTestAllDelay(selectedProxyGroup)
-    setProxyDelayMap(result)
+    if (proxyGroupRef.current !== selectedProxyGroup) return
     await loadProxyNodes(selectedProxyGroup)
+    if (proxyGroupRef.current === selectedProxyGroup) setProxyDelayMap(result)
   }
 
   async function handleProxySwitch(node: string): Promise<void> {
@@ -4839,23 +5232,34 @@ function App_PanelOnly({
   }
 
   async function loadSavedWebPanels(): Promise<void> {
-    try {
-      const panels = await window.api.webPanelGetAll()
-      const visible = await window.api.webPanelIsVisible()
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      setSavedWebPanels(panels.map((p: any) => ({ url: p.url, title: p.name, pinned: true })))
-      setWebPanelVisible(visible)
-    } catch {
-      /* ignore */
-    }
+    const [panels, visible] = await Promise.all([window.api.webPanelGetAll(), window.api.webPanelIsVisible()])
+    setSavedWebPanels(panels)
+    setWebPanelVisible(visible)
   }
 
-  async function handleOpenWebPanel(url: string): Promise<void> {
-    const result = await window.api.webPanelToggle(url)
-    if (result.visible) {
-      setWebPanelVisible(true)
+  useEffect(() => {
+    if (panelType !== 'webpanel') return
+    return window.api.onWebPanelsChanged(() => { void loadSavedWebPanels().catch(console.error) })
+  }, [panelType])
+
+  async function handleOpenWebPanel(input: string, savedId?: string): Promise<void> {
+    if (webPanelOpening.current) return
+    webPanelOpening.current = true
+    try {
+      const url = new URL(input)
+      if (!['http:', 'https:'].includes(url.protocol)) throw new Error()
+      const panels = await window.api.webPanelGetAll()
+      let panel = savedId ? panels.find(p => p.id === savedId) : panels.find(p => p.url === input || p.url === url.href)
+      if (savedId && !panel) throw new Error('面板已移除')
+      if (!panel) panel = await window.api.webPanelAdd({url: url.href, name: url.host, icon: '🌐'})
+      const result = await window.api.webPanelToggle(panel.id)
       await loadSavedWebPanels()
-      showToast('网页面板已打开')
+      setWebPanelInput('')
+      showToast(result.visible ? '网页面板已打开' : '网页面板已关闭')
+    } catch {
+      showToast('网页面板未打开，请检查网址和存储空间', 'error')
+    } finally {
+      webPanelOpening.current = false
     }
   }
 
@@ -4866,27 +5270,17 @@ function App_PanelOnly({
   }
 
   async function handleAddWebPanel(): Promise<void> {
-    if (!webPanelInput.trim()) return
-    let url = webPanelInput.trim()
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      url = `https://${url}`
-    }
-    await handleOpenWebPanel(url)
-    setWebPanelInput('')
+    const value = webPanelInput.trim()
+    if (value) await handleOpenWebPanel(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : 'https://' + value)
   }
 
-  async function handleRemoveWebPanel(url: string): Promise<void> {
+  async function handleRemoveWebPanel(id: string): Promise<void> {
     try {
-      const panels = await window.api.webPanelGetAll()
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const panel = panels.find((p: any) => p.url === url)
-      if (panel) {
-        await window.api.webPanelRemove(panel.id)
-      }
+      if (!await window.api.webPanelRemove(id)) throw new Error()
       await loadSavedWebPanels()
       showToast('已移除')
     } catch {
-      /* ignore */
+      showToast('网页面板未移除，请重试', 'error')
     }
   }
 
@@ -4929,9 +5323,13 @@ function App_PanelOnly({
       '所有设置项会回到初始值。书签、历史、下载记录不受影响。',
       '恢复',
       async () => {
-        const updated = await window.api.resetSettings()
-        setSettings(updated)
-        showToast('已恢复默认设置')
+        try {
+          const updated = await window.api.resetSettings()
+          setSettings(updated)
+          showToast('已恢复默认设置')
+        } catch {
+          showToast('设置未重置，请检查本地存储后重试', 'error')
+        }
       },
       '算了'
     )
@@ -4960,6 +5358,10 @@ function App_PanelOnly({
     setAdBlockState(state)
     setSettings((current) => (current ? { ...current, adblock: state } : current))
     showToast(enabled ? '已启用 AdBlock Zhi' : '已关闭 AdBlock Zhi')
+  }
+
+  function showAdBlockSaveError(): void {
+    showToast('广告拦截设置未保存，请检查本地存储后重试', 'error')
   }
 
   async function handleAdBlockWhitelistToggle(): Promise<void> {
@@ -5248,7 +5650,7 @@ function App_PanelOnly({
                     </button>
                     <button onClick={(e) => handleEditBookmark(b, e)}>编辑</button>
                     <button onClick={(e) => handleCopyUrl(b.url, e)}>复制</button>
-                    <button onClick={(e) => handleDeleteBookmark(b.url, e)}>删除</button>
+                    <button onClick={(e) => handleDeleteBookmark(b.id || b.url, e)}>删除</button>
                   </div>
                 </div>
               ))}
@@ -5510,7 +5912,7 @@ function App_PanelOnly({
 
         {panelType === 'themes' && (
           <div className="all-embedded-page">
-            <ThemesPage />
+            <ThemesPage embedded />
           </div>
         )}
 
@@ -5676,7 +6078,7 @@ function App_PanelOnly({
                   value={webPanelInput}
                   onChange={(e) => setWebPanelInput(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleAddWebPanel().catch(console.error)
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) handleAddWebPanel().catch(console.error)
                   }}
                 />
                 <button
@@ -5729,16 +6131,16 @@ function App_PanelOnly({
                 <div className="webpanel-saved">
                   <div className="webpanel-saved-title">已保存</div>
                   {savedWebPanels.map((panel) => (
-                    <div key={panel.url} className="webpanel-saved-item">
+                    <div key={panel.id} className="webpanel-saved-item">
                       <button
                         className="webpanel-saved-open"
-                        onClick={() => handleOpenWebPanel(panel.url).catch(console.error)}
+                        onClick={() => handleOpenWebPanel(panel.url, panel.id).catch(console.error)}
                       >
-                        {panel.title || panel.url}
+                        {panel.name || panel.url}
                       </button>
                       <button
                         className="webpanel-saved-remove"
-                        onClick={() => handleRemoveWebPanel(panel.url).catch(console.error)}
+                        onClick={() => handleRemoveWebPanel(panel.id).catch(console.error)}
                       >
                         ✕
                       </button>
@@ -6003,9 +6405,17 @@ function App_PanelOnly({
                               '将清空浏览历史和下载记录。书签和设置不受影响。',
                               '清除',
                               async () => {
-                                await window.api.clearHistory()
-                                await window.api.clearDownloads()
+                                if (!(await window.api.clearHistory()).success) {
+                                  showToast('历史记录未清除，请检查本地存储后重试', 'error')
+                                  return
+                                }
                                 setHistoryItems([])
+                                try {
+                                  await window.api.clearDownloads()
+                                } catch {
+                                  showToast('历史已清除，下载记录未清除，请重试', 'error')
+                                  return
+                                }
                                 const freshState = await window.api.getBrowserState()
                                 setBrowserState(freshState)
                                 showToast('已清除')
@@ -6477,12 +6887,8 @@ function App_PanelOnly({
                     </div>
                     <input
                       type="checkbox"
-                      checked={hibernationPrefs.enabled}
-                      onChange={(e) =>
-                        handleHibernationPrefsUpdate({ enabled: e.target.checked }).catch(
-                          console.error
-                        )
-                      }
+                      checked={settings.hibernation.enabled}
+                      onChange={(e) => handleUpdateSettings({ hibernation: { enabled: e.target.checked } })}
                     />
                   </label>
                   <div className="settings-row">
@@ -6494,11 +6900,11 @@ function App_PanelOnly({
                       type="number"
                       min={1}
                       max={1440}
-                      value={hibernationPrefs.timeoutMinutes}
+                      value={settings.hibernation.timeoutMinutes}
                       onChange={(e) =>
-                        handleHibernationPrefsUpdate({
+                        handleUpdateSettings({ hibernation: {
                           timeoutMinutes: Number.parseInt(e.target.value, 10) || 30
-                        }).catch(console.error)
+                        } })
                       }
                     />
                   </div>
@@ -6705,7 +7111,7 @@ function App_PanelOnly({
                   <div className="settings-row">
                     <div className="settings-copy">
                       <label>偏好设置文件</label>
-                      <p>导入或导出 JSON 偏好设置。</p>
+                      <p>导出的 JSON 不含 AI 密钥、代理密钥、订阅地址和拦截记录。</p>
                     </div>
                     <div className="settings-actions-inline">
                       <button onClick={() => handleExportSettings().catch(console.error)}>
@@ -6771,7 +7177,7 @@ function App_PanelOnly({
                     <input
                       type="checkbox"
                       checked={adBlockState?.enabled ?? settings.adblock.enabled}
-                      onChange={(e) => handleAdBlockToggle(e.target.checked).catch(console.error)}
+                      onChange={(e) => handleAdBlockToggle(e.target.checked).catch(showAdBlockSaveError)}
                     />
                   </label>
                   <div className="settings-row adblock-site-row">
@@ -6785,7 +7191,7 @@ function App_PanelOnly({
                     </div>
                     <button
                       disabled={!currentAdBlockSite?.canWhitelist}
-                      onClick={() => handleAdBlockWhitelistToggle().catch(console.error)}
+                      onClick={() => handleAdBlockWhitelistToggle().catch(showAdBlockSaveError)}
                     >
                       {currentAdBlockSite?.hostname &&
                       (adBlockState?.whitelist || settings.adblock.whitelist).includes(
@@ -6800,7 +7206,7 @@ function App_PanelOnly({
                       <label>AdBlock Zhi 已拦截请求</label>
                       <p>{adBlockState?.blockedCount ?? settings.adblock.blockedCount}</p>
                     </div>
-                    <button onClick={() => handleClearAdBlockCount().catch(console.error)}>
+                    <button onClick={() => handleClearAdBlockCount().catch(showAdBlockSaveError)}>
                       清空计数
                     </button>
                   </div>
@@ -6811,7 +7217,7 @@ function App_PanelOnly({
                     </div>
                     <button
                       disabled={adBlockHistory.length === 0}
-                      onClick={() => handleClearAdBlockHistory().catch(console.error)}
+                      onClick={() => handleClearAdBlockHistory().catch(showAdBlockSaveError)}
                     >
                       清空记录
                     </button>
@@ -6838,7 +7244,7 @@ function App_PanelOnly({
                             <button
                               disabled={whitelisted}
                               onClick={() =>
-                                handleAddAdBlockHistoryHost(record.hostname).catch(console.error)
+                                handleAddAdBlockHistoryHost(record.hostname).catch(showAdBlockSaveError)
                               }
                             >
                               {whitelisted ? '已在白名单' : '加入白名单'}
@@ -6862,7 +7268,7 @@ function App_PanelOnly({
                             <span>{host}</span>
                             <button
                               onClick={() =>
-                                handleRemoveAdBlockWhitelist(host).catch(console.error)
+                                handleRemoveAdBlockWhitelist(host).catch(showAdBlockSaveError)
                               }
                               title="移除"
                             >
@@ -6976,7 +7382,7 @@ function App_PanelOnly({
                       <div className="settings-item-info">
                         <label className="settings-label">API Key</label>
                         <span className="settings-desc">
-                          本阶段保存在本机 preferences.json 中。
+                          使用系统凭据保护在本机保存。更换服务来源后需重新输入。
                         </span>
                       </div>
                       <input
@@ -7211,7 +7617,7 @@ function App_PanelOnly({
                     disabled={!canUseAI}
                     rows={3}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                         e.preventDefault()
                         handleAIChat().catch(() => setAiError('请求异常'))
                       }

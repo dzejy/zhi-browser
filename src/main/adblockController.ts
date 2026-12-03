@@ -71,6 +71,9 @@ export class AdBlockController {
   stop(): void {
     this.removeBeforeRequestHandler?.()
     this.removeBeforeRequestHandler = null
+    if (this.flushTimer) clearTimeout(this.flushTimer)
+    this.flushTimer = null
+    this.flushRecords()
   }
 
   getState(): AdBlockState {
@@ -114,8 +117,8 @@ export class AdBlockController {
   }
 
   clearBlockedCount(): AdBlockState {
-    this.blockedCountBuffer = 0
     this.updatePrefs({ adblock: { blockedCount: 0 } })
+    this.blockedCountBuffer = 0
     const state = this.getState()
     this.notifyUI(state)
     return state
@@ -126,8 +129,8 @@ export class AdBlockController {
   }
 
   clearBlockHistory(): AdBlockBlockRecord[] {
-    this.blockedHistoryBuffer = []
     this.updatePrefs({ adblock: { blockHistory: [] } })
+    this.blockedHistoryBuffer = []
     return []
   }
 
@@ -167,7 +170,7 @@ export class AdBlockController {
     const record = this.createBlockRecord(details)
     if (record) {
       this.blockedHistoryBuffer.unshift(record)
-      this.blockedHistoryBuffer = this.blockedHistoryBuffer.slice(0, 50)
+      this.blockedHistoryBuffer = this.blockedHistoryBuffer.slice(0, 200)
     }
     this.scheduleFlush()
   }
@@ -177,17 +180,23 @@ export class AdBlockController {
 
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null
-      const prefs = this.getPrefs()
-      const blockedCount = prefs.adblock.blockedCount + this.blockedCountBuffer
-      const blockHistory = [
-        ...this.blockedHistoryBuffer,
-        ...(prefs.adblock.blockHistory || [])
-      ].slice(0, 200)
+      this.flushRecords()
+    }, 500)
+  }
+
+  private flushRecords(): void {
+    if (!this.blockedCountBuffer && !this.blockedHistoryBuffer.length) return
+    const prefs = this.getPrefs()
+    const blockedCount = prefs.adblock.blockedCount + this.blockedCountBuffer
+    const blockHistory = [...this.blockedHistoryBuffer, ...(prefs.adblock.blockHistory || [])].slice(0, 200)
+    try {
+      this.updatePrefs({ adblock: { blockedCount, blockHistory } })
       this.blockedCountBuffer = 0
       this.blockedHistoryBuffer = []
-      this.updatePrefs({ adblock: { blockedCount, blockHistory } })
       this.notifyUI(this.getState())
-    }, 500)
+    } catch {
+      // A later batch retries the bounded in-memory records if storage recovers.
+    }
   }
 
   private createBlockRecord(

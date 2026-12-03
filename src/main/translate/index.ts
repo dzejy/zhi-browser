@@ -1,12 +1,14 @@
 import { ipcMain } from 'electron'
 import type { WebContents } from 'electron'
 import { translatePage, removePageTranslation } from './orchestrator'
+import { isTrustedUIEvent } from '../trusted-renderer'
 import { translateText } from './translateText'
 
 export { translateText } from './translateText'
 
 export function registerTranslateHandlers(getActiveWebContents: () => WebContents | null): void {
-  ipcMain.handle('translate:text', async (_event, text: string, targetLang: string) => {
+  ipcMain.handle('translate:text', async (event, text: string, targetLang: string) => {
+    if (!isTrustedUIEvent(event)) return { success: false, result: '', error: '无法访问翻译' }
     try {
       const result = await translateText(text, targetLang)
       return { success: true, result }
@@ -15,7 +17,8 @@ export function registerTranslateHandlers(getActiveWebContents: () => WebContent
     }
   })
 
-  ipcMain.handle('translate:page', async (_event, enable: boolean) => {
+  ipcMain.handle('translate:page', async (event, enable: boolean) => {
+    if (!isTrustedUIEvent(event)) return
     const webContents = getActiveWebContents()
     if (!webContents) return
 

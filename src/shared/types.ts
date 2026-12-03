@@ -156,7 +156,7 @@ export interface ToastMessage {
 }
 
 export interface PersistedSession {
-  tabs: { url: string; title: string; isPinned: boolean }[]
+  tabs: { id?: string; url: string; title: string; isPinned: boolean }[]
   activeIndex: number
 }
 

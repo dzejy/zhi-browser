@@ -43,3 +43,4 @@ export function registerHibernationHandlers(): void {
 }
 
 export { recordTabActive, hibernateOthers, notifyTabClosed }
+export { disposeHibernation } from './manager'

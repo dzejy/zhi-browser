@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron'
 import { app } from 'electron'
+import { getWebRequestRouter } from '../web-request-router'
 import { getPreferences } from '../settings'
 import {
   CWS_DETAIL_URL_PATTERN,
@@ -8,12 +9,22 @@ import {
   CWS_INSTALL_BUTTON_SELECTORS
 } from './cws-interceptor.config'
 
+const CWS_HOST_RE = /^https:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com)\//i
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36'
+const CH_UA = '"Chromium";v="136", "Google Chrome";v="136", "Not.A/Brand";v="99"'
+const CH_UA_PLATFORM = '"Windows"'
+const CH_UA_MOBILE = '?0'
+const appliedSessions = new WeakSet<Electron.Session>()
+
 export function parseCwsExtensionId(url: string): string | null {
   const match = url.match(CWS_DETAIL_URL_PATTERN)
   return match?.[1] || null
 }
 
 export function setupCwsInterceptor(webContents: WebContents): void {
+  installCwsRequestHeaderShim(webContents.session)
+
   const inject = (): void => {
     const url = webContents.getURL()
     const extensionId = parseCwsExtensionId(url)
@@ -40,15 +51,14 @@ function createCwsInstallCss(): string {
 }
 #zhi-cws-install-bar {
   position: fixed;
-  left: 50%;
-  top: 16px;
+  right: 20px;
+  bottom: 20px;
   z-index: 2147483647;
   display: flex;
   align-items: center;
   gap: 14px;
-  max-width: min(680px, calc(100vw - 32px));
+  max-width: min(460px, calc(100vw - 32px));
   padding: 12px 14px 12px 16px;
-  transform: translateX(-50%);
   border: 1px solid var(--ext-cws-border);
   border-radius: var(--ext-cws-radius);
   background: var(--ext-cws-bg);
@@ -75,9 +85,16 @@ function createCwsInstallCss(): string {
   cursor: pointer !important;
   font: 600 13px system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
 }
+.zhi-cws-install-button[data-zhi-cws-state="pending"] {
+  opacity: 0.75;
+  pointer-events: none;
+}
 #zhi-cws-install-bar button {
   min-height: 34px;
   padding: 0 14px;
+}
+.zhi-cws-compat-hidden {
+  display: none !important;
 }
 `
 }
@@ -93,21 +110,36 @@ function createCwsInstallScript(extensionId: string): string {
   const selectors = ${JSON.stringify(CWS_INSTALL_BUTTON_SELECTORS)};
   if (window.__zhiCwsInstallInjected === extensionId) return;
   window.__zhiCwsInstallInjected = extensionId;
+  let fallbackBar = null;
+
+  function setInstallState(success, error) {
+    const all = Array.from(document.querySelectorAll('.zhi-cws-install-button, #zhi-cws-install-bar button'));
+    for (const button of all) {
+      if (!(button instanceof HTMLElement)) continue;
+      if (success === null) {
+        button.dataset.zhiCwsState = 'pending';
+        button.textContent = text.installing;
+      } else {
+        button.dataset.zhiCwsState = success ? 'done' : 'failed';
+        button.textContent = success ? text.installed : text.failed;
+        if (!success) button.title = error || '';
+      }
+    }
+  }
 
   function requestInstall(button) {
-    if (button) button.textContent = text.installing;
+    if (button instanceof HTMLElement) button.dataset.zhiCwsState = 'pending';
+    setInstallState(null, '');
     window.postMessage({ type: 'zhi-cws-install-request', extensionId }, '*');
   }
 
   window.addEventListener('message', (event) => {
     if (event.source !== window || !event.data || event.data.type !== 'zhi-cws-install-result') return;
-    const button = document.querySelector('#zhi-cws-install-bar button');
-    if (!button) return;
-    button.textContent = event.data.success ? text.installed : text.failed;
+    setInstallState(Boolean(event.data.success), typeof event.data.error === 'string' ? event.data.error : '');
   });
 
   function ensureBar() {
-    if (document.getElementById('zhi-cws-install-bar')) return;
+    if (document.getElementById('zhi-cws-install-bar') || fallbackBar) return;
     const bar = document.createElement('div');
     bar.id = 'zhi-cws-install-bar';
     const copy = document.createElement('div');
@@ -122,9 +154,35 @@ function createCwsInstallScript(extensionId: string): string {
     button.addEventListener('click', () => requestInstall(button));
     bar.append(copy, button);
     (document.body || document.documentElement).appendChild(bar);
+    fallbackBar = bar;
+  }
+
+  function removeFallbackBar() {
+    if (fallbackBar && fallbackBar.parentNode) {
+      fallbackBar.parentNode.removeChild(fallbackBar);
+    }
+    fallbackBar = null;
+  }
+
+  function hideCompatPrompts() {
+    const selectors = [
+      '[data-test-id*="browser"]',
+      '[class*="unsupported"]',
+      '[class*="browser-warning"]'
+    ];
+    for (const selector of selectors) {
+      const nodes = Array.from(document.querySelectorAll(selector));
+      for (const node of nodes) {
+        const textValue = (node.textContent || '').trim();
+        if (/切换到\\s*Chrome|Switch to Chrome|安装\\s*Chrome|Install Chrome/i.test(textValue)) {
+          node.classList.add('zhi-cws-compat-hidden');
+        }
+      }
+    }
   }
 
   function patchNativeButtons() {
+    let patchedCount = 0;
     const candidates = selectors.flatMap((selector) => {
       try { return Array.from(document.querySelectorAll(selector)); } catch (_) { return []; }
     });
@@ -136,12 +194,16 @@ function createCwsInstallScript(extensionId: string): string {
       button.dataset.zhiCwsPatched = '1';
       button.classList.add('zhi-cws-install-button');
       button.textContent = text.install;
+      patchedCount += 1;
       button.addEventListener('click', (event) => {
         event.preventDefault();
         event.stopPropagation();
+        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
         requestInstall(button);
       }, true);
     }
+    if (patchedCount > 0) removeFallbackBar();
+    return patchedCount;
   }
 
   function localizeStoreText() {
@@ -160,11 +222,38 @@ function createCwsInstallScript(extensionId: string): string {
     }
   }
 
-  ensureBar();
+  const patched = patchNativeButtons();
+  if (patched === 0) ensureBar();
+  hideCompatPrompts();
   localizeStoreText();
-  patchNativeButtons();
-  const observer = new MutationObserver(() => { localizeStoreText(); patchNativeButtons(); });
+  const observer = new MutationObserver(() => {
+    hideCompatPrompts();
+    localizeStoreText();
+    const count = patchNativeButtons();
+    if (count === 0) ensureBar();
+  });
   observer.observe(document.documentElement, { childList: true, subtree: true });
 })();
 `
+}
+
+function installCwsRequestHeaderShim(session: Electron.Session): void {
+  if (appliedSessions.has(session)) return
+  appliedSessions.add(session)
+  const router = getWebRequestRouter(session)
+  router.addBeforeSendHeadersHandler((details) => {
+    if (!CWS_HOST_RE.test(details.url)) return null
+    const headers = { ...details.requestHeaders }
+    setHeader(headers, 'User-Agent', CHROME_UA)
+    setHeader(headers, 'Sec-CH-UA', CH_UA)
+    setHeader(headers, 'Sec-CH-UA-Platform', CH_UA_PLATFORM)
+    setHeader(headers, 'Sec-CH-UA-Mobile', CH_UA_MOBILE)
+    return { cancel: false, requestHeaders: headers }
+  })
+}
+
+function setHeader(headers: Record<string, string | string[]>, name: string, value: string): void {
+  const matchKey = Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase())
+  if (matchKey) headers[matchKey] = value
+  else headers[name] = value
 }

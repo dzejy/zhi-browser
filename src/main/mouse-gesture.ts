@@ -1,4 +1,5 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type WebContents } from 'electron'
+import { isTrustedUIEvent } from './trusted-renderer'
 
 export interface GestureAction {
   pattern: string
@@ -19,12 +20,16 @@ export const DEFAULT_GESTURES: GestureAction[] = [
 ]
 
 export function registerMouseGestureHandlers(
-  executeAction: (action: string, webContentsId: number) => void
+  executeAction: (action: string) => void,
+  getVisiblePage: () => WebContents | null
 ): void {
-  ipcMain.handle('gesture:execute', async (_event, pattern: string, webContentsId: number) => {
+  ipcMain.handle('gesture:execute', (event, pattern: string) => {
+    const page = getVisiblePage()
+    if (!page || page.isDestroyed() || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false
+    if (event.sender !== page && !isTrustedUIEvent(event)) return false
     const matched = DEFAULT_GESTURES.find((gesture) => gesture.pattern === pattern)
     if (matched) {
-      executeAction(matched.action, webContentsId)
+      executeAction(matched.action)
       return true
     }
     return false

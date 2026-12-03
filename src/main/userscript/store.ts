@@ -2,6 +2,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as crypto from 'crypto'
 import { app, net } from 'electron'
+import { readJsonFile, writeJsonFileAtomic } from '../storage'
+import { httpUrl } from './grants'
 import { UserScript, parseMetadata, generateScriptId } from './metadata-parser'
 
 const SCRIPTS_DIR = path.join(app.getPath('userData'), 'userscripts')
@@ -18,26 +20,45 @@ function ensureDir(): void {
   if (!fs.existsSync(RESOURCES_DIR)) fs.mkdirSync(RESOURCES_DIR, { recursive: true })
 }
 
-function loadConfig(): Record<string, { enabled: boolean; installTime: number; updateTime: number }> {
-  ensureDir()
-  if (!fs.existsSync(SCRIPTS_CONFIG)) return {}
-  try {
-    return JSON.parse(fs.readFileSync(SCRIPTS_CONFIG, 'utf-8'))
-  } catch {
-    return {}
-  }
+interface ScriptSettings {
+  enabled: boolean
+  installTime: number
+  updateTime: number
 }
 
-function saveConfig(
-  config: Record<string, { enabled: boolean; installTime: number; updateTime: number }>
-): void {
+function readRecord(filename: string): Record<string, unknown> {
+  const value = readJsonFile(filename)
+  if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) {
+    throw new Error('用户脚本数据格式无效')
+  }
+  return Object.assign(Object.create(null), value)
+}
+
+function loadConfig(): Record<string, ScriptSettings> {
   ensureDir()
-  fs.writeFileSync(SCRIPTS_CONFIG, JSON.stringify(config, null, 2), 'utf-8')
+  const raw = readRecord(SCRIPTS_CONFIG)
+  const config: Record<string, ScriptSettings> = Object.create(null)
+  for (const [id, row] of Object.entries(raw)) {
+    if (row && typeof row === 'object' && 'enabled' in row && typeof row.enabled === 'boolean') {
+      const info = row as ScriptSettings
+      config[id] = { enabled: info.enabled, installTime: Number(info.installTime) || 0, updateTime: Number(info.updateTime) || 0 }
+    }
+  }
+  return config
+}
+
+function settingsForRead(): Record<string, ScriptSettings> {
+  try { return loadConfig() } catch { return Object.create(null) }
+}
+
+function scriptPath(id: string): string {
+  if (typeof id !== 'string' || !/^[a-z0-9_-]+$/i.test(id)) throw new Error('无效的用户脚本编号')
+  return path.join(SCRIPTS_DIR, id + '.user.js')
 }
 
 export function getAllScripts(): UserScript[] {
   ensureDir()
-  const config = loadConfig()
+  const config = settingsForRead()
   const scripts: UserScript[] = []
 
   const files = fs.readdirSync(SCRIPTS_DIR).filter((file) => file.endsWith('.user.js'))
@@ -45,8 +66,9 @@ export function getAllScripts(): UserScript[] {
     try {
       const code = fs.readFileSync(path.join(SCRIPTS_DIR, file), 'utf-8')
       const meta = parseMetadata(code)
-      const id = file.replace('.user.js', '')
-      const cfg = config[id] || { enabled: true, installTime: Date.now(), updateTime: Date.now() }
+      const id = file.slice(0, -'.user.js'.length)
+      if (!/^[a-z0-9_-]+$/i.test(id)) continue
+      const cfg = config[id] || { enabled: false, installTime: 0, updateTime: 0 }
       scripts.push({
         id,
         meta,
@@ -64,12 +86,12 @@ export function getAllScripts(): UserScript[] {
 }
 
 export function getScript(id: string): UserScript | null {
-  const filePath = path.join(SCRIPTS_DIR, `${id}.user.js`)
+  const filePath = scriptPath(id)
   if (!fs.existsSync(filePath)) return null
   const code = fs.readFileSync(filePath, 'utf-8')
   const meta = parseMetadata(code)
-  const config = loadConfig()
-  const cfg = config[id] || { enabled: true, installTime: Date.now(), updateTime: Date.now() }
+  const config = settingsForRead()
+  const cfg = config[id] || { enabled: false, installTime: 0, updateTime: 0 }
   return {
     id,
     meta,
@@ -83,17 +105,33 @@ export function getScript(id: string): UserScript | null {
 export function installScript(code: string): UserScript {
   ensureDir()
   const meta = parseMetadata(code)
-  const id = generateScriptId(meta)
-  const filePath = path.join(SCRIPTS_DIR, `${id}.user.js`)
-
-  fs.writeFileSync(filePath, code, 'utf-8')
-
+  if (!meta.name || meta.name === 'Unnamed Script') throw new Error('缺少用户脚本名称或元数据头')
+  let id = generateScriptId(meta)
+  const alternate = id + '_' + hashUrl(JSON.stringify([meta.namespace, meta.name])).slice(0, 16)
+  const legacy = getScript(id)
+  if (fs.existsSync(scriptPath(alternate)) ||
+      (legacy && (legacy.meta.name !== meta.name || legacy.meta.namespace !== meta.namespace))) {
+    id = alternate
+  }
+  const filePath = scriptPath(id)
   const config = loadConfig()
+  const previous = config[id]
   const now = Date.now()
-  config[id] = { enabled: true, installTime: config[id]?.installTime || now, updateTime: now }
-  saveConfig(config)
-
-  return { id, meta, code, enabled: true, installTime: config[id].installTime, updateTime: now }
+  const settings = { enabled: previous?.enabled ?? !fs.existsSync(filePath), installTime: previous?.installTime || now, updateTime: now }
+  const tmp = filePath + '.' + crypto.randomUUID() + '.tmp'
+  try {
+    fs.writeFileSync(tmp, code, {flag: 'wx', mode: 0o600})
+    writeJsonFileAtomic(SCRIPTS_CONFIG, { ...config, [id]: settings })
+    try {
+      fs.renameSync(tmp, filePath)
+    } catch (error) {
+      writeJsonFileAtomic(SCRIPTS_CONFIG, config)
+      throw error
+    }
+  } finally {
+    fs.rmSync(tmp, {force: true})
+  }
+  return { id, meta, code, ...settings }
 }
 
 export async function cacheExternalAssets(script: UserScript): Promise<void> {
@@ -136,32 +174,33 @@ export function getCachedResources(script: UserScript): Record<string, { text: s
 }
 
 export function removeScript(id: string): void {
-  const filePath = path.join(SCRIPTS_DIR, `${id}.user.js`)
-  if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+  const filePath = scriptPath(id)
   const config = loadConfig()
-  delete config[id]
-  saveConfig(config)
+  const next = { ...config }
+  delete next[id]
+  writeJsonFileAtomic(SCRIPTS_CONFIG, next)
+  try {
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+  } catch (error) {
+    writeJsonFileAtomic(SCRIPTS_CONFIG, config)
+    throw error
+  }
 }
 
 export function toggleScript(id: string, enabled: boolean): void {
+  if (typeof enabled !== 'boolean' || !fs.existsSync(scriptPath(id))) throw new Error('用户脚本不存在')
   const config = loadConfig()
   if (config[id]) {
     config[id].enabled = enabled
   } else {
     config[id] = { enabled, installTime: Date.now(), updateTime: Date.now() }
   }
-  saveConfig(config)
+  writeJsonFileAtomic(SCRIPTS_CONFIG, config)
 }
 
 export function getScriptStorage(scriptId: string): Record<string, unknown> {
-  ensureDir()
-  const storagePath = path.join(SCRIPTS_DIR, `${scriptId}.storage.json`)
-  if (!fs.existsSync(storagePath)) return {}
-  try {
-    return JSON.parse(fs.readFileSync(storagePath, 'utf-8'))
-  } catch {
-    return {}
-  }
+  scriptPath(scriptId)
+  return readRecord(path.join(SCRIPTS_DIR, scriptId + '.storage.json'))
 }
 
 export function setScriptStorage(scriptId: string, key: string, value: unknown): void {
@@ -169,7 +208,7 @@ export function setScriptStorage(scriptId: string, key: string, value: unknown):
   const storagePath = path.join(SCRIPTS_DIR, `${scriptId}.storage.json`)
   const storage = getScriptStorage(scriptId)
   storage[key] = value
-  fs.writeFileSync(storagePath, JSON.stringify(storage, null, 2), 'utf-8')
+  writeJsonFileAtomic(storagePath, storage)
 }
 
 export function deleteScriptStorage(scriptId: string, key: string): void {
@@ -177,22 +216,51 @@ export function deleteScriptStorage(scriptId: string, key: string): void {
   const storagePath = path.join(SCRIPTS_DIR, `${scriptId}.storage.json`)
   const storage = getScriptStorage(scriptId)
   delete storage[key]
-  fs.writeFileSync(storagePath, JSON.stringify(storage, null, 2), 'utf-8')
+  writeJsonFileAtomic(storagePath, storage)
 }
 
 export function listScriptStorageKeys(scriptId: string): string[] {
   return Object.keys(getScriptStorage(scriptId))
 }
 
+export async function fetchScriptAsset(url: string): Promise<Buffer> {
+  const response = await net.fetch(httpUrl(url).href, { signal: AbortSignal.timeout(30_000) })
+  if (!response.ok || !response.body) {
+    await response.body?.cancel()
+    throw new Error('资源下载失败（HTTP ' + response.status + '）')
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > ASSET_MAX_BYTES) {
+        await reader.cancel()
+        throw new Error('用户脚本或外部资源超过大小限制')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks, size)
+}
+
 async function cacheUrl(url: string, targetDir: string, extension: string): Promise<void> {
   if (!/^https?:\/\//i.test(url)) return
-  const targetPath = path.join(targetDir, `${hashUrl(url)}${extension}`)
+  const targetPath = path.join(targetDir, hashUrl(url) + extension)
   if (fs.existsSync(targetPath)) return
-  const response = await net.fetch(url)
-  if (!response.ok) throw new Error(`资源下载失败：${response.status}`)
-  const buffer = Buffer.from(await response.arrayBuffer())
-  if (buffer.length > ASSET_MAX_BYTES) throw new Error('用户脚本外部资源超过大小限制')
-  fs.writeFileSync(targetPath, buffer)
+  const buffer = await fetchScriptAsset(url)
+  const tmp = targetPath + '.' + crypto.randomUUID() + '.tmp'
+  try {
+    fs.writeFileSync(tmp, buffer, { flag: 'wx', mode: 0o600 })
+    fs.renameSync(tmp, targetPath)
+  } finally {
+    fs.rmSync(tmp, { force: true })
+  }
 }
 
 function hashUrl(url: string): string {

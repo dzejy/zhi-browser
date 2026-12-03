@@ -96,10 +96,11 @@ export const PASSWORD_DETECTOR_SCRIPT = `
 })()
 `
 
-export function buildAutofillScript(username: string, password: string): string {
+export function buildAutofillScript(origin: string, username: string, password: string): string {
   const u = JSON.stringify(username)
   const p = JSON.stringify(password)
   return `(() => {
+  if (location.origin !== ${JSON.stringify(origin)}) return false
   const pwd = document.querySelector('input[type="password"]')
   if (!pwd) return false
   let user = null

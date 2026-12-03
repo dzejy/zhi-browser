@@ -44,8 +44,24 @@ interface ListItem {
   score: number
 }
 
+const close = (): void => {
+  window.api.commandPaletteClose()
+}
+
+const navigateOrNewTab = (url: string): void => {
+  window.api.openUrl(url, true)
+  close()
+}
+
+const switchTab = (tabId: string): void => {
+  window.api.switchTab(tabId)
+  close()
+}
+
+
 export default function CommandPalette(): React.JSX.Element {
   const [query, setQuery] = useState('')
+  const [executionError, setExecutionError] = useState('')
   const [active, setActive] = useState(0)
   const [bookmarks, setBookmarks] = useState<BookmarkLite[]>([])
   const [history, setHistory] = useState<HistoryLite[]>([])
@@ -79,20 +95,6 @@ export default function CommandPalette(): React.JSX.Element {
       .then((cs) => setCustoms(cs))
       .catch(() => {})
   }, [])
-
-  const close = (): void => {
-    window.api.commandPaletteClose()
-  }
-
-  const navigateOrNewTab = (url: string): void => {
-    window.api.openUrl(url, true)
-    close()
-  }
-
-  const switchTab = (tabId: string): void => {
-    window.api.switchTab(tabId)
-    close()
-  }
 
   const builtins = useMemo<BuiltinCmd[]>(
     () => [
@@ -235,7 +237,10 @@ export default function CommandPalette(): React.JSX.Element {
         icon: '📐',
         shortcut: 'Alt+L',
         action: () => {
-          window.api.screenshotLongCapture().finally(close)
+          window.api.screenshotLongCapture().then(result => {
+            if (result.success) close()
+            else setExecutionError(result.error || '长截图失败，请重试')
+          }).catch(() => setExecutionError('长截图失败，请重试'))
         }
       },
       {
@@ -380,14 +385,15 @@ export default function CommandPalette(): React.JSX.Element {
             label: c.label,
             category: '自定义',
             icon: '⚡',
-            onExec: () => {
-              window.api.commandPaletteExecuteCustom({
+            onExec: async () => {
+              const result = await window.api.commandPaletteExecuteCustom({
                 id: c.id,
                 label: c.label,
                 type: c.type as 'open-url' | 'run-js' | 'set-pref' | 'launch-app',
                 payload: c.payload,
                 createdAt: 0
-              })
+              }).catch(() => ({success: false, error: '命令执行失败'}))
+              if (!result.success) setExecutionError(result.error || '命令执行失败')
             },
             score: 0
           },
@@ -405,11 +411,12 @@ export default function CommandPalette(): React.JSX.Element {
   }, [query])
 
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
     if (e.key === 'Escape') {
       close()
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActive((a) => Math.min(a + 1, items.length - 1))
+      setActive((a) => Math.max(0, Math.min(a + 1, items.length - 1)))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setActive((a) => Math.max(a - 1, 0))
@@ -430,7 +437,7 @@ export default function CommandPalette(): React.JSX.Element {
             className="cp-input"
             placeholder="输入命令… (>命令 /历史 @书签 #标签 !自定义)"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setExecutionError('') }}
             onKeyDown={onKey}
           />
         </div>
@@ -450,6 +457,7 @@ export default function CommandPalette(): React.JSX.Element {
             </div>
           ))}
         </div>
+        {executionError && <div className="cp-hint" role="alert">{executionError}</div>}
         <div className="cp-hint">↑/↓ 选择 · Enter 执行 · Esc 关闭</div>
       </div>
     </div>

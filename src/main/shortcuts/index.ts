@@ -1,6 +1,8 @@
+import { isTrustedUIEvent, registerAppRenderer, rendererArguments } from '../trusted-renderer'
 import { BrowserWindow, ipcMain } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
+import type { ShortcutItem } from './types'
 import {
   loadShortcuts,
   registerAllShortcuts,
@@ -9,14 +11,18 @@ import {
   toggleShortcut,
   resetShortcut,
   resetAllShortcuts,
+  setShortcutRecording,
   getShortcuts,
   dispatchAppShortcut
 } from './registry'
 
 let shortcutWindow: BrowserWindow | null = null
 
-export function initShortcuts(): void {
-  loadShortcuts()
+export function initShortcuts(notify: (items: ShortcutItem[]) => void): void {
+  loadShortcuts(items => {
+    notify(items)
+    if (shortcutWindow && !shortcutWindow.isDestroyed()) shortcutWindow.webContents.send('shortcuts:changed', items)
+  })
 }
 
 export function startShortcuts(): void {
@@ -39,10 +45,12 @@ export function openShortcutSettingsWindow(): void {
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
+      additionalArguments: rendererArguments,
       sandbox: false,
       contextIsolation: true
     }
   })
+  registerAppRenderer(shortcutWindow.webContents)
   shortcutWindow.on('closed', () => {
     shortcutWindow = null
   })
@@ -55,6 +63,11 @@ export function openShortcutSettingsWindow(): void {
 }
 
 export function registerShortcutHandlers(): void {
+  ipcMain.on('shortcuts:recording', (event, recording: boolean) => {
+    if (isTrustedUIEvent(event) && typeof recording === 'boolean') {
+      setShortcutRecording(event.sender, recording)
+    }
+  })
   ipcMain.handle('shortcuts:getAll', () => getShortcuts())
   ipcMain.handle('shortcuts:update', (_e, id: string, newKey: string) =>
     updateShortcut(id, newKey)
@@ -63,10 +76,7 @@ export function registerShortcutHandlers(): void {
     toggleShortcut(id, enabled)
   )
   ipcMain.handle('shortcuts:reset', (_e, id: string) => resetShortcut(id))
-  ipcMain.handle('shortcuts:reset-all', () => {
-    resetAllShortcuts()
-    return { success: true }
-  })
+  ipcMain.handle('shortcuts:reset-all', () => resetAllShortcuts())
   ipcMain.handle('shortcuts:open-settings', () => {
     openShortcutSettingsWindow()
     return { success: true }

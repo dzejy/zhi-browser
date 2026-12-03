@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 export interface ExtensionInfo {
   id: string
   name: string
@@ -9,6 +11,8 @@ export interface ExtensionInfo {
   icons: Record<string, string>
   hasPopup: boolean
   hasOptions: boolean
+  popupUrl: string
+  optionsUrl: string
   permissions: string[]
   hostPermissions: string[]
   installedAt: number
@@ -34,14 +38,16 @@ function getSourceLabel(source: ExtensionInfo['source']): string {
 
 export function ExtensionCard({ extension, selected, onSelect, onToggle }: ExtensionCardProps): React.JSX.Element {
   const iconPath = getIconPath(extension)
+  const iconUrl = iconPath ? `${extension.url}${iconPath}` : ''
+  const [failedIcon, setFailedIcon] = useState('')
   return (
     <article
       className={`ext-card ${selected ? 'is-selected' : ''} ${!extension.enabled ? 'is-disabled' : ''}`}
-      onClick={() => onSelect(extension.id)}
     >
+      <button className="ext-card-open" onClick={() => onSelect(extension.id)} aria-expanded={selected} aria-label={`查看 ${extension.name} 详情`}>
       <div className="ext-card-icon">
-        {iconPath ? (
-          <img src={`${extension.url}${iconPath}`} alt="" onError={(event) => (event.currentTarget.style.display = 'none')} />
+        {iconUrl && failedIcon !== iconUrl ? (
+          <img src={iconUrl} alt="" onError={() => setFailedIcon(iconUrl)} />
         ) : (
           <span>{extension.name.slice(0, 1).toUpperCase()}</span>
         )}
@@ -54,8 +60,9 @@ export function ExtensionCard({ extension, selected, onSelect, onToggle }: Exten
         </div>
         <p>{extension.description || '无描述'}</p>
       </div>
+      </button>
       <label className="ext-switch" onClick={(event) => event.stopPropagation()}>
-        <input type="checkbox" checked={extension.enabled} onChange={() => onToggle(extension.id, extension.enabled)} />
+        <input type="checkbox" aria-label={`启用 ${extension.name}`} checked={extension.enabled} onChange={() => onToggle(extension.id, extension.enabled)} />
         <span />
       </label>
     </article>
