@@ -195,6 +195,10 @@ export default function BrowserWindow(): React.ReactElement {
   const themeBtnRef = useRef<HTMLButtonElement>(null)
 
   const activeTab = browserState.tabs.find((t) => t.id === browserState.activeTabId)
+  const navigateFromHome = useCallback(
+    (url: string) => void window.api.loadUrl(browserState.activeTabId, url),
+    [browserState.activeTabId]
+  )
   const activeWorkspace = workspaces.find((workspace) => workspace.id === activeWorkspaceId)
   const visibleTabs = (() => {
     if (!activeWorkspace) return browserState.tabs
@@ -2541,9 +2545,7 @@ export default function BrowserWindow(): React.ReactElement {
             <NewTabPage
               layout={layout}
               publicProfile={!!settings?.publicProfile && !activeTab?.isIncognito}
-              onNavigate={(url) => {
-                if (activeTab) window.api.loadUrl(activeTab.id, url)
-              }}
+              onNavigate={navigateFromHome}
             />
           )}
         {activeTab?.url &&

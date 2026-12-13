@@ -9,7 +9,6 @@ import App from './App'
 import './pages/bookmarks/bookmarks.css'
 import './pages/downloads/downloads.css'
 import './pages/newtab/newtab.css'
-import './pages/newtab/newtab.elegant.css'
 import './assets/snowline.css'
 
 const savedUiVisualMode = window.localStorage.getItem('zhi.ui.visualMode')

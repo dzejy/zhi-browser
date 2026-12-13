@@ -32,10 +32,13 @@ export function SettingsDrawer({
 }: SettingsDrawerProps): ReactElement {
   const picker = useRef<HTMLInputElement>(null)
   const chooser = useRef<HTMLButtonElement>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const choose = async (file: File | null): Promise<void> => {
     if (busy) return
+    // The initiating button will be disabled or removed. Keep Escape in the drawer.
+    closeButton.current?.focus({ preventScroll: true })
     setBusy(true)
     setProblem('')
     try {
@@ -44,9 +47,8 @@ export function SettingsDrawer({
       setProblem('未能保存，请使用 20 MB 以内的 JPG、PNG、WebP 或 AVIF 图片。')
     } finally {
       setBusy(false)
-      // Removal detaches the focused button. Keep keyboard focus in the drawer.
       requestAnimationFrame(() => {
-        if (document.activeElement === document.body)
+        if (document.activeElement === closeButton.current)
           chooser.current?.focus({ preventScroll: true })
       })
     }
@@ -55,7 +57,13 @@ export function SettingsDrawer({
     <aside className="settings-drawer" role="dialog" aria-label="新标签页设置">
       <div className="drawer-header">
         <h3>新标签页设置</h3>
-        <button className="drawer-close" autoFocus aria-label="关闭设置" onClick={onClose}>
+        <button
+          ref={closeButton}
+          className="drawer-close"
+          autoFocus
+          aria-label="关闭设置"
+          onClick={onClose}
+        >
           ×
         </button>
       </div>

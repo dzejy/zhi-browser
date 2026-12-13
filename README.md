@@ -2,21 +2,23 @@
 
 **Zhi Browser 是一款为自己长期使用而做的 Windows 浏览器。** 我希望每天打开它时，常用工具就在顺手的位置，昨天读到一半的文章还能接着读。AI 可以按需帮我对比资料，日常浏览也可以完全不开 AI。
 
-[下载 Windows x64 安装包](https://github.com/dzejy/zhi-browser/releases/download/v4.0.0/Zhi-Browser-Setup-4.0.0.exe) · [最新版本](https://github.com/dzejy/zhi-browser/releases/latest) · [全部版本](https://github.com/dzejy/zhi-browser/releases) · [项目主页](https://zzhi.tech) · [开发与测试](#开发与测试)
+[下载 Windows x64 安装包](https://github.com/dzejy/zhi-browser/releases/download/v4.0.0/Zhi-Browser-Setup-4.0.0.exe) · [最新版本](https://github.com/dzejy/zhi-browser/releases/latest) · [全部版本](https://github.com/dzejy/zhi-browser/releases) · [浏览器官网](https://browser.zzhi.tech/) · [开发与测试](#开发与测试)
 
-**4.0.0 安装包**面向 Windows x64，大小约 185.4 MiB，未做 Windows 代码签名。GitHub 下载文件名为 `Zhi-Browser-Setup-4.0.0.exe`。
+**4.0.0 经典首页优化版**面向 Windows x64，大小约 183.4 MiB，未做 Windows 代码签名。GitHub 下载文件名为 `Zhi-Browser-Setup-4.0.0.exe`。本次沿用 4.0.0 版本号，已安装的首发版不会自动切换到这次构建。
 
 ```text
-SHA-256  7c8c6089a7fc87ab64eb47718f90901d7de5e39249979a0a160f0a196729b709
+SHA-256  a8654d02ea605f84ee68d92ed473aac5c5e2961cb3f46deff7758975b0d40fbd
 ```
 
-[4.0.0 发布页](https://github.com/dzejy/zhi-browser/releases/tag/v4.0.0)附有 `SHA256SUMS.txt`、分离签名 `SHA256SUMS.txt.sig` 和签名公钥。版本标签与校验清单使用同一把 Ed25519 密钥签署，公钥指纹为 `SHA256:8XhCtsPY5XaYrTrh0O4swF0cWh5rOVW8HTalhz7v1Vg`。
+[4.0.0 发布页](https://github.com/dzejy/zhi-browser/releases/tag/v4.0.0)附有本次构建的 `SHA256SUMS.txt`、分离签名 `SHA256SUMS.txt.sig` 和签名公钥。原 `v4.0.0` 标签保留首发源码及其校验值。本次安装包请使用发布页所列源码提交和新版校验清单核对。签名沿用原 Ed25519 密钥，公钥指纹为 `SHA256:8XhCtsPY5XaYrTrh0O4swF0cWh5rOVW8HTalhz7v1Vg`。
 
 ## 4.0 有哪些变化
 
 ### 把常用工具放回手边
 
-「雪线」保留了雪山、飘雪和快捷导航。首页可以选偏左或居中布局，也可以使用自己的背景图。七套主题都支持明暗模式，可搭配「炫」「雅」两种风格和三档界面密度。
+「雪线」默认使用[经典居中首页](https://browser.zzhi.tech/#classic-home)。雪山背景缓缓放大，圆角搜索框下方是六张磨砂导航卡片，页脚保留提示、署名和诗句。雪花沿搜索框、卡片顶边和窗口底部堆积，点击搜索框左侧的 Z 按钮即可清雪并进入专注模式。首页按显示尺寸加载壁纸，优先加载界面常用字形。
+
+已有的首页布局选择会保留。首页也可以改为偏左布局或使用自己的背景图。七套主题都支持明暗模式，可搭配「炫」「雅」两种风格和三档界面密度。
 
 | 想调整什么 | 在哪里设置 |
 | --- | --- |

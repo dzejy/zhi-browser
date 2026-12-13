@@ -214,7 +214,7 @@ export interface Personalization {
   proxyBypass: string[]
 }
 export const defaultPersonalization: Personalization = {
-  layout: base,
+  layout: { ...base, home: 'classic' },
   layouts: layoutPresets,
   wheel: true,
   doubleClose: false,
@@ -268,7 +268,7 @@ export function normalizeLayout(value: unknown): Layout {
     ...result,
     name: typeof v.name === 'string' && v.name.trim() ? v.name.trim().slice(0, 32) : base.name,
     wallpaper: v.wallpaper === 'custom' || v.wallpaper === 'solid' ? v.wallpaper : 'default',
-    home: v.home === 'classic' ? 'classic' : 'snowline',
+    home: v.home === 'snowline' ? 'snowline' : 'classic',
     pins: Array.isArray(v.pins) ? validTools(v.pins) : base.pins,
     hidden: validTools(v.hidden),
     order:

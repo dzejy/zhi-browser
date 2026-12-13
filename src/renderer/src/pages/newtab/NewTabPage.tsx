@@ -1,16 +1,12 @@
 import { useWallpaper, storeWallpaper } from './wallpaper'
 import { PublicWelcome } from './PublicWelcome'
 import type { Layout } from '../../../../shared/personalization'
-import { useRef, useState } from 'react'
-import './newtab.css'
-import './newtab.elegant.css'
+import { lazy, memo, Suspense, useRef, useState } from 'react'
 import { DEFAULT_CATEGORIES, type Category } from './defaultLinks'
 import type { Engine } from './defaultEngines'
 import { SnowCanvas, type SnowCanvasHandle } from './SnowCanvas'
 import { SearchBar } from './SearchBar'
 import { NavGrid, type EditTarget } from './NavGrid'
-import { SettingsDrawer } from './SettingsDrawer'
-import { EditDialog } from './EditDialog'
 import {
   normalizeCategories,
   normalizeEngines,
@@ -18,13 +14,18 @@ import {
   readStoredValue
 } from './stored-data'
 
+const SettingsDrawer = lazy(() =>
+  import('./SettingsDrawer').then((m) => ({ default: m.SettingsDrawer }))
+)
+const EditDialog = lazy(() => import('./EditDialog').then((m) => ({ default: m.EditDialog })))
+
 const STORAGE_KEY = 'zhi-nav-links'
 const ENGINES_KEY = 'zhi-nav-engines'
 const SELECTED_ENGINE_KEY = 'zhi-nav-selected-engine'
 
 type Overlay = EditTarget | { type: 'settings' }
 
-export function NewTabPage({
+export const NewTabPage = memo(function NewTabPage({
   onNavigate,
   layout,
   publicProfile
@@ -58,7 +59,7 @@ export function NewTabPage({
   const [overlay, setOverlay] = useState<Overlay | null>(null)
   const snowRef = useRef<SnowCanvasHandle>(null)
   const returnFocus = useRef<HTMLElement | null>(null)
-  const editButton = useRef<HTMLButtonElement>(null)
+  const settingsButton = useRef<HTMLButtonElement>(null)
 
   const open = (target: Overlay): void => {
     if (!overlay && document.activeElement instanceof HTMLElement)
@@ -73,13 +74,8 @@ export function NewTabPage({
     requestAnimationFrame(() => {
       // A subsequent user action may already have selected an engine or another control.
       if (document.activeElement === document.body || !document.activeElement?.isConnected)
-        (trigger?.isConnected ? trigger : editButton.current)?.focus({ preventScroll: true })
+        (trigger?.isConnected ? trigger : settingsButton.current)?.focus({ preventScroll: true })
     })
-  }
-  const toggleEdit = (): void => {
-    if (overlay) close()
-    setFocusMode(false)
-    setEditMode(!editMode)
   }
   const saveStoredValue = (key: string, value: string): boolean => {
     try {
@@ -117,66 +113,41 @@ export function NewTabPage({
         else if (editMode) setEditMode(false)
       }}
     >
-      <div
-        className="bg-layer"
-        style={photo ? { backgroundImage: 'url("' + photo + '")' } : undefined}
-      />
+      <div className="nt-wallpaper" aria-hidden>
+        <div
+          className="bg-layer"
+          style={photo ? { backgroundImage: 'url("' + photo + '")' } : undefined}
+        />
+        <div className="bg-overlay" />
+      </div>
       {publicProfile && <PublicWelcome customize={() => open({ type: 'settings' })} />}
-      <div className="bg-overlay" />
-      <SnowCanvas
-        ref={snowRef}
-        snowAccumMode={snowMode}
-        isFocusMode={focusMode}
-        isPaused={snowPaused}
-      />
+      {!snowPaused && <SnowCanvas ref={snowRef} snowAccumMode={snowMode} isFocusMode={focusMode} />}
+      <div className="nt-actions" inert={!!overlay}>
+        {editMode && (
+          <button className="nt-edit" onClick={() => setEditMode(false)}>
+            完成整理
+          </button>
+        )}
+        <button
+          ref={settingsButton}
+          className="settings-btn"
+          title="新标签页设置"
+          aria-label="新标签页设置"
+          onClick={() => open({ type: 'settings' })}
+        >
+          <svg aria-hidden viewBox="0 0 24 24">
+            <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1115.6 12 3.611 3.611 0 0112 15.6z" />
+          </svg>
+        </button>
+      </div>
       <div className="main-container" inert={!!overlay}>
-        <div className="nt-actions">
-          {!focusMode && (
-            <button
-              ref={editButton}
-              className="nt-edit"
-              title={editMode ? '完成整理' : '整理快捷导航'}
-              aria-label={editMode ? '完成整理' : '整理快捷导航'}
-              aria-pressed={editMode}
-              onClick={toggleEdit}
-            >
-              {editMode ? (
-                '完成'
-              ) : (
-                <svg viewBox="0 0 24 24" aria-hidden>
-                  <path d="M15 5l4 4M4 20l1-5L17 3a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L9 19Z" />
-                </svg>
-              )}
-            </button>
-          )}
-          <button
-            className="z-btn"
-            title={focusMode ? '退出专注模式' : '专注模式 · 清除积雪'}
-            aria-pressed={focusMode}
-            onClick={() => {
-              setEditMode(false)
-              setFocusMode(!focusMode)
-              snowRef.current?.triggerSnowBurst()
-            }}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <path d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5" />
-            </svg>
-          </button>
-          <button
-            className="settings-btn"
-            title="新标签页设置"
-            aria-label="新标签页设置"
-            onClick={() => open({ type: 'settings' })}
-          >
-            <svg viewBox="0 0 24 24" aria-hidden>
-              <path d="M3 7h4m4 0h10M3 17h10m4 0h4" />
-              <circle cx="9" cy="7" r="2.5" />
-              <circle cx="15" cy="17" r="2.5" />
-            </svg>
-          </button>
-        </div>
         <SearchBar
+          focusMode={focusMode}
+          onFocusToggle={() => {
+            setEditMode(false)
+            setFocusMode(!focusMode)
+            snowRef.current?.triggerSnowBurst()
+          }}
           currentEngine={currentEngine}
           engines={engines}
           onSearch={onNavigate}
@@ -193,6 +164,11 @@ export function NewTabPage({
             onEdit={open}
           />
         )}
+        <footer className="nt-footer">
+          <span className="footer-left">Tips：雪太多的时候点击Z清理雪吧</span>
+          <span className="footer-center">@Dzejy — 2026 — Zhi导航</span>
+          <span className="footer-right">孤舟蓑笠翁，独钓寒江雪。</span>
+        </footer>
       </div>
       {overlay && (
         <div
@@ -201,53 +177,55 @@ export function NewTabPage({
             if (e.target === e.currentTarget && overlay.type === 'settings') close()
           }}
         >
-          {overlay.type === 'settings' ? (
-            <SettingsDrawer
-              layout={layout}
-              hasPhoto={!!photo}
-              onPhoto={async (file) => {
-                await storeWallpaper(file, () =>
-                  window.api.updateSettings({
-                    personal: { layout: { wallpaper: file ? 'custom' : 'default' } }
-                  })
-                )
-                refreshPhoto((n) => n + 1)
-              }}
-              change={(patch) =>
-                void window.api
-                  .updateSettings({ personal: { layout: patch } })
-                  .catch(() => setStorageError('布局尚未保存，请重试。'))
-              }
-              onClose={close}
-              onEdit={() => {
-                close()
-                setEditMode(true)
-                setFocusMode(false)
-              }}
-              onEngines={() => open({ type: 'engines' })}
-              snowMode={snowMode}
-              onSnowModeChange={(value) => {
-                if (saveStoredValue('zhi-snow-mode', value)) setSnowMode(value)
-              }}
-              snowPaused={snowPaused}
-              onSnowPausedChange={(value) => {
-                if (saveStoredValue('zhi-snow-paused', String(value))) setSnowPaused(value)
-              }}
-              onResetAll={() => {
-                if (!confirm('恢复默认分类和链接？当前的自定义导航将被替换。')) return
-                saveCategories(structuredClone(DEFAULT_CATEGORIES), '已恢复默认导航')
-              }}
-            />
-          ) : (
-            <EditDialog
-              target={overlay}
-              categories={categories}
-              engines={engines}
-              onClose={close}
-              onSaveCategories={saveCategories}
-              onSaveEngines={saveEngines}
-            />
-          )}
+          <Suspense fallback={null}>
+            {overlay.type === 'settings' ? (
+              <SettingsDrawer
+                layout={layout}
+                hasPhoto={!!photo}
+                onPhoto={async (file) => {
+                  await storeWallpaper(file, () =>
+                    window.api.updateSettings({
+                      personal: { layout: { wallpaper: file ? 'custom' : 'default' } }
+                    })
+                  )
+                  refreshPhoto((n) => n + 1)
+                }}
+                change={(patch) =>
+                  void window.api
+                    .updateSettings({ personal: { layout: patch } })
+                    .catch(() => setStorageError('布局尚未保存，请重试。'))
+                }
+                onClose={close}
+                onEdit={() => {
+                  close()
+                  setEditMode(true)
+                  setFocusMode(false)
+                }}
+                onEngines={() => open({ type: 'engines' })}
+                snowMode={snowMode}
+                onSnowModeChange={(value) => {
+                  if (saveStoredValue('zhi-snow-mode', value)) setSnowMode(value)
+                }}
+                snowPaused={snowPaused}
+                onSnowPausedChange={(value) => {
+                  if (saveStoredValue('zhi-snow-paused', String(value))) setSnowPaused(value)
+                }}
+                onResetAll={() => {
+                  if (!confirm('恢复默认分类和链接？当前的自定义导航将被替换。')) return
+                  saveCategories(structuredClone(DEFAULT_CATEGORIES), '已恢复默认导航')
+                }}
+              />
+            ) : (
+              <EditDialog
+                target={overlay}
+                categories={categories}
+                engines={engines}
+                onClose={close}
+                onSaveCategories={saveCategories}
+                onSaveEngines={saveEngines}
+              />
+            )}
+          </Suspense>
         </div>
       )}
       {storageError ? (
@@ -271,4 +249,4 @@ export function NewTabPage({
       )}
     </div>
   )
-}
+})

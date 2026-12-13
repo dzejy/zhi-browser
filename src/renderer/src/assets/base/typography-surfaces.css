@@ -51,6 +51,31 @@
   font-display: swap;
 }
 
+/* Cover the common shell and homepage glyphs first. User text can still use the full faces. */
+@font-face {
+  font-family: 'HarmonyOS Sans SC UI';
+  src: url('../fonts/HarmonyOS_Sans_SC_UI_Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'HarmonyOS Sans SC UI';
+  src: url('../fonts/HarmonyOS_Sans_SC_UI_Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'HarmonyOS Sans SC UI';
+  src: url('../fonts/HarmonyOS_Sans_SC_UI_Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @font-face {
   font-family: 'HarmonyOS Sans SC';
   src: url('../fonts/HarmonyOS_Sans_SC_Regular.woff2') format('woff2');
@@ -292,7 +317,8 @@
 }
 
 :root[data-ui-font='harmony'] {
-  --font-ui: 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-ui:
+    'HarmonyOS Sans SC UI', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
 :root[data-ui-font='canger'] {

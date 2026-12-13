@@ -46,6 +46,35 @@ async function main() {
     await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0].setSize(1280, 800))
     await ui.waitForFunction(() => window.innerWidth === 1280)
     await screenshot('overview')
+    assert.equal(await page.getAttribute('data-home'), 'classic')
+    assert.equal(await page.locator('.nav-card').count(), 6)
+    assert.equal(await page.locator('.card-link').count(), 54)
+    assert.equal(await page.locator('.z-btn').innerText(), 'Z')
+    assert.ok(await page.locator('.time').evaluate((el) =>
+      getComputedStyle(el).fontSize === getComputedStyle(el.querySelector('span')).fontSize
+    ))
+    assert.ok(await page.locator('.nav-area').evaluate((grid) => {
+      const cards = [...grid.children].map(card => card.getBoundingClientRect())
+      return cards[0].right < cards[1].left && cards[2].bottom < cards[3].top
+    }))
+    assert.deepEqual(await page.locator('.nt-footer span').allTextContents(), [
+      'Tips：雪太多的时候点击Z清理雪吧',
+      '@Dzejy — 2026 — Zhi导航',
+      '孤舟蓑笠翁，独钓寒江雪。'
+    ])
+    assert.ok(await page.locator('.nt-footer').evaluate((el) =>
+      el.getBoundingClientRect().bottom <= innerHeight + 1
+    ))
+    await ui.emulateMedia({ reducedMotion: 'no-preference' })
+    const motion = await page.locator('.bg-layer').evaluate((el) => {
+      const animation = el.getAnimations().find((a) => a.animationName === 'bgBreath')
+      return [
+        animation.effect.getTiming().duration,
+        animation.effect.getKeyframes().map((f) => f.transform)
+      ]
+    })
+    assert.deepEqual(motion, [25000, ['scale(1)', 'scale(1.05)', 'scale(1)']])
+    verified.push('Classic clock, Z, six cards, footer and slow wallpaper zoom')
     const scrollable = await page
       .locator('.main-container')
       .evaluate((el) => getComputedStyle(el).overflowY)
@@ -70,7 +99,9 @@ async function main() {
     verified.push('Home components persist independently')
     const pauseSnow = page.getByRole('switch', {name:'暂停雪花'})
     if (await pauseSnow.isChecked()) await pauseSnow.uncheck()
+    await ui.waitForFunction(() => document.querySelector('.snow-canvas')?.width > 300)
     await pauseSnow.check()
+    await page.locator('.snow-canvas').waitFor({ state: 'detached' })
     await ui.keyboard.press('Escape')
     await page.locator('.settings-drawer').waitFor({ state: 'detached' })
     assert.equal(await ui.evaluate(() => localStorage.getItem('zhi-snow-paused')), 'true')
@@ -79,7 +110,8 @@ async function main() {
     await ui.keyboard.press('Escape')
     await page.locator('.nav-area').waitFor()
     verified.push('Drawer, pause setting, focus mode and Escape')
-    await click('.nt-edit')
+    await click('.settings-btn')
+    await page.getByRole('button', { name: '整理快捷导航' }).click()
     await click('.add-category')
     await page.getByPlaceholder('输入名称').fill('本地资料')
     await page.getByLabel('排列位置').selectOption('0')
