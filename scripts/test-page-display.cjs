@@ -129,6 +129,21 @@ async function main() {
   await launch()
   tabId = await shell.evaluate(async () => (await window.api.getBrowserState()).activeTabId)
   const light = await navigate('/light')
+  if (!baseline) {
+    await test('display controls are reachable through More tools and remain visible when pinned', async () => {
+      const dark = 'button[title*="暗色模式"][aria-pressed]'
+      const shield = '.adblock-quick-button'
+      if (!await shell.locator('.toolbar '+dark).count() || !await shell.locator('.toolbar '+shield).count()) {
+        await shell.locator('.tools-trigger').click()
+        await shell.locator(dark).first().waitFor({timeout:5000})
+        await shell.locator(shield).first().waitFor({timeout:5000})
+        await shell.locator('.tools-trigger').click()
+      }
+      await shell.evaluate(()=>window.api.updateSettings({personal:{layout:{pins:['moon','shield']}}}))
+      await shell.locator('.toolbar '+dark).waitFor({timeout:5000})
+      await shell.locator('.toolbar '+shield).waitFor({timeout:5000})
+    })
+  }
   await test('toggling an existing light page applies dark colors; disabling restores site CSS', async () => {
     await setDark(false)
     assert.equal(await color(light), white)
@@ -257,16 +272,31 @@ async function main() {
     assert.equal((await history()).length, 2)
   })
   await test('two immediate toolbar clicks toggle ad blocking twice', async () => {
+    // A narrow window moves this control into the one-shot More menu.
+    await app.evaluate(({ BaseWindow }, url) => {
+      const win = BaseWindow.getAllWindows().find((w) =>
+        w.contentView.children.some((view) => view.webContents?.getURL() === url)
+      )
+      win.unmaximize()
+      win.setContentSize(1440, 780)
+    }, shell.url())
+    // The reset case above deliberately removed the earlier toolbar pins.
+    if(!baseline)await shell.evaluate(()=>window.api.updateSettings({personal:{layout:{pins:['shield']}}}))
+    await shell.waitForFunction(() => !!document.querySelector('.toolbar .adblock-quick-button'))
     await shell.evaluate(() => window.api.setAdBlockEnabled(false))
-    const button = shell.locator('.adblock-quick-button')
-    await until(async () => (await button.getAttribute('title')).includes('已关闭'))
-    await button.evaluate((el) => {
-      el.click()
-      el.click()
-    })
-    await sleep(250)
-    assert.equal((await shell.evaluate(() => window.api.getAdBlockState())).enabled, false)
-    await shell.evaluate(() => window.api.setAdBlockEnabled(true))
+    try {
+      const button = shell.locator('.toolbar .adblock-quick-button')
+      await until(async () => (await button.getAttribute('title')).includes('已关闭'))
+      await button.evaluate((el) => {
+        el.click()
+        el.click()
+      })
+      await sleep(250)
+      assert.equal((await shell.evaluate(() => window.api.getAdBlockState())).enabled, false)
+      assert.equal(await button.getAttribute('aria-pressed'), 'false')
+    } finally {
+      await shell.evaluate(() => window.api.setAdBlockEnabled(true))
+    }
   })
   await test('a failed site whitelist write reports the error and permits a retry', async () => {
     fs.renameSync(prefs, prefs + '.fixture')

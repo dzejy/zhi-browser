@@ -1,4 +1,6 @@
-import { ipcMain, nativeTheme } from 'electron'
+import { canCall } from '../trusted-renderer'
+import { ipcMain } from '../ipc-transport'
+import { nativeTheme } from 'electron'
 import type { IpcMainInvokeEvent, WebContents, WebContentsView } from 'electron'
 import type { BrowserSettings } from '../../shared/types'
 import { getPreferences, getSettings, updatePreferences } from '../settings'
@@ -133,7 +135,9 @@ export function registerDarkModeHandlers(
     await options.onSettingsChanged(getSettings())
     return shouldBeDark()
   }
-  ipcMain.handle('darkMode:toggle', (event) => (options.validateSender(event) ? toggle() : false))
+  ipcMain.handle('darkMode:toggle', (event) =>
+    canCall(event, 'darkMode:toggle') ? toggle() : false
+  )
 
   ipcMain.handle('darkMode:get', (event) => {
     if (!options.validateSender(event)) return false

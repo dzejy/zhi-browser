@@ -1,4 +1,5 @@
-import { dialog, ipcMain } from 'electron'
+import { ipcMain } from '../ipc-transport'
+import { dialog } from 'electron'
 import { browserTabMainFrame, registerUIHandler } from '../trusted-renderer'
 import { storePageExtensionId } from '../../shared/web-store-page'
 import type { ExtensionInfo } from './types'
@@ -27,7 +28,6 @@ export interface ExtensionIpcController {
   disable(extensionId: string): void
   reload(extensionId: string): Promise<void>
 }
-
 
 export function registerExtensionIpcHandlers(system: ExtensionIpcController): void {
   registerUIHandler('ext:getAll', () => system.getAllInfo())

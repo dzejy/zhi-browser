@@ -1,4 +1,5 @@
-import { ipcMain, WebContentsView, BaseWindow, IpcMainInvokeEvent } from 'electron'
+import { ipcMain } from './ipc-transport'
+import { WebContentsView, BaseWindow, IpcMainInvokeEvent } from 'electron'
 import { join } from 'path'
 import { classifyInput } from './navigation'
 import { setupScriptInjection } from './userscript/injector'
@@ -10,6 +11,21 @@ import { setupChromeApiBridge } from './extensions/polyfills/chrome-api-bridge'
 let splitMode = false
 let rightView: WebContentsView | null = null
 let openRequest = 0
+let isolated = false
+let priorMute = false
+let announce = (): void => {}
+
+export function setSplitPrivacy(isPrivate: boolean): void {
+  if (isolated === isPrivate) return
+  isolated = isPrivate
+  if (rightView && !rightView.webContents.isDestroyed()) {
+    const contents = rightView.webContents
+    if (isolated) priorMute = contents.isAudioMuted()
+    contents.setAudioMuted(isolated || priorMute)
+    rightView.setVisible(!isolated && splitMode)
+  }
+  announce()
+}
 
 export interface SplitViewState {
   active: boolean
@@ -20,18 +36,33 @@ export function registerSplitViewHandlers(
   getMainWindow: () => BaseWindow | null,
   getContentBounds: () => { x: number; y: number; width: number; height: number },
   onLayoutChange: () => void,
-  openInTab: (url: string) => void,
-  validateSender?: (event: IpcMainInvokeEvent) => boolean
+  openInTab: (url: string, options?: { loadURLOptions?: Electron.LoadURLOptions }) => void,
+  validateSender: (event: IpcMainInvokeEvent) => boolean,
+  canOpen: (sourceId?: string) => boolean,
+  notify: (state: SplitViewState) => void = () => {}
 ): void {
-  const isAllowed = (event: IpcMainInvokeEvent): boolean => validateSender?.(event) ?? true
+  const isAllowed = (event: IpcMainInvokeEvent): boolean =>
+    validateSender(event) && !isolated && canOpen()
   const normalizeTarget = (url: string): string | null => {
     const value = typeof url === 'string' ? url.trim() : ''
     if (!value) return null
-    return classifyInput(value).value
+    // Internal pages live in the browser renderer. They have no network protocol in a split view.
+    const target = classifyInput(value)
+    if (target.type === 'newtab') return 'about:blank'
+    return target.value.startsWith('zhi:') ? null : target.value
   }
 
-  ipcMain.handle('splitView:open', async (event, url: string) => {
-    if (!isAllowed(event)) return { success: false }
+  const publish = (): void =>
+    notify({
+      active: isSplitViewActive(),
+      rightUrl:
+        isSplitViewActive() && rightView && !rightView.webContents.isDestroyed()
+          ? rightView.webContents.getURL()
+          : null
+    })
+  announce = publish
+  ipcMain.handle('splitView:open', async (event, url: string, sourceId?: string) => {
+    if (!isAllowed(event) || !canOpen(sourceId)) return { success: false }
     const mainWindow = getMainWindow()
     if (!mainWindow) return { success: false }
     const targetUrl = normalizeTarget(url)
@@ -48,13 +79,18 @@ export function registerSplitViewHandlers(
             sandbox: true
           }
         })
+        rightView.setVisible(false)
+        rightView.webContents.on('did-navigate', publish)
+        rightView.webContents.on('did-navigate-in-page', publish)
         setupScriptInjection(rightView.webContents)
         setupCwsInterceptor(rightView.webContents)
         setupChromeApiBridge(rightView.webContents)
         setupInstallInterceptor(
           rightView.webContents,
           getMainWindow,
-          openInTab,
+          (url, options) => {
+            if (!isolated && canOpen()) openInTab(url, options)
+          },
           undefined,
           async (targetUrl) => {
             const extension = await getExtensionSystem().installFromCrxUrl(targetUrl)
@@ -65,8 +101,15 @@ export function registerSplitViewHandlers(
       }
 
       await rightView.webContents.loadURL(targetUrl)
-      if (request !== openRequest || !rightView || rightView.webContents.isDestroyed()) return { success: false }
+      if (request !== openRequest || !rightView || rightView.webContents.isDestroyed())
+        return { success: false }
+      if (!canOpen(sourceId) || isolated) {
+        if (!splitMode) closeSplitView(getMainWindow)
+        return { success: false }
+      }
       splitMode = true
+      rightView.setVisible(true)
+      publish()
       layoutSplitView(getContentBounds)
       onLayoutChange()
 
@@ -80,6 +123,7 @@ export function registerSplitViewHandlers(
   ipcMain.handle('splitView:close', async (event) => {
     if (!isAllowed(event)) return false
     closeSplitView(getMainWindow)
+    publish()
     onLayoutChange()
     return true
   })
@@ -139,6 +183,7 @@ export function registerSplitViewHandlers(
     if (!isAllowed(event)) return false
     if (!rightView || !splitMode || rightView.webContents.isDestroyed()) return false
     const rightUrl = rightView.webContents.getURL()
+    if (leftUrl && !canOpen()) return false
     if (leftUrl) {
       const targetUrl = normalizeTarget(leftUrl)
       if (targetUrl) rightView.webContents.loadURL(targetUrl)
@@ -164,7 +209,7 @@ function layoutSplitView(
   rightView.setBounds({
     x: bounds.x + halfWidth + gap,
     y: bounds.y,
-    width: bounds.width - halfWidth - gap,
+    width: Math.max(0, bounds.width - halfWidth - gap),
     height: bounds.height
   })
 }
@@ -193,12 +238,12 @@ export function closeSplitView(getMainWindow: () => BaseWindow | null): void {
 }
 
 export function isSplitViewActive(): boolean {
-  return splitMode
+  return splitMode && !isolated
 }
 
 export function getLeftViewWidth(totalWidth: number): number {
-  if (!splitMode) return totalWidth
-  return Math.floor(totalWidth / 2) - 1
+  if (!isSplitViewActive()) return totalWidth
+  return Math.max(0, Math.floor(totalWidth / 2) - 1)
 }
 
 export function getRightView(): WebContentsView | null {

@@ -1,11 +1,10 @@
 {
   "name": "zhi-browser",
   "productName": "Zhi Browser",
-  "version": "3.3.0",
-  "description": "An Electron application with React and TypeScript",
+  "version": "4.0.0",
+  "description": "Zhi Browser · 雪线",
   "main": "./out/main/index.js",
-  "author": "example.com",
-  "homepage": "https://electron-vite.org",
+  "author": "Zhi Browser",
   "scripts": {
     "format": "prettier --write .",
     "lint": "eslint --cache .",
@@ -19,13 +18,20 @@
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
     "build:mac": "electron-vite build && electron-builder --mac",
-    "build:linux": "electron-vite build && electron-builder --linux"
+    "build:linux": "electron-vite build && electron-builder --linux",
+    "test": "npm run build && node scripts/qa/run.cjs smoke",
+    "test:full": "npm run build && node scripts/qa/run.cjs full",
+    "test:packaged": "node scripts/qa/run.cjs packaged",
+    "test:visual": "node scripts/qa/run.cjs matrix",
+    "test:performance": "node scripts/qa/run.cjs performance",
+    "test:soak": "node scripts/qa/run.cjs soak",
+    "ipc:generate": "node scripts/qa/channel-schema.cjs --write"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "@mozilla/readability": "^0.6.0",
-    "adm-zip": "^0.5.17",
+    "adm-zip": "^0.6.1",
     "tldts": "^7.0.30",
     "yaml": "^2.8.4"
   },
@@ -34,11 +40,11 @@
     "@electron-toolkit/eslint-config-ts": "^3.1.0",
     "@electron-toolkit/tsconfig": "^2.0.0",
     "@types/adm-zip": "^0.5.8",
-    "@types/node": "^22.19.1",
+    "@types/node": "24.19.5",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
-    "electron": "^39.2.6",
+    "electron": "45.7.0",
     "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "eslint": "^9.39.1",
@@ -51,5 +57,14 @@
     "react-dom": "^19.2.1",
     "typescript": "^5.9.3",
     "vite": "^7.2.6"
+  },
+  "overrides": {
+    "tar@^7": "8.1.8",
+    "app-builder-lib": {
+      "minimatch": "11.0.13"
+    },
+    "@electron/universal": {
+      "minimatch": "11.0.13"
+    }
   }
 }

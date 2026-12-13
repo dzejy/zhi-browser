@@ -1,14 +1,16 @@
-import { isTrustedUIEvent, registerAppRenderer, rendererArguments } from '../trusted-renderer'
-import { BrowserWindow, ipcMain, shell } from 'electron'
+import {
+  canCall,
+  isTrustedUIEvent,
+  registerAppRenderer,
+  rendererArgsFor
+} from '../trusted-renderer'
+import { ipcMain } from '../ipc-transport'
+import { BrowserWindow, shell } from 'electron'
 import type { BaseWindow, WebContents } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { updatePreferences } from '../settings'
-import {
-  addCustomCommand,
-  getCustomCommands,
-  removeCustomCommand
-} from './registry'
+import { addCustomCommand, getCustomCommands, removeCustomCommand } from './registry'
 import { CustomCommand } from './types'
 
 let paletteWindow: BrowserWindow | null = null
@@ -52,12 +54,12 @@ function openCommandPalette(): void {
     hasShadow: false,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: rendererArguments,
-      sandbox: false,
+      additionalArguments: rendererArgsFor('command'),
+      sandbox: true,
       contextIsolation: true
     }
   })
-  registerAppRenderer(paletteWindow.webContents)
+  registerAppRenderer(paletteWindow.webContents, 'command')
   paletteWindow.setMenu(null)
   paletteWindow.on('closed', () => {
     paletteWindow = null
@@ -76,17 +78,19 @@ function openCommandPalette(): void {
 }
 
 export function registerCommandPaletteHandlers(): void {
-  ipcMain.handle('command-palette:toggle', event => {
+  ipcMain.handle('command-palette:toggle', (event) => {
     if (!isTrustedUIEvent(event)) return { success: false }
     toggleCommandPalette()
     return { success: true }
   })
-  ipcMain.handle('command-palette:close', event => {
-    if (!isTrustedUIEvent(event)) return { success: false }
+  ipcMain.handle('command-palette:close', (event) => {
+    if (!canCall(event, 'command-palette:close')) return { success: false }
     if (paletteWindow && !paletteWindow.isDestroyed()) paletteWindow.close()
     return { success: true }
   })
-  ipcMain.handle('command-palette:get-custom', event => isTrustedUIEvent(event) ? getCustomCommands() : [])
+  ipcMain.handle('command-palette:get-custom', (event) =>
+    canCall(event, 'command-palette:get-custom') ? getCustomCommands() : []
+  )
   ipcMain.handle(
     'command-palette:add-custom',
     (event, cmd: Omit<CustomCommand, 'id' | 'createdAt'>) => {
@@ -97,31 +101,29 @@ export function registerCommandPaletteHandlers(): void {
   ipcMain.handle('command-palette:remove-custom', (event, id: string) => ({
     success: isTrustedUIEvent(event) && removeCustomCommand(id)
   }))
-  ipcMain.handle(
-    'command-palette:execute-custom',
-    async (event, selected: CustomCommand) => {
-      if (!isTrustedUIEvent(event)) return { success: false }
-      const cmd = getCustomCommands().find(item => item.id === selected?.id)
-      if (!cmd) return { success: false, error: '找不到该命令' }
-      try {
-        if (cmd.type === 'open-url') openUrlInTab(cmd.payload)
-        else if (cmd.type === 'run-js') {
-          const target = getDispatchWebContents()
-          if (!target || target.isDestroyed()) throw new Error('没有可执行此命令的网页')
-          await target.executeJavaScript(cmd.payload, true)
-        } else if (cmd.type === 'launch-app') {
-          const error = await shell.openPath(cmd.payload)
-          if (error) throw new Error('无法打开指定的应用')
-        } else if (cmd.type === 'set-pref') {
-          const patch = JSON.parse(cmd.payload)
-          if (!patch || Array.isArray(patch) || typeof patch !== 'object') throw new Error('设置格式无效')
-          updatePreferences(patch)
-        }
-      } catch {
-        return { success: false, error: '命令执行失败，请检查命令内容和当前页面' }
+  ipcMain.handle('command-palette:execute-custom', async (event, selected: CustomCommand) => {
+    if (!canCall(event, 'command-palette:execute-custom')) return { success: false }
+    const cmd = getCustomCommands().find((item) => item.id === selected?.id)
+    if (!cmd) return { success: false, error: '找不到该命令' }
+    try {
+      if (cmd.type === 'open-url') openUrlInTab(cmd.payload)
+      else if (cmd.type === 'run-js') {
+        const target = getDispatchWebContents()
+        if (!target || target.isDestroyed()) throw new Error('没有可执行此命令的网页')
+        await target.executeJavaScript(cmd.payload, true)
+      } else if (cmd.type === 'launch-app') {
+        const error = await shell.openPath(cmd.payload)
+        if (error) throw new Error('无法打开指定的应用')
+      } else if (cmd.type === 'set-pref') {
+        const patch = JSON.parse(cmd.payload)
+        if (!patch || Array.isArray(patch) || typeof patch !== 'object')
+          throw new Error('设置格式无效')
+        updatePreferences(patch)
       }
-      if (paletteWindow && !paletteWindow.isDestroyed()) paletteWindow.close()
-      return { success: true }
+    } catch {
+      return { success: false, error: '命令执行失败，请检查命令内容和当前页面' }
     }
-  )
+    if (paletteWindow && !paletteWindow.isDestroyed()) paletteWindow.close()
+    return { success: true }
+  })
 }

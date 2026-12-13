@@ -1,12 +1,54 @@
+import { diagnosticCode } from '../shared/diagnostics'
+import type { PreloadAPI } from '../shared/preload-api'
+import type {
+  RequestKey,
+  RequestArgs,
+  RequestResult,
+  HistoryOptions,
+  BookmarkPatch
+} from '../shared/ipc'
+import { bridgeFor, ROLE_ARGUMENT } from '../shared/tool-capabilities'
+import { applyChanges, type BrowserDelta } from '../shared/browser-delta'
+import type { BrowserState } from '../shared/types'
 /* eslint-disable @typescript-eslint/explicit-function-return-type */
-import { contextBridge, ipcRenderer, webFrame } from 'electron'
+import { contextBridge, ipcRenderer as electronIPC, webFrame } from 'electron'
 import type { BrowserLayout, SidePanelType } from '../shared/types'
-import type { AISelectionAction } from '../shared/aiTypes'
+import type { AIStart } from '../shared/aiTypes'
 import { storePageExtensionId } from '../shared/web-store-page'
 
 import { matchesRendererEntry, RENDERER_ENTRY_ARGUMENT } from '../shared/renderer-entry'
-const rendererEntry = process.argv.find(arg => arg.startsWith(RENDERER_ENTRY_ARGUMENT))?.slice(RENDERER_ENTRY_ARGUMENT.length)
-const isRendererApp = process.isMainFrame && !!rendererEntry && matchesRendererEntry(location.href, rendererEntry)
+import type {
+  InvokeResult,
+  InvokeChannel,
+  SendChannel,
+  ChannelArguments
+} from '../shared/ipc-validation'
+
+// Restrict outgoing wire names and parameter kinds at compile time. The main
+// process checks the same contracts at runtime even for non-shell senders.
+const ipcRenderer = {
+  invoke<C extends InvokeChannel>(
+    channel: C,
+    ...args: ChannelArguments<C>
+  ): Promise<InvokeResult<C>> {
+    return electronIPC.invoke(channel, ...args)
+  },
+  send<C extends SendChannel>(channel: C, ...args: ChannelArguments<C>): void {
+    electronIPC.send(channel, ...args)
+  },
+  sendSync<C extends SendChannel>(channel: C, ...args: ChannelArguments<C>): unknown {
+    return electronIPC.sendSync(channel, ...args)
+  },
+  on: electronIPC.on.bind(electronIPC),
+  once: electronIPC.once.bind(electronIPC),
+  removeListener: electronIPC.removeListener.bind(electronIPC)
+}
+
+const rendererEntry = process.argv
+  .find((arg) => arg.startsWith(RENDERER_ENTRY_ARGUMENT))
+  ?.slice(RENDERER_ENTRY_ARGUMENT.length)
+const isRendererApp =
+  process.isMainFrame && !!rendererEntry && matchesRendererEntry(location.href, rendererEntry)
 let requestedInitialPanelType = false
 
 interface UserScriptSummary {
@@ -32,9 +74,26 @@ interface UserScriptInstallResult {
   error?: string
 }
 
+function request<K extends RequestKey>(
+  channel: K,
+  ...args: RequestArgs<K>
+): Promise<RequestResult<K>> {
+  return electronIPC.invoke(channel, ...args)
+}
+function subscribe<T>(channel: string, callback: (value: T) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, value: T): void => callback(value)
+  ipcRenderer.on(channel, handler)
+  return () => {
+    ipcRenderer.removeListener(channel, handler)
+  }
+}
 const api = {
+  readMetrics: () => request('metrics:read'),
+  clearMetrics: () => request('metrics:clear'),
+  countInterfaceClick: () => request('metrics:click'),
   // ===== Tab commands =====
-  createTab: (url?: string, foreground?: boolean) => ipcRenderer.send('tab:create', { url, foreground }),
+  createTab: (url?: string, foreground?: boolean) =>
+    ipcRenderer.send('tab:create', { url, foreground }),
   closeTab: (tabId: string) => ipcRenderer.send('tab:close', { tabId }),
   switchTab: (tabId: string) => ipcRenderer.send('tab:switch', { tabId }),
   loadUrl: (tabId: string, url: string) => ipcRenderer.send('tab:load-url', { tabId, url }),
@@ -47,7 +106,7 @@ const api = {
   zoomOut: (tabId: string) => ipcRenderer.send('tab:zoom', { tabId, action: 'out' }),
   zoomReset: (tabId: string) => ipcRenderer.send('tab:zoom', { tabId, action: 'reset' }),
   togglePin: (tabId: string) => ipcRenderer.send('tab:toggle-pin', { tabId }),
-  restoreClosed: () => ipcRenderer.send('tab:restore-closed'),
+  restoreClosed: (id?: string) => ipcRenderer.send('tab:restore-closed', id),
   moveTab: (tabId: string, toIndex: number) => ipcRenderer.send('tab:move', { tabId, toIndex }),
   openUrl: (url: string, newTab?: boolean) => ipcRenderer.send('tab:open-url', { url, newTab }),
   setAllMenuSectionTitle: (label: string) =>
@@ -87,8 +146,11 @@ const api = {
     ipcRenderer.invoke('bookmark:add-current', { url, title, favicon }),
   removeBookmark: (url: string) => ipcRenderer.invoke('bookmark:remove', { url }),
   getBookmarks: () => ipcRenderer.invoke('bookmark:list'),
-  updateBookmark: (id: string, title: string, url: string) =>
-    ipcRenderer.invoke('bookmarks:update', id, title, url),
+  // Compatibility adapter. The main-process mutation always returns SaveResult.
+  updateBookmark: async (id: string, title: string, url: string) => {
+    await request('bookmarks:update', id, { title, url })
+    return ipcRenderer.invoke('bookmark:list')
+  },
   clearBookmarks: () => ipcRenderer.invoke('bookmarks:clear'),
   toggleBookmarkBar: () => ipcRenderer.invoke('bookmarkBar:toggle'),
   getBookmarkBarVisible: () => ipcRenderer.invoke('bookmarkBar:get-visible'),
@@ -98,8 +160,7 @@ const api = {
     ipcRenderer.invoke('history:list', { limit, query }),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
   removeHistoryEntry: (id: string) => ipcRenderer.invoke('history:remove', id),
-  historyGetAll: (options?: { limit?: number; offset?: number; search?: string }) =>
-    ipcRenderer.invoke('history:getAll', options),
+  historyGetAll: (options?: HistoryOptions) => request('history:getAll', options),
   historyDelete: (ids: string[]) => ipcRenderer.invoke('history:delete', ids),
   historyClear: () => ipcRenderer.invoke('history:clear'),
   historySearch: (keyword: string) => ipcRenderer.invoke('history:search', keyword),
@@ -111,22 +172,28 @@ const api = {
   bookmarksAdd: (entry: { url: string; title: string; folder?: string; favicon?: string }) =>
     ipcRenderer.invoke('bookmarks:add', entry),
   bookmarksDelete: (ids: string[]) => ipcRenderer.invoke('bookmarks:delete', ids),
-  bookmarksUpdate: (id: string, updates: Record<string, unknown>) =>
-    ipcRenderer.invoke('bookmarks:update', id, updates),
+  bookmarksUpdate: (id: string, updates: BookmarkPatch) => request('bookmarks:update', id, updates),
   bookmarksGetFolders: () => ipcRenderer.invoke('bookmarks:getFolders'),
   bookmarksSearch: (keyword: string) => ipcRenderer.invoke('bookmarks:search', keyword),
   bookmarksGetForAI: (query: string) => ipcRenderer.invoke('bookmarks:getForAI', query),
 
   // ===== Downloads =====
   getDownloads: () => ipcRenderer.invoke('downloads:list'),
+  controlDownload: (id: string, action: 'pause' | 'resume' | 'cancel') =>
+    ipcRenderer.invoke('downloads:control', id, action),
   openDownloadFile: (downloadId: string) => ipcRenderer.invoke('downloads:open-file', downloadId),
   showInFolder: (downloadId: string) => ipcRenderer.invoke('downloads:show-in-folder', downloadId),
   showDownloadInFolder: (downloadId: string) =>
     ipcRenderer.invoke('downloads:show-in-folder', downloadId),
   removeDownload: (downloadId: string) => ipcRenderer.invoke('downloads:remove', downloadId),
-  clearDownloads: () => ipcRenderer.invoke('downloads:clear'),
+  clearDownloads: (ids?: string[]) => ipcRenderer.invoke('downloads:clear', ids),
 
   // ===== Settings =====
+  rulesList: () => ipcRenderer.invoke('rules:list'),
+  rulesSave: (book: import('../shared/rules').RuleBook) => ipcRenderer.invoke('rules:save', book),
+  rulesImport: () => ipcRenderer.invoke('rules:import'),
+  rulesExport: () => ipcRenderer.invoke('rules:export'),
+  rulesClearLog: () => ipcRenderer.invoke('rules:clear-log'),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (settings: Record<string, unknown>) =>
     ipcRenderer.invoke('settings:update', settings),
@@ -167,7 +234,26 @@ const api = {
   youAskCurrentPage: () => ipcRenderer.invoke('ai:you-ask-page'),
   explainCurrentPage: () => ipcRenderer.invoke('ai:explain-page'),
   askCurrentPage: (question: string) => ipcRenderer.invoke('ai:ask-page', question),
-  chatWithAI: (message: string, history?: Array<{role: 'user' | 'assistant'; content: string}>) => ipcRenderer.invoke('ai:chat', message, history),
+  chatWithAI: (message: string, history?: Array<{ role: 'user' | 'assistant'; content: string }>) =>
+    ipcRenderer.invoke('ai:chat', message, history),
+  aiProfiles: () => ipcRenderer.invoke('ai:profiles'),
+  aiSaveProfile: (name: string) => ipcRenderer.invoke('ai:save-profile', name),
+  aiUseProfile: (id: string) => ipcRenderer.invoke('ai:use-profile', id),
+  aiDeleteProfile: (id: string) => ipcRenderer.invoke('ai:delete-profile', id),
+  aiResearch: (input: import('../shared/aiTypes').ResearchInput) =>
+    ipcRenderer.invoke('ai:research', input),
+  aiPreviewImage: (ref: import('../shared/aiTypes').PageReference) =>
+    ipcRenderer.invoke('ai:preview-image', ref),
+  aiDiscardImage: (id: string) => ipcRenderer.invoke('ai:discard-image', id),
+  aiNoteList: () => ipcRenderer.invoke('ai:note-list'),
+  aiPrepareCompare: (ids: string[]) => ipcRenderer.invoke('ai:prepare-compare', ids),
+  onAIPartial: (callback: (text: string) => void) => {
+    const handler = (_event: unknown, text: string): void => callback(text)
+    ipcRenderer.on('ai:partial', handler)
+    return () => {
+      ipcRenderer.removeListener('ai:partial', handler)
+    }
+  },
   cancelAIRequest: () => ipcRenderer.invoke('ai:cancel'),
   aiSearchLibrary: (query: string) => ipcRenderer.invoke('ai:search-library', query),
   translateSelection: () => ipcRenderer.invoke('ai:translate-selection'),
@@ -176,6 +262,7 @@ const api = {
   translatePage: (enable: boolean): Promise<void> => ipcRenderer.invoke('translate:page', enable),
 
   // ===== Proxy =====
+  proxyDiagnose: (host: string) => ipcRenderer.invoke('proxy:diagnose', host),
   proxyUpdateSubscription: (url: string) => ipcRenderer.invoke('proxy:updateSubscription', url),
   proxyGetGroups: () => ipcRenderer.invoke('proxy:getGroups'),
   proxyGetNodes: (group: string) => ipcRenderer.invoke('proxy:getNodes', group),
@@ -219,7 +306,8 @@ const api = {
   extensionsGetAll: () => ipcRenderer.invoke('ext:getAll'),
   extensionsInstallLocal: () => ipcRenderer.invoke('ext:installLocal'),
   extensionsInstallCrxFile: () => ipcRenderer.invoke('ext:installCrxFile'),
-  extensionsInstallWebStore: (urlOrId: string) => ipcRenderer.invoke('ext:installWebStore', urlOrId),
+  extensionsInstallWebStore: (urlOrId: string) =>
+    ipcRenderer.invoke('ext:installWebStore', urlOrId),
   extensionsInstallCrxUrl: (url: string) => ipcRenderer.invoke('ext:installCrxUrl', url),
   extensionsGetPermissionsDetail: (id: string) =>
     ipcRenderer.invoke('ext:getPermissionsDetail', id),
@@ -235,17 +323,21 @@ const api = {
   // ===== Reader mode =====
   readerEnter: () => ipcRenderer.invoke('reader:enter'),
   readerExit: () => ipcRenderer.invoke('reader:exit'),
-  readerState: (): Promise<{reader: boolean; translating: boolean; available: boolean}> =>
+  readerState: (): Promise<{ reader: boolean; translating: boolean; available: boolean }> =>
     ipcRenderer.invoke('reader:state'),
   onReadingModesChanged: (callback: () => void): (() => void) => {
     const handler = (): void => callback()
     ipcRenderer.on('reader:modes-changed', handler)
-    return () => { ipcRenderer.removeListener('reader:modes-changed', handler) }
+    return () => {
+      ipcRenderer.removeListener('reader:modes-changed', handler)
+    }
   },
   onPageAction: (callback: (action: 'reader' | 'translate') => void): (() => void) => {
     const handler = (_event: unknown, action: 'reader' | 'translate'): void => callback(action)
     ipcRenderer.on('browser:page-action', handler)
-    return () => { ipcRenderer.removeListener('browser:page-action', handler) }
+    return () => {
+      ipcRenderer.removeListener('browser:page-action', handler)
+    }
   },
   readerCanExtract: () => ipcRenderer.invoke('reader:canExtract'),
 
@@ -262,13 +354,8 @@ const api = {
   downloaderGetConfig: () => ipcRenderer.invoke('downloader:getConfig'),
 
   // ===== Builtin downloader =====
-  builtinDownloadStart: (options: {
-    url: string
-    savePath?: string
-    filename?: string
-    threads?: number
-    referer?: string
-  }) => ipcRenderer.invoke('builtin-download:start', options),
+  builtinDownloadStart: (options: import('../main/downloader/types').DownloadOptions) =>
+    ipcRenderer.invoke('builtin-download:start', options),
   builtinDownloadPause: (id: string) => ipcRenderer.invoke('builtin-download:pause', id),
   builtinDownloadResume: (id: string) => ipcRenderer.invoke('builtin-download:resume', id),
   builtinDownloadCancel: (id: string) => ipcRenderer.invoke('builtin-download:cancel', id),
@@ -278,11 +365,7 @@ const api = {
   builtinDownloadClearCompleted: () => ipcRenderer.invoke('builtin-download:clearCompleted'),
   builtinDownloadOpenFile: (id: string) => ipcRenderer.invoke('builtin-download:openFile', id),
   builtinDownloadOpenFolder: (id: string) => ipcRenderer.invoke('builtin-download:openFolder', id),
-  onDownloadProgress: (callback: (progress: unknown) => void): (() => void) => {
-    const handler = (_e: unknown, progress: unknown) => callback(progress)
-    ipcRenderer.on('download:progress', handler)
-    return () => ipcRenderer.removeListener('download:progress', handler)
-  },
+  onDownloadProgress: (callback) => subscribe('download:progress', callback),
 
   // ===== Tab preview =====
   tabPreviewCapture: (tabId: number): Promise<string | null> =>
@@ -295,25 +378,27 @@ const api = {
     kind?: 'image' | 'newtab'
   }): Promise<void> => ipcRenderer.invoke('tabPreview:show', options),
   tabPreviewHide: (): Promise<void> => ipcRenderer.invoke('tabPreview:hide'),
-// Web panel
+  // Web panel
   onWebPanelsChanged: (callback: () => void): (() => void) => {
     const handler = (): void => callback()
     ipcRenderer.on('webpanel:changed', handler)
-    return () => { ipcRenderer.removeListener('webpanel:changed', handler) }
+    return () => {
+      ipcRenderer.removeListener('webpanel:changed', handler)
+    }
   },
   webPanelGetAll: () => ipcRenderer.invoke('webpanel:getAll'),
-webPanelAdd: (item: { name: string; url: string; icon: string }) =>
-  ipcRenderer.invoke('webpanel:add', item),
-webPanelRemove: (id: string) => ipcRenderer.invoke('webpanel:remove', id),
-webPanelUpdate: (id: string, updates: { name?: string; url?: string; icon?: string }) =>
-  ipcRenderer.invoke('webpanel:update', id, updates),
-webPanelToggle: (id: string) => ipcRenderer.invoke('webpanel:toggle', id),
-webPanelHide: () => ipcRenderer.invoke('webpanel:hide'),
-webPanelIsVisible: () => ipcRenderer.invoke('webpanel:isVisible'),
-webPanelGetActive: () => ipcRenderer.invoke('webpanel:getActive'),
-webPanelSetWidth: (width: number) => ipcRenderer.invoke('webpanel:setWidth', width),
-webPanelReorder: (ids: string[]) => ipcRenderer.invoke('webpanel:reorder', ids),
-webPanelRelayout: () => ipcRenderer.invoke('webpanel:relayout'),
+  webPanelAdd: (item: { name: string; url: string; icon: string }) =>
+    ipcRenderer.invoke('webpanel:add', item),
+  webPanelRemove: (id: string) => ipcRenderer.invoke('webpanel:remove', id),
+  webPanelUpdate: (id: string, updates: { name?: string; url?: string; icon?: string }) =>
+    ipcRenderer.invoke('webpanel:update', id, updates),
+  webPanelToggle: (id: string) => ipcRenderer.invoke('webpanel:toggle', id),
+  webPanelHide: () => ipcRenderer.invoke('webpanel:hide'),
+  webPanelIsVisible: () => ipcRenderer.invoke('webpanel:isVisible'),
+  webPanelGetActive: () => ipcRenderer.invoke('webpanel:getActive'),
+  webPanelSetWidth: (width: number) => ipcRenderer.invoke('webpanel:setWidth', width),
+  webPanelReorder: (ids: string[]) => ipcRenderer.invoke('webpanel:reorder', ids),
+  webPanelRelayout: () => ipcRenderer.invoke('webpanel:relayout'),
 
   // Quick Search
   quickSearchGetEngine: () => ipcRenderer.invoke('quickSearch:getEngine'),
@@ -342,22 +427,28 @@ webPanelRelayout: () => ipcRenderer.invoke('webpanel:relayout'),
     backgroundDataUrl?: string
   }) => ipcRenderer.invoke('themes:create-custom', input),
   themesRemove: (themeId: string) => ipcRenderer.invoke('themes:remove', themeId),
-  onThemeChanged: (callback: (snapshot: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, snapshot: unknown): void => callback(snapshot)
-    ipcRenderer.on('theme:changed', handler)
-    return () => ipcRenderer.removeListener('theme:changed', handler)
-  },
+  onThemeChanged: (callback) => subscribe('theme:changed', callback),
 
-// Proxy
-proxyToggle: (enable: boolean) => ipcRenderer.invoke('proxy:toggle', enable),
-proxyStatus: () => ipcRenderer.invoke('proxy:status'),
+  // Proxy
+  proxyToggle: (enable: boolean) => ipcRenderer.invoke('proxy:toggle', enable),
+  proxyStatus: () => ipcRenderer.invoke('proxy:status'),
   // ===== Mouse gestures =====
   gestureExecute: (action: string, webContentsId: number): Promise<boolean> =>
     ipcRenderer.invoke('gesture:execute', action, webContentsId),
-  gestureGetConfig: (): Promise<Array<{ pattern: string; action: string; label: string }>> =>
-    ipcRenderer.invoke('gesture:getConfig'),
+  gestureGetConfig: async (): Promise<Array<{ pattern: string; action: string; label: string }>> =>
+    (await ipcRenderer.invoke('gesture:getConfig'))?.patterns ?? [],
 
   // ===== Split view =====
+  onSplitState: (callback: (state: { active: boolean; rightUrl: string | null }) => void) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      state: { active: boolean; rightUrl: string | null }
+    ): void => callback(state)
+    ipcRenderer.on('splitView:state', handler)
+    return () => {
+      ipcRenderer.removeListener('splitView:state', handler)
+    }
+  },
   splitViewOpen: (url: string): Promise<{ success: boolean }> =>
     ipcRenderer.invoke('splitView:open', url),
   splitViewClose: (): Promise<boolean> => ipcRenderer.invoke('splitView:close'),
@@ -373,18 +464,51 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
   // ===== Browser state =====
   getBrowserState: () => ipcRenderer.invoke('browser:get-state'),
   getAboutInfo: () => ipcRenderer.invoke('browser:get-about-info'),
+  pasteAndGo: (tabId: string) => ipcRenderer.invoke('address:paste', tabId),
   copyToClipboard: (text: string) => ipcRenderer.invoke('util:copy-to-clipboard', text),
 
   // ===== Listeners (Main → Renderer) =====
-  onBrowserState: (callback: (state: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, state: unknown) => callback(state)
-    ipcRenderer.on('browser:state', handler)
-    return () => ipcRenderer.removeListener('browser:state', handler)
+  onBrowserDelta: (callback: (delta: BrowserDelta) => void) => {
+    const incoming = (_event: unknown, delta: BrowserDelta): void => callback(delta)
+    ipcRenderer.on('browser:delta', incoming)
+    return () => {
+      ipcRenderer.removeListener('browser:delta', incoming)
+    }
+  },
+  // Compatibility for clients still consuming a full snapshot.
+  onBrowserState: (callback: (state: BrowserState) => void): (() => void) => {
+    let current: BrowserState | undefined
+    let closed = false
+    const snapshot = async (emit: boolean): Promise<void> => {
+      const state = (await ipcRenderer.invoke('browser:get-state')) as BrowserState
+      if (closed || (current && (state.revision ?? 0) < (current.revision ?? 0))) return
+      current = state
+      if (emit) callback(state)
+    }
+    const handler = (_event: unknown, delta: BrowserDelta): void => {
+      if (!current || delta.revision !== (current.revision ?? 0) + 1) {
+        void snapshot(true).catch(() => {})
+        return
+      }
+      current = applyChanges(current, delta)
+      callback(current)
+    }
+    ipcRenderer.on('browser:delta', handler)
+    void snapshot(false).catch(() => {})
+    return () => {
+      closed = true
+      ipcRenderer.removeListener('browser:delta', handler)
+    }
   },
   onFocusAddressBar: (callback: () => void): (() => void) => {
     const handler = () => callback()
     ipcRenderer.on('browser:focus-address-bar', handler)
     return () => ipcRenderer.removeListener('browser:focus-address-bar', handler)
+  },
+  onSearchTabs: (callback: () => void): (() => void) => {
+    const handler = (): void => callback()
+    ipcRenderer.on('browser:search-tabs', handler)
+    return () => ipcRenderer.removeListener('browser:search-tabs', handler)
   },
   onFocusFind: (callback: () => void): (() => void) => {
     const handler = () => callback()
@@ -401,11 +525,7 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
     ipcRenderer.on('bookmarkBar:visibility-changed', handler)
     return () => ipcRenderer.removeListener('bookmarkBar:visibility-changed', handler)
   },
-  onBookmarksChanged: (callback: (bookmarks: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, bookmarks: unknown): void => callback(bookmarks)
-    ipcRenderer.on('bookmarks:changed', handler)
-    return () => ipcRenderer.removeListener('bookmarks:changed', handler)
-  },
+  onBookmarksChanged: (callback) => subscribe('bookmarks:changed', callback),
   onFindResult: (
     callback: (result: { activeMatchOrdinal: number; matches: number }) => void
   ): (() => void) => {
@@ -414,36 +534,16 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
     ipcRenderer.on('browser:find-result', handler)
     return () => ipcRenderer.removeListener('browser:find-result', handler)
   },
-  onDownloadUpdate: (callback: (item: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, item: unknown): void => callback(item)
-    ipcRenderer.on('browser:download-update', handler)
-    return () => ipcRenderer.removeListener('browser:download-update', handler)
-  },
-  onDownloadCompleted: (callback: (item: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, item: unknown): void => callback(item)
-    ipcRenderer.on('browser:download-completed', handler)
-    return () => ipcRenderer.removeListener('browser:download-completed', handler)
-  },
+  onDownloadUpdate: (callback) => subscribe('browser:download-update', callback),
+  onDownloadCompleted: (callback) => subscribe('browser:download-completed', callback),
   onHoverUrl: (callback: (url: string) => void): (() => void) => {
     const handler = (_event: unknown, url: string): void => callback(url)
     ipcRenderer.on('browser:hover-url', handler)
     return () => ipcRenderer.removeListener('browser:hover-url', handler)
   },
-  onAdBlockStateChanged: (callback: (state: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, state: unknown): void => callback(state)
-    ipcRenderer.on('adblock:state-changed', handler)
-    return () => ipcRenderer.removeListener('adblock:state-changed', handler)
-  },
-  onToast: (callback: (msg: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, msg: unknown) => callback(msg)
-    ipcRenderer.on('browser:toast', handler)
-    return () => ipcRenderer.removeListener('browser:toast', handler)
-  },
-  onSettings: (callback: (settings: unknown) => void): (() => void) => {
-    const handler = (_event: unknown, settings: unknown) => callback(settings)
-    ipcRenderer.on('browser:settings', handler)
-    return () => ipcRenderer.removeListener('browser:settings', handler)
-  },
+  onAdBlockStateChanged: (callback) => subscribe('adblock:state-changed', callback),
+  onToast: (callback) => subscribe('browser:toast', callback),
+  onSettings: (callback) => subscribe('browser:settings', callback),
   onOpenHistoryPanel: (callback: () => void): (() => void) => {
     const handler = () => callback()
     ipcRenderer.on('browser:open-history-panel', handler)
@@ -483,8 +583,8 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
       ipcRenderer.removeListener('browser:toggle-ai-panel', handler)
     }
   },
-  onAITriggerAction: (callback: (action: AISelectionAction) => void): (() => void) => {
-    const handler = (_event: unknown, action: AISelectionAction): void => callback(action)
+  onAITriggerAction: (callback: (action: AIStart) => void): (() => void) => {
+    const handler = (_event: unknown, action: AIStart): void => callback(action)
     ipcRenderer.on('ai:trigger-action', handler)
     return () => ipcRenderer.removeListener('ai:trigger-action', handler)
   },
@@ -530,6 +630,13 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
   },
 
   // ===== Workspace =====
+  onWorkspaceChanged: (callback: () => void) => {
+    const fn = (): void => callback()
+    ipcRenderer.on('workspace:changed', fn)
+    return () => {
+      ipcRenderer.removeListener('workspace:changed', fn)
+    }
+  },
   workspaceGetState: () => ipcRenderer.invoke('workspace:getState'),
   workspaceGetAll: () => ipcRenderer.invoke('workspace:getAll'),
   workspaceGetActive: () => ipcRenderer.invoke('workspace:getActive'),
@@ -549,12 +656,10 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
     ipcRenderer.invoke('workspace:unpinTab', wsId, tabId),
   workspaceSetLayout: (layout: 'horizontal' | 'vertical') =>
     ipcRenderer.invoke('workspace:setLayout', layout),
-  workspaceSetSidebarWidth: (w: number) =>
-    ipcRenderer.invoke('workspace:setSidebarWidth', w),
+  workspaceSetSidebarWidth: (w: number) => ipcRenderer.invoke('workspace:setSidebarWidth', w),
   workspaceSetSidebarCollapsed: (v: boolean) =>
     ipcRenderer.invoke('workspace:setSidebarCollapsed', v),
-  workspaceSetAutoCollapse: (v: boolean) =>
-    ipcRenderer.invoke('workspace:setAutoCollapse', v),
+  workspaceSetAutoCollapse: (v: boolean) => ipcRenderer.invoke('workspace:setAutoCollapse', v),
 
   // ===== Shortcuts =====
   shortcutsGetAll: () => ipcRenderer.invoke('shortcuts:getAll'),
@@ -567,17 +672,13 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
   shortcutsResetAll: () => ipcRenderer.invoke('shortcuts:reset-all'),
   shortcutsOpenSettings: () => ipcRenderer.invoke('shortcuts:open-settings'),
   shortcutsCloseSettings: () => ipcRenderer.invoke('shortcuts:close-settings'),
-  onShortcutsChanged: (callback: (list: unknown) => void): (() => void) => {
-    const handler = (_e: unknown, list: unknown) => callback(list)
-    ipcRenderer.on('shortcuts:changed', handler)
-    return () => ipcRenderer.removeListener('shortcuts:changed', handler)
-  },
+  onShortcutsChanged: (callback) => subscribe('shortcuts:changed', callback),
 
   // ===== Screenshot =====
   screenshotOpen: () => ipcRenderer.invoke('screenshot:open'),
   screenshotGetSource: () => ipcRenderer.invoke('screenshot:get-source'),
   screenshotComplete: (payload: {
-    action: 'copy' | 'save' | 'pin'
+    action: 'copy' | 'save' | 'pin' | 'ask'
     dataUrl: string
     rect?: { x: number; y: number; width: number; height: number }
   }) => ipcRenderer.invoke('screenshot:complete', payload),
@@ -679,22 +780,36 @@ proxyStatus: () => ipcRenderer.invoke('proxy:status'),
     ipcRenderer.on('password:fill-prompt', handler)
     return () => ipcRenderer.removeListener('password:fill-prompt', handler)
   }
-}
+} satisfies PreloadAPI
 
-if (process.contextIsolated && process.isMainFrame && !isRendererApp && /^https?:$/.test(location.protocol)) {
+if (
+  process.contextIsolated &&
+  process.isMainFrame &&
+  !isRendererApp &&
+  /^https?:$/.test(location.protocol)
+) {
   type PreparedScript = {
     worldId: number
     token: string
     runAt: 'document-start' | 'document-end' | 'document-idle'
     source: Electron.WebSource
   }
-  const end = document.readyState !== 'loading' ? Promise.resolve() :
-    new Promise<void>(resolve => document.addEventListener('DOMContentLoaded', () => resolve(), { once: true }))
-  const idle = document.readyState === 'complete' ? Promise.resolve() :
-    new Promise<void>(resolve => window.addEventListener('load', () => resolve(), { once: true }))
+  const end =
+    document.readyState !== 'loading'
+      ? Promise.resolve()
+      : new Promise<void>((resolve) =>
+          document.addEventListener('DOMContentLoaded', () => resolve(), { once: true })
+        )
+  const idle =
+    document.readyState === 'complete'
+      ? Promise.resolve()
+      : new Promise<void>((resolve) =>
+          window.addEventListener('load', () => resolve(), { once: true })
+        )
   const phases = { 'document-end': end, 'document-idle': idle }
   try {
-    const scripts: PreparedScript[] = ipcRenderer.sendSync('userscript:prepare')
+    const prepared = ipcRenderer.sendSync('userscript:prepare')
+    const scripts: PreparedScript[] = Array.isArray(prepared) ? prepared : []
     for (const script of scripts) {
       const run = () => {
         if (script.token) {
@@ -706,9 +821,11 @@ if (process.contextIsolated && process.isMainFrame && !isRendererApp && /^https?
         return webFrame.executeJavaScriptInIsolatedWorld(script.worldId, [script.source])
       }
       const done = script.runAt === 'document-start' ? run() : phases[script.runAt].then(run)
-      done.catch(error => console.warn('[UserScript] 脚本执行失败', String(error)))
+      done.catch((error) => console.warn('[UserScript] 脚本执行失败', diagnosticCode(error)))
     }
-  } catch (error) { console.warn('[UserScript] 无法读取页面脚本', String(error)) }
+  } catch (error) {
+    console.warn('[UserScript] 无法读取页面脚本', diagnosticCode(error))
+  }
 }
 
 window.addEventListener('message', async (event) => {
@@ -756,24 +873,70 @@ window.addEventListener('message', async (event) => {
   }
 })
 
-ipcRenderer.on('splitView:openFromMenu', (_event, url: string) => {
-  ipcRenderer.invoke('splitView:open', url).catch(() => {})
+ipcRenderer.on('splitView:openFromMenu', (_event, url: string, sourceId: string) => {
+  ipcRenderer.invoke('splitView:open', url, sourceId).catch(() => {})
 })
 
 if (!isRendererApp) {
+  // Only the top document can checkpoint its vertical position. Never send a
+  // URL, selection, form value or scroll event payload across this boundary.
+  if (process.isMainFrame) {
+    let previousY = 0
+    let previous = -Infinity
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const checkpoint = (): void => {
+      if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
+      const y = Math.max(0, Math.round(window.scrollY))
+      if (y === previousY) return
+      previousY = y
+      previous = performance.now()
+      ipcRenderer.send('page:scroll-position', y)
+    }
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (performance.now() - previous >= 160) checkpoint()
+        else timer ??= setTimeout(checkpoint, 160)
+      },
+      { passive: true }
+    )
+    // A tab can be hidden between scrollTo() and the next animation frame.
+    // Read the final top even if the browser hasn't dispatched 'scroll' yet.
+    ipcRenderer.on('page:checkpoint-scroll', checkpoint)
+    window.addEventListener('blur', checkpoint)
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) checkpoint()
+    })
+  }
   // Controlled editors may update defaultValue along with value. Keep only a dirty
   // marker on the edited element so a later hibernation check can protect the draft.
-  document.addEventListener('input', event => {
-    if (event.isTrusted && event.target instanceof HTMLElement &&
-      (event.target.matches('input, textarea, select') || event.target.isContentEditable)) {
-      event.target.setAttribute('data-zhi-unsaved-edit', '')
-    }
-  }, true)
-  document.addEventListener('close', event => {
-    if (event.isTrusted && event.target instanceof HTMLDialogElement && event.target.id === 'zhi-reader-dialog') {
-      ipcRenderer.send('reader:closed')
-    }
-  }, true)
+  document.addEventListener(
+    'input',
+    (event) => {
+      if (
+        event.isTrusted &&
+        event.target instanceof HTMLElement &&
+        (event.target.matches('input, textarea, select') || event.target.isContentEditable)
+      ) {
+        event.target.setAttribute('data-zhi-unsaved-edit', '')
+      }
+    },
+    true
+  )
+  document.addEventListener(
+    'close',
+    (event) => {
+      if (
+        event.isTrusted &&
+        event.target instanceof HTMLDialogElement &&
+        event.target.id === 'zhi-reader-dialog'
+      ) {
+        ipcRenderer.send('reader:closed')
+      }
+    },
+    true
+  )
   document.addEventListener(
     'mousedown',
     (event) => {
@@ -784,7 +947,122 @@ if (!isRendererApp) {
 
   void (function setupMouseGesture() {
     const threshold = 30
-    const knownGestures = new Set(['L', 'R', 'D', 'U', 'DR', 'UD', 'DU', 'LR', 'RD'])
+    let knownGestures = new Set<string>()
+    let superDrag = false
+    let changed = false
+    function configure(
+      config: { patterns: { pattern: string }[]; superDrag: boolean } | null
+    ): void {
+      if (!config) return
+      knownGestures = new Set(config.patterns.map((item) => item.pattern))
+      superDrag = config.superDrag
+    }
+    ipcRenderer.on('gesture:changed', (_event, config) => {
+      changed = true
+      configure(config)
+    })
+    void ipcRenderer
+      .invoke('gesture:getConfig')
+      .then((config) => {
+        if (!changed) configure(config)
+      })
+      .catch(() => {})
+
+    const run = (pattern: string): void => {
+      void ipcRenderer.invoke('gesture:execute', pattern).catch(() => {})
+    }
+    document.addEventListener(
+      'dblclick',
+      (event) => {
+        if (
+          !event.isTrusted ||
+          event.button !== 0 ||
+          !knownGestures.has('blank') ||
+          !(event.target instanceof HTMLElement) ||
+          event.target.isContentEditable ||
+          event.target.closest('input,textarea,button,a,select,video,[role],[contenteditable]') ||
+          window.getSelection()?.toString().trim()
+        )
+          return
+        if (
+          event.target === document.body ||
+          event.target === document.documentElement ||
+          (!event.target.textContent?.trim() && !event.target.children.length)
+        )
+          run('blank')
+      },
+      true
+    )
+
+    let drag: { x: number; y: number; kind: string; value: string } | null = null
+    const editable = (target: EventTarget | null): boolean =>
+      target instanceof Element &&
+      !!target.closest('input,textarea,select,[contenteditable],[draggable="true"][role="textbox"]')
+    document.addEventListener(
+      'dragstart',
+      (event) => {
+        drag = null
+        // Chromium starts selected-text drags on the actual Text node.
+        const target =
+          event.target instanceof Element
+            ? event.target
+            : event.target instanceof Text
+              ? event.target.parentElement
+              : null
+        if (!event.isTrusted || !superDrag || !target || editable(target)) return
+        const image = target.closest('img')
+        const selection = window.getSelection()
+        const selected = selection?.containsNode(target, true) ? selection.toString().trim() : ''
+        const anchor = selected ? null : target.closest('a')
+        const value = image?.currentSrc || anchor?.href || selected
+        if (typeof value === 'string' && value)
+          drag = {
+            x: event.clientX,
+            y: event.clientY,
+            kind: image ? 'image' : anchor ? 'link' : 'text',
+            value
+          }
+      },
+      true
+    )
+    document.addEventListener(
+      'dragover',
+      (event) => {
+        if (event.isTrusted && superDrag && drag && event.altKey && !editable(event.target))
+          event.preventDefault()
+      },
+      true
+    )
+    document.addEventListener(
+      'drop',
+      (event) => {
+        const item = drag
+        drag = null
+        if (
+          !item ||
+          !event.isTrusted ||
+          !event.altKey ||
+          !superDrag ||
+          editable(event.target) ||
+          Math.hypot(event.clientX - item.x, event.clientY - item.y) < 24
+        )
+          return
+        event.preventDefault()
+        event.stopImmediatePropagation()
+        void ipcRenderer.invoke('gesture:drop', item.kind, item.value).catch(() => {})
+      },
+      true
+    )
+    document.addEventListener(
+      'dragend',
+      () => {
+        drag = null
+      },
+      true
+    )
+    window.addEventListener('blur', () => {
+      drag = null
+    })
     let isGesturing = false
     let startX = 0
     let startY = 0
@@ -907,23 +1185,22 @@ if (!isRendererApp) {
   })()
 }
 
+const rendererRole = process.argv
+  .find((arg) => arg.startsWith(ROLE_ARGUMENT))
+  ?.slice(ROLE_ARGUMENT.length)
 if (isRendererApp && process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('api', api)
+    contextBridge.exposeInMainWorld('api', bridgeFor(api, rendererRole))
   } catch (error) {
-    console.error('Failed to expose API:', error)
+    console.error('Failed to expose API', diagnosticCode(error))
   }
-} else if (isRendererApp) {
-  // @ts-ignore: Expose API to window for fallback usage
-  window.api = api
 } else if (process.contextIsolated) {
   try {
-    contextBridge.exposeInMainWorld('electronPasswordDetect', (data: {
-      url: string
-      username: string
-      password: string
-      title: string
-    }) => ipcRenderer.send('password:detect', data))
+    contextBridge.exposeInMainWorld(
+      'electronPasswordDetect',
+      (data: { url: string; username: string; password: string; title: string }) =>
+        ipcRenderer.send('password:detect', data)
+    )
     contextBridge.exposeInMainWorld('electronPasswordCheck', (url: string) => {
       ipcRenderer.send('password:check-autofill', url)
     })

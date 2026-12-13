@@ -1,9 +1,16 @@
 import './assets/main.css'
 import './assets/main.elegant.css'
+import './assets/chrome.css'
 
 import { StrictMode, lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+// The shared layer must follow legacy feature CSS even when a route is lazy.
+import './pages/bookmarks/bookmarks.css'
+import './pages/downloads/downloads.css'
+import './pages/newtab/newtab.css'
+import './pages/newtab/newtab.elegant.css'
+import './assets/snowline.css'
 
 const savedUiVisualMode = window.localStorage.getItem('zhi.ui.visualMode')
 document.documentElement.setAttribute(

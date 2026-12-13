@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { registerScopedHandler } from '../trusted-renderer'
 import {
   initHibernationManager,
   recordTabActive,
@@ -17,25 +17,22 @@ export function initHibernation(adapter: Parameters<typeof initHibernationManage
 }
 
 export function registerHibernationHandlers(): void {
-  ipcMain.handle('hibernation:hibernate-tab', async (_e, tabId: string) => ({
+  registerScopedHandler('hibernation:hibernate-tab', async (_e, tabId: string) => ({
     success: await hibernateTab(tabId)
   }))
-  ipcMain.handle('hibernation:wake-tab', (_e, tabId: string) => ({
+  registerScopedHandler('hibernation:wake-tab', (_e, tabId: string) => ({
     success: wakeTab(tabId)
   }))
-  ipcMain.handle('hibernation:hibernate-others', async () => {
+  registerScopedHandler('hibernation:hibernate-others', async () => {
     const count = await hibernateOthers()
     return { success: true, count }
   })
-  ipcMain.handle('hibernation:get-list', () => getHibernatedTabIds())
-  ipcMain.handle('hibernation:is-hibernated', (_e, tabId: string) => isTabHibernated(tabId))
-  ipcMain.handle('hibernation:get-prefs', () => getHibernationPrefs())
-  ipcMain.handle(
+  registerScopedHandler('hibernation:get-list', () => getHibernatedTabIds())
+  registerScopedHandler('hibernation:is-hibernated', (_e, tabId: string) => isTabHibernated(tabId))
+  registerScopedHandler('hibernation:get-prefs', () => getHibernationPrefs())
+  registerScopedHandler(
     'hibernation:set-prefs',
-    (
-      _e,
-      prefs: { enabled?: boolean; timeoutMinutes?: number; whitelist?: string[] }
-    ) => {
+    (_e, prefs: { enabled?: boolean; timeoutMinutes?: number; whitelist?: string[] }) => {
       setHibernationPrefs(prefs)
       return { success: true }
     }

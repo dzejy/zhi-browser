@@ -39,6 +39,27 @@ module.exports = async function accessBoundaries({ loader, fixture, test }) {
   })
   const trusted = tab(rendererArguments[0].slice('--zhi-ui-entry='.length))
   registerAppRenderer(trusted)
+  await test('tool permissions are bounded by WebContents identity, channel, main frame and live document', () => {
+    const { canCall, isTrustedUIEvent } = load('src/main/trusted-renderer.ts')
+    const { TOOL_CAPABILITIES, bridgeFor } = load('src/shared/tool-capabilities.ts')
+    const channels = ['passwords:getAll','settings:update','history:clear','ext:getAll','proxy:subscribe',
+      ...Object.values(TOOL_CAPABILITIES).flatMap(item=>Object.values(item))]
+    for (const [role, spec] of Object.entries(TOOL_CAPABILITIES)) {
+      const sender = tab(trusted.mainFrame.url+'#'+role)
+      registerAppRenderer(sender,role)
+      assert.equal(isTrustedUIEvent(event(sender)),false)
+      const allowed = Object.values(spec)
+      for (const key of channels) assert.equal(canCall(event(sender),key),allowed.includes(key),role+' / '+key)
+      assert.equal(canCall({sender,senderFrame:{...sender.mainFrame}},allowed[0]),false)
+      assert.throws(() => handlers.get('ext:getAll')(event(sender)))
+      sender.mainFrame.url='https://outside.test/'
+      assert.equal(canCall(event(sender), allowed[0]),false)
+      const bridge = bridgeFor({...spec, updateSettings(){}, getAllPasswords(){}},role)
+      assert.deepEqual(Object.keys(bridge).sort(),Object.keys(spec).sort())
+    }
+    assert.deepEqual(bridgeFor({updateSettings(){}},'__proto__'),{})
+    assert.equal(canCall(event(tab(trusted.mainFrame.url)), 'quick-note:save'), false)
+  })
   await test('extension management admits the registered app document only', () => {
     const handler = handlers.get('ext:getAll')
     assert.deepEqual(handler(event(trusted)), ['managed'])

@@ -218,6 +218,7 @@ async function main() {
       defaultTab
     )
   )
+  await shell.locator('.workspace-picker').click()
   await shell.locator('.hbar-ws-add').click()
   await shell.getByPlaceholder('工作区名称').fill('QA Work')
   await shell.getByRole('button', { name: '创建', exact: true }).click()
@@ -291,6 +292,7 @@ async function main() {
     assert.equal(ws.activeWorkspaceId, workspaceId)
     assert.ok(ws.workspaces.find((w) => w.id === workspaceId).tabIds.includes(second))
     assert.ok(ws.workspaces.find((w) => w.id === 'default').tabIds.includes(defaultTab))
+    await shell.locator('.workspace-picker').click()
     await shell.locator('.hbar-ws-btn[title="默认"]').click()
     await waitFor(() =>
       shell.evaluate(
@@ -308,6 +310,7 @@ async function main() {
     fs.renameSync(wsFile, backup)
     fs.mkdirSync(wsFile)
     try {
+      await shell.locator('.workspace-picker').click()
       await shell.locator('.hbar-ws-btn[title="' + other + '"]').click()
       await shell.getByText('工作区切换失败，请重试', { exact: true }).waitFor()
       assert.equal(
@@ -319,6 +322,7 @@ async function main() {
       fs.rmdirSync(wsFile)
       fs.renameSync(backup, wsFile)
     }
+    await shell.locator('.workspace-picker').click()
     await shell.locator('.hbar-ws-btn[title="' + other + '"]').click()
     await waitFor(() =>
       shell.evaluate(
@@ -330,7 +334,10 @@ async function main() {
   await test('settings control retains its saved value after a write failure and recovers on retry', async () => {
     const settingsFile = path.join(profile, 'browser-data', 'preferences.json')
     const backup = settingsFile + '.fixture'
-    await shell.evaluate(() => window.api.showPanel('settings'))
+    // Open through the browser shell so the panel and the selected toolbar button stay in sync.
+    const settings = shell.getByTitle('设置', { exact: true })
+    await settings.click()
+    await waitFor(async () => (await settings.getAttribute('aria-pressed')) === 'true')
     const panel = await waitFor(() =>
       app
         .context()
@@ -349,15 +356,14 @@ async function main() {
       await panel.getByText('设置未保存，请检查本地存储后重试', { exact: true }).waitFor()
       assert.equal(await select.inputValue(), 'restoreSession')
       assert.equal(JSON.parse(fs.readFileSync(backup)).startup.behavior, 'restoreSession')
-      const message = panel.getByText('设置未保存，请检查本地存储后重试', { exact: true })
-      await waitFor(() =>
-        message.evaluate(element => {
-          const rect = element.getBoundingClientRect()
-          return Number(getComputedStyle(element).opacity) >= 0.98
-            && rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
-            && rect.left >= 0 && rect.right <= window.innerWidth
-        })
-      )
+      await panel.waitForFunction((text) => {
+        const element = document.querySelector('.panel-only-shell > .toast')
+        if (element?.textContent !== text) return false
+        const rect = element.getBoundingClientRect()
+        return Number(getComputedStyle(element).opacity) >= 0.98
+          && rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight
+          && rect.left >= 0 && rect.right <= window.innerWidth
+      }, '设置未保存，请检查本地存储后重试', { timeout: 5000 })
       const screenshot = await app.evaluate(async ({ webContents }, url) => {
         const view = webContents.getAllWebContents().find(item => item.getURL() === url)
         const image = await view.capturePage()

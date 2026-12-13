@@ -47,6 +47,8 @@ export interface ChunkInfo {
 
 export interface DownloadProgress {
   id: string
+  filename: string
+  cancelled: boolean
   downloadedSize: number
   totalSize: number
   speed: number
@@ -58,6 +60,7 @@ export interface DownloadProgress {
 export interface DownloadOptions {
   url: string
   savePath?: string
+  prompt?: boolean
   filename?: string
   threads?: number
   referer?: string

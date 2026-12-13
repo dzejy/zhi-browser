@@ -40,6 +40,7 @@ async function captureActivePage(wc?: WebContents | null): Promise<ScreenshotDat
     const scaleFactor = Math.max(1, size.width / Math.max(1, display.size.width))
     return {
       dataUrl: image.toDataURL(),
+      canAsk: wc.session.isPersistent() && /^https?:\/\//i.test(wc.getURL()),
       width: Math.round(size.width / scaleFactor),
       height: Math.round(size.height / scaleFactor),
       scaleFactor

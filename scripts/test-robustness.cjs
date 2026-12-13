@@ -106,8 +106,8 @@ async function main() {
       assert.equal(fs.readFileSync(file, 'utf8'), original)
     })
     await test(`history tolerates malformed data ${JSON.stringify(value)}`, () => {
-      const history = loader({ './storage': { readJSON: () => value }, './settings': {} })('src/main/history.ts')
-      assert.equal(history.getHistory().length, Array.isArray(value) ? 1 : 0)
+      const history = loader()('src/main/history/legacy.ts')
+      assert.equal(history.normalizeHistory(value).length, Array.isArray(value) ? 1 : 0)
     })
   }
   await test('failed bookmark save preserves in-memory data and allows retry', () => {
@@ -138,7 +138,7 @@ async function main() {
     const file = path.join(dataDir, 'bookmarks.json')
     fs.writeFileSync(file, '["original"]')
     const failingFs = { ...fs, writeFileSync: (target) => { fs.writeFileSync(target, '{'); throw new Error('disk full') } }
-    const storage = loader({ electron: { app: { getPath: () => userData } }, fs: failingFs })('src/main/storage.ts')
+    const storage = loader({ electron: { app: { getPath: () => userData } }, fs: failingFs, 'node:fs':failingFs })('src/main/storage.ts')
     storage.writeJSON('bookmarks.json', ['new'])
     assert.equal(fs.readFileSync(file, 'utf8'), '["original"]')
     assert.deepEqual(fs.readdirSync(dataDir), ['bookmarks.json'])
@@ -219,6 +219,17 @@ async function main() {
     assert.equal((await callAI(prefs, messages)).text, 'Recovered')
   })
 
+  function previewEnvironment(electron) {
+    const load = loader({ electron })
+    const mod = load('src/main/tab-preview.ts')
+    if (baseline) return { mod, event: {sender:{}} }
+    const { registerAppRenderer, rendererArguments } = load('src/main/trusted-renderer.ts')
+    const sender = Object.assign(new EventEmitter(), {
+      mainFrame: {url:rendererArguments[0].slice('--zhi-ui-entry='.length)}, isDestroyed: () => false
+    })
+    registerAppRenderer(sender)
+    return { mod, event: { sender, senderFrame: sender.mainFrame } }
+  }
   await test('hiding a preview prevents late load from reopening it', async () => {
     const previewHandlers = new Map()
     const pendingLoad = deferred()
@@ -230,10 +241,10 @@ async function main() {
       loadURL() { return pendingLoad.promise }
       showInactive() { shown++ }
     }
-    const mod = loader({ electron: { BrowserWindow: Window, ipcMain: { handle: (name, fn) => previewHandlers.set(name, fn) } } })('src/main/tab-preview.ts')
+    const { mod, event } = previewEnvironment({ BrowserWindow: Window, screen: { getDisplayNearestPoint: () => ({ workArea: { x:0, y:0, width:1280, height:800 } }) }, ipcMain: { handle: (name, fn) => previewHandlers.set(name, fn) } })
     mod.registerTabPreviewHandlers(() => null)
-    const showing = previewHandlers.get('tabPreview:show')({ sender: {} }, { x: 100, y: 100, kind: 'newtab' })
-    await previewHandlers.get('tabPreview:hide')()
+    const showing = previewHandlers.get('tabPreview:show')(event, { x: 100, y: 100, kind: 'newtab' })
+    await previewHandlers.get('tabPreview:hide')(event)
     pendingLoad.resolve()
     await showing
     assert.equal(shown, 0)
@@ -241,9 +252,9 @@ async function main() {
   await test('clearing a tab invalidates its in-flight screenshot', async () => {
     const previewHandlers = new Map()
     const pendingCapture = deferred()
-    const mod = loader({ electron: { ipcMain: { handle: (name, fn) => previewHandlers.set(name, fn) } } })('src/main/tab-preview.ts')
+    const { mod, event } = previewEnvironment({ ipcMain: { handle: (name, fn) => previewHandlers.set(name, fn) } })
     mod.registerTabPreviewHandlers(() => ({ webContents: { isDestroyed: () => false, capturePage: () => pendingCapture.promise } }))
-    const capturing = previewHandlers.get('tabPreview:capture')({}, 1)
+    const capturing = previewHandlers.get('tabPreview:capture')(event, 1)
     mod.clearTabPreview(1)
     pendingCapture.resolve({ isEmpty: () => false, resize: () => ({ toDataURL: () => 'stale' }) })
     assert.equal(await capturing, null)

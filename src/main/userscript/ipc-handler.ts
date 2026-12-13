@@ -1,4 +1,6 @@
-import { app, ipcMain, Notification, clipboard } from 'electron'
+import { diagnosticCode } from '../../shared/diagnostics'
+import { ipcMain } from '../ipc-transport'
+import { app, Notification, clipboard } from 'electron'
 import {
   getAllScripts,
   getScript,
@@ -17,12 +19,13 @@ import { registerUIHandler } from '../trusted-renderer'
 import { authorizeGM, prepareScripts, revokeScriptContexts } from './injector'
 import { cookieScope, httpUrl } from './grants'
 
-
 type GMCallArgs = Record<string, unknown>
 
 let autoUpdateTimer: ReturnType<typeof setInterval> | null = null
 
-export function registerUserScriptIPC(openInTab: (url: string, active: boolean) => void): void {
+export function registerUserScriptIPC(
+  openInTab: (url: string, active: boolean, source: Electron.WebContents) => void
+): void {
   startUserScriptAutoUpdate()
 
   registerUIHandler('userscript:get-all', () => {
@@ -54,7 +57,7 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
       const script = installScript(code)
       revokeScriptContexts(script.id)
       await cacheExternalAssets(script).catch((error) => {
-        console.warn('[UserScript] Cache external assets failed:', error)
+        console.warn('[UserScript] Cache external assets failed:', diagnosticCode(error))
       })
       return { id: script.id, meta: script.meta, enabled: script.enabled }
     } catch (error) {
@@ -72,7 +75,7 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
       const script = installScript(code)
       revokeScriptContexts(script.id)
       await cacheExternalAssets(script).catch((error) => {
-        console.warn('[UserScript] Cache external assets failed:', error)
+        console.warn('[UserScript] Cache external assets failed:', diagnosticCode(error))
       })
       return { success: true, id: script.id, meta: script.meta }
     } catch (error) {
@@ -114,151 +117,169 @@ export function registerUserScriptIPC(openInTab: (url: string, active: boolean) 
   })
 
   // The initial bootstrap must finish before the parser runs inline page scripts.
-  ipcMain.on('userscript:prepare', event => {
-    try { event.returnValue = prepareScripts(event) }
-    catch (error) {
-      console.warn('[UserScript] 无法准备页面脚本', String(error))
+  ipcMain.on('userscript:prepare', (event) => {
+    try {
+      event.returnValue = prepareScripts(event)
+    } catch (error) {
+      console.warn('[UserScript] 无法准备页面脚本', diagnosticCode(error))
       event.returnValue = []
     }
   })
-  ipcMain.handle('userscript:gm-call', async (event, token: string, method: string, args: GMCallArgs) => {
-    const context = authorizeGM(event, token, method)
-    const scriptId = context.script.id
-    const pageUrl = event.senderFrame!.url
-    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('用户脚本参数无效')
-    try {
-      switch (method) {
-        case 'getValue': {
-          const storage = getScriptStorage(scriptId)
-          const key = String(args.key)
-          return Object.hasOwn(storage, key) ? storage[key] : args.defaultValue
-        }
-        case 'setValue': {
-          setScriptStorage(scriptId, String(args.key), args.value)
-          return true
-        }
-        case 'deleteValue': {
-          deleteScriptStorage(scriptId, String(args.key))
-          return true
-        }
-        case 'listValues': {
-          return listScriptStorageKeys(scriptId)
-        }
-        case 'xmlhttpRequest': {
-          const requestMethod = typeof args.method === 'string' ? args.method : 'GET'
-          const requestHeaders =
-            args.headers && typeof args.headers === 'object'
-              ? (args.headers as Record<string, string>)
-              : {}
-          const fetchOptions: {
-            method: string
-            headers: Record<string, string>
-            body?: string | ArrayBuffer
-          } = {
-            method: requestMethod,
-            headers: requestHeaders
+  ipcMain.handle(
+    'userscript:gm-call',
+    async (event, token: string, method: string, args: GMCallArgs) => {
+      const context = authorizeGM(event, token, method)
+      const scriptId = context.script.id
+      const pageUrl = event.senderFrame!.url
+      if (!args || typeof args !== 'object' || Array.isArray(args))
+        throw new Error('用户脚本参数无效')
+      try {
+        switch (method) {
+          case 'getValue': {
+            const storage = getScriptStorage(scriptId)
+            const key = String(args.key)
+            return Object.hasOwn(storage, key) ? storage[key] : args.defaultValue
           }
-          if ((typeof args.data === 'string' || args.data instanceof ArrayBuffer) && requestMethod !== 'GET') {
-            fetchOptions.body = args.data
+          case 'setValue': {
+            setScriptStorage(scriptId, String(args.key), args.value)
+            return true
           }
-          const id = args.requestId
-          if (typeof id !== 'string' || !id || context.requests.has(id)) throw new Error('请求编号无效')
-          const controller = new AbortController()
-          const timeout = typeof args.timeout === 'number' && Number.isFinite(args.timeout) && args.timeout > 0
-            ? Math.min(args.timeout, 2_147_483_647) : 30_000
-          const timer = setTimeout(() => controller.abort(), timeout)
-          context.requests.set(id, controller)
-          try {
-            const response = await event.sender.session.fetch(httpUrl(args.url, pageUrl).href, {
-              ...fetchOptions, signal: controller.signal
-            })
-            return {
-              status: response.status, statusText: response.statusText, responseText: await response.text(),
-              responseHeaders: Object.fromEntries(response.headers.entries()), finalUrl: response.url
+          case 'deleteValue': {
+            deleteScriptStorage(scriptId, String(args.key))
+            return true
+          }
+          case 'listValues': {
+            return listScriptStorageKeys(scriptId)
+          }
+          case 'xmlhttpRequest': {
+            const requestMethod = typeof args.method === 'string' ? args.method : 'GET'
+            const requestHeaders =
+              args.headers && typeof args.headers === 'object'
+                ? (args.headers as Record<string, string>)
+                : {}
+            const fetchOptions: {
+              method: string
+              headers: Record<string, string>
+              body?: string | ArrayBuffer
+            } = {
+              method: requestMethod,
+              headers: requestHeaders
             }
-          } finally {
-            clearTimeout(timer)
-            context.requests.delete(id)
+            if (
+              (typeof args.data === 'string' || args.data instanceof ArrayBuffer) &&
+              requestMethod !== 'GET'
+            ) {
+              fetchOptions.body = args.data
+            }
+            const id = args.requestId
+            if (typeof id !== 'string' || !id || context.requests.has(id))
+              throw new Error('请求编号无效')
+            const controller = new AbortController()
+            const timeout =
+              typeof args.timeout === 'number' && Number.isFinite(args.timeout) && args.timeout > 0
+                ? Math.min(args.timeout, 2_147_483_647)
+                : 30_000
+            const timer = setTimeout(() => controller.abort(), timeout)
+            context.requests.set(id, controller)
+            try {
+              const response = await event.sender.session.fetch(httpUrl(args.url, pageUrl).href, {
+                ...fetchOptions,
+                signal: controller.signal
+              })
+              return {
+                status: response.status,
+                statusText: response.statusText,
+                responseText: await response.text(),
+                responseHeaders: Object.fromEntries(response.headers.entries()),
+                finalUrl: response.url
+              }
+            } finally {
+              clearTimeout(timer)
+              context.requests.delete(id)
+            }
           }
-        }
-        case 'download': {
-          event.sender.downloadURL(httpUrl(args.url, pageUrl).href)
-          return true
-        }
-        case 'cookie': {
-          const action = typeof args.action === 'string' ? args.action : 'list'
-          const details =
-            args.details && typeof args.details === 'object'
-              ? (args.details as Record<string, unknown>)
-              : {}
-          const url = cookieScope(pageUrl, details)
-          const cookies = event.sender.session.cookies
-          if (action === 'list' || action === 'get') {
-            return cookies.get({
-              url,
-              name: typeof details.name === 'string' ? details.name : undefined
-            })
-          }
-          if (action === 'set' && typeof details.name === 'string') {
-            await cookies.set({
-              url,
-              name: details.name,
-              value: typeof details.value === 'string' ? details.value : '',
-              path: typeof details.path === 'string' ? details.path : undefined
-            })
+          case 'download': {
+            event.sender.downloadURL(httpUrl(args.url, pageUrl).href)
             return true
           }
-          if (action === 'delete' && typeof details.name === 'string') {
-            await cookies.remove(url, details.name)
+          case 'cookie': {
+            const action = typeof args.action === 'string' ? args.action : 'list'
+            const details =
+              args.details && typeof args.details === 'object'
+                ? (args.details as Record<string, unknown>)
+                : {}
+            const url = cookieScope(pageUrl, details)
+            const cookies = event.sender.session.cookies
+            if (action === 'list' || action === 'get') {
+              return cookies.get({
+                url,
+                name: typeof details.name === 'string' ? details.name : undefined
+              })
+            }
+            if (action === 'set' && typeof details.name === 'string') {
+              await cookies.set({
+                url,
+                name: details.name,
+                value: typeof details.value === 'string' ? details.value : '',
+                path: typeof details.path === 'string' ? details.path : undefined
+              })
+              return true
+            }
+            if (action === 'delete' && typeof details.name === 'string') {
+              await cookies.remove(url, details.name)
+              return true
+            }
+            return null
+          }
+          case 'abortRequest': {
+            if (typeof args.requestId === 'string') context.requests.get(args.requestId)?.abort()
             return true
           }
-          return null
+          case 'notification': {
+            const notification = new Notification({
+              title: typeof args.title === 'string' ? args.title : 'Zhi Browser',
+              body:
+                typeof args.text === 'string'
+                  ? args.text
+                  : typeof args.body === 'string'
+                    ? args.body
+                    : ''
+            })
+            notification.show()
+            return true
+          }
+          case 'setClipboard': {
+            await clipboard.writeText(typeof args.text === 'string' ? args.text : '')
+            return true
+          }
+          case 'openInTab': {
+            openInTab(httpUrl(args.url, pageUrl).href, args.active !== false, event.sender)
+            return true
+          }
+          case 'registerMenuCommand': {
+            return true
+          }
+          default:
+            console.warn('[UserScript] Unknown GM method')
+            return null
         }
-        case 'abortRequest': {
-          if (typeof args.requestId === 'string') context.requests.get(args.requestId)?.abort()
-          return true
-        }
-        case 'notification': {
-          const notification = new Notification({
-            title: typeof args.title === 'string' ? args.title : 'Zhi Browser',
-            body:
-              typeof args.text === 'string'
-                ? args.text
-                : typeof args.body === 'string'
-                  ? args.body
-                  : ''
-          })
-          notification.show()
-          return true
-        }
-        case 'setClipboard': {
-          clipboard.writeText(typeof args.text === 'string' ? args.text : '')
-          return true
-        }
-        case 'openInTab': {
-          openInTab(httpUrl(args.url, pageUrl).href, args.active !== false)
-          return true
-        }
-        case 'registerMenuCommand': {
-          return true
-        }
-        default:
-          console.warn(`[UserScript] Unknown GM method: ${method}`)
-          return null
+      } catch (error) {
+        throw new Error(`GM API failed: ${String(error)}`)
       }
-    } catch (error) {
-      throw new Error(`GM API failed: ${String(error)}`)
     }
-  })
+  )
 }
 
 function startUserScriptAutoUpdate(): void {
   if (autoUpdateTimer) return
-  autoUpdateTimer = setInterval(() => {
-    runUserScriptAutoUpdate().catch((error) => {
-      console.warn('[UserScript] Auto update failed:', error)
-    })
-  }, 12 * 60 * 60 * 1000)
+  autoUpdateTimer = setInterval(
+    () => {
+      runUserScriptAutoUpdate().catch((error) => {
+        console.warn('[UserScript] Auto update failed:', diagnosticCode(error))
+      })
+    },
+    12 * 60 * 60 * 1000
+  )
   autoUpdateTimer.unref()
   app.once('will-quit', () => {
     if (autoUpdateTimer) clearInterval(autoUpdateTimer)
@@ -266,22 +287,28 @@ function startUserScriptAutoUpdate(): void {
   })
 }
 
-async function updateInstalledScript(script: UserScript, url: string): Promise<{ success: boolean; newVersion?: string; error?: string }> {
+async function updateInstalledScript(
+  script: UserScript,
+  url: string
+): Promise<{ success: boolean; newVersion?: string; error?: string }> {
   const code = (await fetchScriptAsset(url)).toString('utf8')
   const meta = parseMetadata(code)
   if (meta.name !== script.meta.name || meta.namespace !== script.meta.namespace) {
     throw new Error('更新文件与已安装脚本的身份不匹配')
   }
   if (meta.version === script.meta.version) return { success: false, error: '已是最新版本' }
-  const scopeExpanded = meta.grant.some(x => x !== 'none' && !script.meta.grant.includes(x)) ||
-    meta.match.some(x => !script.meta.match.includes(x)) ||
-    meta.include.some(x => !script.meta.include.includes(x)) ||
-    script.meta.exclude.some(x => !meta.exclude.includes(x))
+  const scopeExpanded =
+    meta.grant.some((x) => x !== 'none' && !script.meta.grant.includes(x)) ||
+    meta.match.some((x) => !script.meta.match.includes(x)) ||
+    meta.include.some((x) => !script.meta.include.includes(x)) ||
+    script.meta.exclude.some((x) => !meta.exclude.includes(x))
   if (scopeExpanded) throw new Error('更新更改了权限或匹配范围，请审阅脚本后重新安装')
   if (getScript(script.id)?.code !== script.code) throw new Error('用户脚本已更改，请重新检查')
   const updated = installScript(code)
   revokeScriptContexts(updated.id)
-  await cacheExternalAssets(updated).catch(error => console.warn('[UserScript] Cache external assets failed:', error))
+  await cacheExternalAssets(updated).catch((error) =>
+    console.warn('[UserScript] Cache external assets failed:', diagnosticCode(error))
+  )
   return { success: true, newVersion: meta.version }
 }
 

@@ -17,17 +17,17 @@ const handlers = new Map()
 ipcMain.handle = (channel, handler) => handlers.set(channel, handler)
 let available = true
 const osKey = {
-  isEncryptionAvailable: () => available,
+  isAsyncEncryptionAvailable: async () => available,
   getSelectedStorageBackend: () => 'gnome_libsecret',
-  encryptString(value) {
+  async encryptStringAsync(value) {
     const bytes = randomBytes(32)
     keyring.set(bytes.toString('hex'), value)
     return bytes
   },
-  decryptString(bytes) {
+  async decryptStringAsync(bytes) {
     const value = keyring.get(bytes.toString('hex'))
     if (value === undefined) throw new Error('not an OS-protected item')
-    return value
+    return {result:value}
   }
 }
 const originalLoad = Module._load
@@ -45,41 +45,41 @@ require.extensions['.ts'] = (mod, filename) => {
 const appUI = {}
 const account = { username: 'fixture', password: 'fixture-password', title: 'test', url: 'https://fixture.invalid' }
 const results = []
-function check(name, fn) {
-  fn()
+async function check(name, fn) {
+  await fn()
   results.push(name)
 }
 async function run() {
   const storeModule = require.resolve('../src/main/passwords/store.ts')
   let store = require(storeModule)
   let id
-  check('OS unavailable refuses new credentials; recovery saves only protected bytes', () => {
+  await check('OS unavailable refuses new credentials; recovery saves only protected bytes', async () => {
     available = false
-    assert.throws(() => store.addPassword(account))
+    await assert.rejects(() => store.addPassword(account))
     assert.equal(store.getAllPasswords().length, 0)
     assert.equal(fs.existsSync(file), false)
     available = true
-    id = store.addPassword(account)
+    id = await store.addPassword(account)
     const saved = fs.readFileSync(file, 'utf8')
     assert.ok(!saved.includes(account.password))
     assert.ok(!saved.includes(Buffer.from(account.password).toString('base64')))
-    assert.equal(store.getPassword(id), account.password)
+    assert.equal(await store.getPassword(id), account.password)
   })
-  check('key loss keeps existing entries unchanged and they reopen when the key returns', () => {
+  await check('key loss keeps existing entries unchanged and they reopen when the key returns', async () => {
     const before = fs.readFileSync(file, 'utf8')
     available = false
-    assert.throws(() => store.getPassword(id))
-    assert.throws(() => store.updatePassword(id, { password: 'replacement' }))
+    await assert.rejects(() => store.getPassword(id))
+    await assert.rejects(() => store.updatePassword(id, { password: 'replacement' }))
     assert.equal(fs.readFileSync(file, 'utf8'), before)
     available = true
-    assert.equal(store.getPassword(id), account.password)
+    assert.equal(await store.getPassword(id), account.password)
   })
-  check('failed disk update and delete preserve the cache and support a retry', () => {
+  await check('failed disk update and delete preserve the cache and support a retry', async () => {
     const before = fs.readFileSync(file, 'utf8')
     fs.renameSync(file, file + '.test')
     fs.mkdirSync(file)
     try {
-      assert.throws(() => store.updatePassword(id, { title: 'edit' }))
+      await assert.rejects(() => store.updatePassword(id, { title: 'edit' }))
       assert.throws(() => store.deletePassword(id))
       assert.equal(store.getAllPasswords()[0].title, 'test')
     } finally {
@@ -87,10 +87,10 @@ async function run() {
       fs.renameSync(file + '.test', file)
     }
     assert.equal(fs.readFileSync(file, 'utf8'), before)
-    assert.equal(store.updatePassword(id, { title: 'edit' }), true)
+    assert.equal(await store.updatePassword(id, { title: 'edit' }), true)
     assert.equal(store.getAllPasswords()[0].title, 'edit')
   })
-  check('unreadable legacy bytes stay on disk; partially damaged vault is backed up on edit', () => {
+  await check('unreadable legacy bytes stay on disk; partially damaged vault is backed up on edit', async () => {
     const rows = JSON.parse(fs.readFileSync(file, 'utf8'))
     const legacy = { ...rows[0], id: 'legacy', encryptedPassword: Buffer.from('old-fixture').toString('base64') }
     const raw = JSON.stringify([rows[0], null, legacy])
@@ -98,10 +98,10 @@ async function run() {
     delete require.cache[storeModule]
     store = require(storeModule)
     assert.equal(store.getAllPasswords().length, 2)
-    assert.throws(() => store.getPassword('legacy'))
+    await assert.rejects(() => store.getPassword('legacy'))
     assert.equal(fs.readFileSync(file, 'utf8'), raw)
-    store.updatePassword('legacy', { password: 'protected-replacement' })
-    assert.equal(store.getPassword('legacy'), 'protected-replacement')
+    await store.updatePassword('legacy', { password: 'protected-replacement' })
+    assert.equal(await store.getPassword('legacy'), 'protected-replacement')
     assert.ok(fs.readdirSync(data).some(name => name.startsWith('passwords.json.recovery-') &&
       fs.readFileSync(path.join(data, name), 'utf8') === raw))
   })
@@ -117,16 +117,26 @@ async function run() {
     isDestroyed: () => false, getURL: () => url, getTitle: () => 'fixture', isLoadingMainFrame: () => loading })
   const event = { sender: wc, senderFrame: frame }
   auto.bindPasswordDetection(wc, () => active)
-  check('a save prompt contains display metadata and a single-use token; inactive tabs cannot save', () => {
+  await check('a save prompt contains display metadata and a single-use token; inactive tabs cannot save', async () => {
     ipcMain.emit('password:detect', event, { ...account, url, password: 'updated-fixture' })
+    await new Promise(resolve=>setImmediate(resolve))
     const { payload } = prompts.at(-1)
     assert.deepEqual(Object.keys(payload).sort(), ['existing', 'token', 'url', 'username'])
     assert.equal(payload.url, account.url)
     active = false
-    assert.equal(handlers.get('password:auto-save')(appUI, payload.token).success, false)
+    assert.equal((await handlers.get('password:auto-save')(appUI, payload.token)).success, false)
     active = true
-    assert.equal(handlers.get('password:auto-save')(appUI, payload.token).success, false)
-    assert.equal(store.getPassword(id), account.password)
+    assert.equal((await handlers.get('password:auto-save')(appUI, payload.token)).success, false)
+    assert.equal(await store.getPassword(id), account.password)
+  })
+  await check('one confirmation can be used only once while encryption is in flight', async () => {
+    ipcMain.emit('password:detect',event,{...account,username:'second',url})
+    await new Promise(resolve=>setImmediate(resolve))
+    const {token}=prompts.at(-1).payload
+    const save=handlers.get('password:auto-save')
+    const results=await Promise.all([save(appUI,token),save(appUI,token)])
+    assert.deepEqual(results.map(x=>x.success),[true,false])
+    assert.equal(store.getAllPasswords().filter(x=>x.username==='second').length,1)
   })
   const fill = handlers.get('password:auto-fill')
   ipcMain.emit('password:check-autofill', event, url)

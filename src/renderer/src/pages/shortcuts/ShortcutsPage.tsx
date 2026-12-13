@@ -1,3 +1,4 @@
+import { reportUIError } from '../../reportError'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react'
 import './shortcuts.css'
@@ -75,7 +76,8 @@ function buildAcceleratorFromEvent(e: ReactKeyboardEvent): string | null {
 }
 
 function shortcutMatches(item: ShortcutItem, keyword: string): boolean {
-  const haystack = `${item.label} ${item.category} ${item.currentKey} ${item.defaultKey}`.toLowerCase()
+  const haystack =
+    `${item.label} ${item.category} ${item.currentKey} ${item.defaultKey}`.toLowerCase()
   return haystack.includes(keyword)
 }
 
@@ -95,7 +97,7 @@ export function ShortcutsPage(): React.JSX.Element {
   const [rowState, setRowState] = useState<Record<string, RowEditState>>({})
   const [statusMessage, setStatusMessage] = useState<string>('')
   const statusTimerRef = useRef<number | null>(null)
-  const isRecording = Object.values(rowState).some(state => state.recording)
+  const isRecording = Object.values(rowState).some((state) => state.recording)
 
   useEffect(() => {
     if (!isRecording) return
@@ -121,7 +123,7 @@ export function ShortcutsPage(): React.JSX.Element {
       .then((list) => {
         if (!cancelled) setItems(list as ShortcutItem[])
       })
-      .catch((err) => console.error('[shortcuts] load failed', err))
+      .catch(reportUIError)
     const unsubscribe = window.api.onShortcutsChanged((list) => {
       setItems(list as ShortcutItem[])
     })
@@ -144,23 +146,23 @@ export function ShortcutsPage(): React.JSX.Element {
     return Array.from(map, ([category, list]) => ({ category, items: list }))
   }, [items, query])
 
-  const startRecording = useCallback(
-    (id: string) => {
-      setRowState((prev) => {
-        const next: Record<string, RowEditState> = {}
-        for (const [key, state] of Object.entries(prev)) {
-          if (key !== id) next[key] = { ...state, recording: false }
-        }
-        next[id] = { recording: true, pending: '', error: '' }
-        return next
-      })
-    },
-    []
-  )
+  const startRecording = useCallback((id: string) => {
+    setRowState((prev) => {
+      const next: Record<string, RowEditState> = {}
+      for (const [key, state] of Object.entries(prev)) {
+        if (key !== id) next[key] = { ...state, recording: false }
+      }
+      next[id] = { recording: true, pending: '', error: '' }
+      return next
+    })
+  }, [])
 
-  const cancelRecording = useCallback((id: string) => {
-    updateRow(id, { recording: false, pending: '', error: '' })
-  }, [updateRow])
+  const cancelRecording = useCallback(
+    (id: string) => {
+      updateRow(id, { recording: false, pending: '', error: '' })
+    },
+    [updateRow]
+  )
 
   const applyKey = useCallback(
     async (id: string, newKey: string) => {
@@ -189,12 +191,12 @@ export function ShortcutsPage(): React.JSX.Element {
         return
       }
       if (e.key === 'Backspace' || e.key === 'Delete') {
-        applyKey(id, '').catch(console.error)
+        applyKey(id, '').catch(reportUIError)
         return
       }
       const accel = buildAcceleratorFromEvent(e)
       if (!accel) return
-      applyKey(id, accel).catch(console.error)
+      applyKey(id, accel).catch(reportUIError)
     },
     [applyKey, cancelRecording]
   )
@@ -280,9 +282,7 @@ export function ShortcutsPage(): React.JSX.Element {
                     const state = rowState[item.id] ?? defaultRowState()
                     const recording = state.recording
                     const error = state.error || item.registrationError
-                    const display = recording
-                      ? '请按下新组合…'
-                      : item.currentKey || '未设置'
+                    const display = recording ? '请按下新组合…' : item.currentKey || '未设置'
                     const isCustom = item.currentKey !== item.defaultKey
                     return (
                       <div
@@ -326,11 +326,7 @@ export function ShortcutsPage(): React.JSX.Element {
                               if (!recording) return
                               handleKeyCapture(e, item.id)
                             }}
-                            title={
-                              recording
-                                ? 'Esc 取消，Backspace 清除'
-                                : '点击后按下新的组合键'
-                            }
+                            title={recording ? 'Esc 取消，Backspace 清除' : '点击后按下新的组合键'}
                           >
                             {display}
                           </button>
@@ -340,8 +336,11 @@ export function ShortcutsPage(): React.JSX.Element {
                               item.enabled ? 'is-on' : 'is-off'
                             }`}
                             title={
-                              item.registrationError ? '未注册，点击禁用'
-                                : item.enabled ? '已启用，点击禁用' : '已禁用，点击启用'
+                              item.registrationError
+                                ? '未注册，点击禁用'
+                                : item.enabled
+                                  ? '已启用，点击禁用'
+                                  : '已禁用，点击启用'
                             }
                             onClick={() => toggleEnabled(item.id, !item.enabled)}
                           >

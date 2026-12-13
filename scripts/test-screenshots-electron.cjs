@@ -39,13 +39,17 @@ async function main() {
   app = await _electron.launch({ args: ['--user-data-dir=' + profile, process.env.ZHI_TAB_QA_ENTRY || '.'], cwd: root, env })
   const isolated = await app.evaluate(({ clipboard, desktopCapturer, dialog }) => {
     globalThis.shotFixture = { writes: 0, screenCalls: 0, filename: undefined }
-    const write = () => { globalThis.shotFixture.writes++ }
+    const write = async items => {
+      const png = await items[0].getType('image/png')
+      if (!png.size || png.type !== 'image/png') throw Error('missing PNG')
+      globalThis.shotFixture.writes++
+    }
     const capture = async () => { globalThis.shotFixture.screenCalls++; throw new Error('fixture forbids real desktop capture') }
     const select = () => globalThis.shotFixture.filename
-    clipboard.writeImage = write
+    clipboard.write = write
     desktopCapturer.getSources = capture
     dialog.showSaveDialogSync = select
-    return clipboard.writeImage === write && desktopCapturer.getSources === capture && dialog.showSaveDialogSync === select
+    return clipboard.write === write && desktopCapturer.getSources === capture && dialog.showSaveDialogSync === select
   })
   assert.ok(isolated, 'fixture must intercept OS calls before tests')
   shell = await until(async () => {

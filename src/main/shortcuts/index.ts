@@ -1,5 +1,12 @@
-import { isTrustedUIEvent, registerAppRenderer, rendererArguments } from '../trusted-renderer'
-import { BrowserWindow, ipcMain } from 'electron'
+import {
+  canCall,
+  rendererRole,
+  registerScopedHandler,
+  registerAppRenderer,
+  rendererArgsFor
+} from '../trusted-renderer'
+import { ipcMain } from '../ipc-transport'
+import { BrowserWindow } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import type { ShortcutItem } from './types'
@@ -19,9 +26,10 @@ import {
 let shortcutWindow: BrowserWindow | null = null
 
 export function initShortcuts(notify: (items: ShortcutItem[]) => void): void {
-  loadShortcuts(items => {
+  loadShortcuts((items) => {
     notify(items)
-    if (shortcutWindow && !shortcutWindow.isDestroyed()) shortcutWindow.webContents.send('shortcuts:changed', items)
+    if (shortcutWindow && !shortcutWindow.isDestroyed())
+      shortcutWindow.webContents.send('shortcuts:changed', items)
   })
 }
 
@@ -45,12 +53,12 @@ export function openShortcutSettingsWindow(): void {
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: rendererArguments,
-      sandbox: false,
+      additionalArguments: rendererArgsFor('shortcuts'),
+      sandbox: true,
       contextIsolation: true
     }
   })
-  registerAppRenderer(shortcutWindow.webContents)
+  registerAppRenderer(shortcutWindow.webContents, 'shortcuts')
   shortcutWindow.on('closed', () => {
     shortcutWindow = null
   })
@@ -64,24 +72,25 @@ export function openShortcutSettingsWindow(): void {
 
 export function registerShortcutHandlers(): void {
   ipcMain.on('shortcuts:recording', (event, recording: boolean) => {
-    if (isTrustedUIEvent(event) && typeof recording === 'boolean') {
+    if (canCall(event, 'shortcuts:recording') && typeof recording === 'boolean') {
       setShortcutRecording(event.sender, recording)
     }
   })
-  ipcMain.handle('shortcuts:getAll', () => getShortcuts())
-  ipcMain.handle('shortcuts:update', (_e, id: string, newKey: string) =>
+  registerScopedHandler('shortcuts:getAll', () => getShortcuts())
+  registerScopedHandler('shortcuts:update', (_e, id: string, newKey: string) =>
     updateShortcut(id, newKey)
   )
-  ipcMain.handle('shortcuts:toggle', (_e, id: string, enabled: boolean) =>
+  registerScopedHandler('shortcuts:toggle', (_e, id: string, enabled: boolean) =>
     toggleShortcut(id, enabled)
   )
-  ipcMain.handle('shortcuts:reset', (_e, id: string) => resetShortcut(id))
-  ipcMain.handle('shortcuts:reset-all', () => resetAllShortcuts())
-  ipcMain.handle('shortcuts:open-settings', () => {
+  registerScopedHandler('shortcuts:reset', (_e, id: string) => resetShortcut(id))
+  registerScopedHandler('shortcuts:reset-all', () => resetAllShortcuts())
+  registerScopedHandler('shortcuts:open-settings', () => {
     openShortcutSettingsWindow()
     return { success: true }
   })
-  ipcMain.handle('shortcuts:close-settings', (event) => {
+  registerScopedHandler('shortcuts:close-settings', (event) => {
+    if (rendererRole(event) !== 'shortcuts') return { success: false }
     const win = BrowserWindow.fromWebContents(event.sender)
     if (win && !win.isDestroyed()) win.close()
     return { success: true }

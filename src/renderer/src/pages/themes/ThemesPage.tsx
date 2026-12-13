@@ -1,3 +1,4 @@
+import { reportUIError } from '../../reportError'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getUiLanguage, t, type DisplayLanguage, type UiLanguage } from '../../../../shared/i18n'
 import './themes.css'
@@ -70,7 +71,9 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
   const [themes, setThemes] = useState<ThemeSummary[]>([])
   const [tab, setTab] = useState<ThemeTab>('mine')
   const [installInput, setInstallInput] = useState('')
-  const [language, setLanguage] = useState<UiLanguage>(() => getUiLanguage('system', navigator.language))
+  const [language, setLanguage] = useState<UiLanguage>(() =>
+    getUiLanguage('system', navigator.language)
+  )
   const [busy, setBusy] = useState(false)
   const mutationPending = useRef(false)
   const [error, setError] = useState('')
@@ -162,7 +165,10 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
   async function loadCustomBackground(files: FileList | null): Promise<void> {
     const file = files?.[0]
     if (!file) return
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > CUSTOM_IMAGE_MAX_BYTES) {
+    if (
+      !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) ||
+      file.size > CUSTOM_IMAGE_MAX_BYTES
+    ) {
       setError('背景图仅支持 PNG/JPEG/WebP，且不能超过 5MB')
       return
     }
@@ -204,7 +210,8 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
           <span className="themes-eyebrow">{copy.personalization}</span>
           <h1>{copy.title}</h1>
           <p>
-            {copy.installedPrefix} {themes.length} · {copy.current}：{activeTheme?.name || 'Lumen 原生'}
+            {copy.installedPrefix} {themes.length} · {copy.current}：
+            {activeTheme?.name || 'Lumen 原生'}
           </p>
         </div>
         <div className="themes-current-chip" aria-label="当前主题缩略图">
@@ -214,12 +221,19 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
       </header>
 
       <nav className="themes-tabs">
-        {([
-          ['mine', copy.myThemes],
-          ['store', copy.store],
-          ['create', copy.create]
-        ] as Array<[ThemeTab, string]>).map(([value, label]) => (
-          <button key={value} aria-pressed={tab === value} className={tab === value ? 'active' : ''} onClick={() => setTab(value)}>
+        {(
+          [
+            ['mine', copy.myThemes],
+            ['store', copy.store],
+            ['create', copy.create]
+          ] as Array<[ThemeTab, string]>
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            aria-pressed={tab === value}
+            className={tab === value ? 'active' : ''}
+            onClick={() => setTab(value)}
+          >
             {label}
           </button>
         ))}
@@ -228,7 +242,9 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
       {error && (
         <div className="themes-error" role="alert">
           <span>{error}</span>
-          <button aria-label="关闭错误提示" onClick={() => setError('')}>×</button>
+          <button aria-label="关闭错误提示" onClick={() => setError('')}>
+            ×
+          </button>
         </div>
       )}
 
@@ -237,25 +253,50 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
           <section className="themes-grid" aria-label="已安装主题">
             {themes.map((theme) => (
               <article className={`theme-tile ${theme.active ? 'active' : ''}`} key={theme.id}>
-                <button className="theme-preview" disabled={busy || theme.active} aria-label={`${copy.apply} ${theme.name}`} onClick={() => activateTheme(theme.id)}>
-                  <span className="theme-preview-frame" style={{ background: theme.preview.frame }} />
-                  <span className="theme-preview-toolbar" style={{ background: theme.preview.toolbar }} />
-                  <span className="theme-preview-accent" style={{ background: theme.preview.accent }} />
-                  <span className="theme-preview-tab" style={{ background: theme.preview.toolbar }} />
+                <button
+                  className="theme-preview"
+                  disabled={busy || theme.active}
+                  aria-label={`${copy.apply} ${theme.name}`}
+                  onClick={() => activateTheme(theme.id)}
+                >
+                  <span
+                    className="theme-preview-frame"
+                    style={{ background: theme.preview.frame }}
+                  />
+                  <span
+                    className="theme-preview-toolbar"
+                    style={{ background: theme.preview.toolbar }}
+                  />
+                  <span
+                    className="theme-preview-accent"
+                    style={{ background: theme.preview.accent }}
+                  />
+                  <span
+                    className="theme-preview-tab"
+                    style={{ background: theme.preview.toolbar }}
+                  />
                   <span className="theme-preview-address" />
-                  <span className="theme-preview-dots"><i /><i /><i /></span>
+                  <span className="theme-preview-dots">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
                   {theme.active && <span className="theme-active-badge">{copy.current}</span>}
                 </button>
                 <div className="theme-tile-meta">
                   <strong>{theme.name}</strong>
-                  <span>{getSourceLabel(theme.source)} · v{theme.version}</span>
+                  <span>
+                    {getSourceLabel(theme.source)} · v{theme.version}
+                  </span>
                 </div>
                 <div className="theme-tile-actions">
                   <button disabled={busy || theme.active} onClick={() => activateTheme(theme.id)}>
                     {theme.active ? copy.current : copy.apply}
                   </button>
                   {theme.source !== 'builtin' && (
-                    <button disabled={busy} onClick={() => removeTheme(theme.id)}>{copy.remove}</button>
+                    <button disabled={busy} onClick={() => removeTheme(theme.id)}>
+                      {copy.remove}
+                    </button>
                   )}
                 </div>
               </article>
@@ -272,14 +313,26 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
                 disabled={busy}
                 onChange={(event) => setInstallInput(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) installFromStore().catch(console.error)
+                  if (
+                    event.key === 'Enter' &&
+                    !event.nativeEvent.isComposing &&
+                    event.keyCode !== 229
+                  )
+                    installFromStore().catch(reportUIError)
                 }}
                 placeholder={copy.installInput}
               />
-              <button disabled={busy || !installInput.trim()} onClick={() => installFromStore().catch(console.error)}>
+              <button
+                disabled={busy || !installInput.trim()}
+                onClick={() => installFromStore().catch(reportUIError)}
+              >
                 {busy ? copy.installing : copy.install}
               </button>
-              <button onClick={() => window.api.openUrl('https://chromewebstore.google.com/category/themes', true)}>
+              <button
+                onClick={() =>
+                  window.api.openUrl('https://chromewebstore.google.com/category/themes', true)
+                }
+              >
                 {copy.openStore}
               </button>
             </div>
@@ -311,7 +364,10 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
                       type="color"
                       value={customColors[slot.id]}
                       onChange={(event) =>
-                        setCustomColors((current) => ({ ...current, [slot.id]: event.target.value }))
+                        setCustomColors((current) => ({
+                          ...current,
+                          [slot.id]: event.target.value
+                        }))
                       }
                     />
                   </label>
@@ -324,7 +380,9 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
-                    onChange={(event) => loadCustomBackground(event.currentTarget.files).catch(console.error)}
+                    onChange={(event) =>
+                      loadCustomBackground(event.currentTarget.files).catch(reportUIError)
+                    }
                   />
                 </label>
                 {customBackground && (
@@ -332,7 +390,11 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
                 )}
               </div>
 
-              <button className="themes-create-submit" disabled={busy} onClick={() => createCustomTheme().catch(console.error)}>
+              <button
+                className="themes-create-submit"
+                disabled={busy}
+                onClick={() => createCustomTheme().catch(reportUIError)}
+              >
                 {busy ? copy.installing : copy.createAndApply}
               </button>
             </div>
@@ -345,7 +407,9 @@ export function ThemesPage({ embedded = false }: { embedded?: boolean } = {}): R
                   backgroundImage: customBackground ? `url("${customBackground}")` : undefined
                 }}
               >
-                <span style={{ color: customColors.ntp_text }}>{customName || copy.customNamePlaceholder}</span>
+                <span style={{ color: customColors.ntp_text }}>
+                  {customName || copy.customNamePlaceholder}
+                </span>
                 <i style={{ background: customColors.ntp_link }} />
               </div>
               <div className="themes-create-chrome">

@@ -1,3 +1,4 @@
+import { diagnosticCode } from '../../shared/diagnostics'
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import type { DownloaderType, DownloadTask, DownloaderConfig } from './types'
@@ -62,7 +63,9 @@ export function sendToDownloader(
       stdio: 'ignore'
     })
     // Spawn reports OS launch errors asynchronously, including invalid executables.
-    child.once('error', error => console.warn('[downloader] 下载器启动失败', error.message))
+    child.once('error', (error) =>
+      console.warn('[downloader] 下载器启动失败', diagnosticCode(error))
+    )
     if (!child.pid) return { success: false, error: '外部下载器未能启动' }
     child.unref()
     return { success: true }

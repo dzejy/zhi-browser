@@ -1,0 +1,172 @@
+:root {
+  --ui-scale: 1;
+
+  /* 背景 */
+  --bg-base: #191b20;
+  --bg-chrome: #1f2127;
+  --bg-toolbar: #1f2127;
+  --bg-tabbar: #1f2127;
+  --bg-input: #282b33;
+  --bg-panel: #1e2026;
+  --bg-modal: #23262e;
+  --bg-overlay: rgba(0, 0, 0, 0.55);
+  --bg-hover: #2a2d36;
+  --bg-active: #32363f;
+  --bg-danger-area: #261d1d;
+
+  /* 边框 */
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --border-focus: #5a7fbf;
+
+  /* 文字 */
+  --text-primary: #d8dae0;
+  --text-secondary: #9498a3;
+  --text-muted: #5f6470;
+  --text-placeholder: #4a4e58;
+  --text-danger: #d4544a;
+
+  /* 状态色 */
+  --color-accent: #5a7fbf;
+  --color-accent-hover: #4d6faa;
+  --color-danger: #d4544a;
+  --color-success: #49a878;
+  --color-warning: #c29a3e;
+  --color-loading: #5a7fbf;
+
+  /* 圆角 */
+  --radius-s: 4px;
+  --radius-m: 6px;
+  --radius-l: 10px;
+
+  /* 尺寸 */
+  --chrome-height: calc(92px * var(--ui-scale));
+  --tabbar-height: calc(40px * var(--ui-scale));
+  --toolbar-height: calc(52px * var(--ui-scale));
+  --tab-height: calc(36px * var(--ui-scale));
+  --address-bar-height: calc(38px * var(--ui-scale));
+  --panel-width: calc(400px * var(--ui-scale));
+  --input-height: calc(32px * var(--ui-scale));
+  --button-height: calc(32px * var(--ui-scale));
+  --toolbar-button-size: var(--button-height);
+  --bookmark-bar-height: calc(28px * var(--ui-scale));
+  --bookmark-bar-item-height: calc(22px * var(--ui-scale));
+  --settings-control-height: calc(30px * var(--ui-scale));
+  --settings-control-font-size: calc(9px * var(--ui-scale));
+
+  /* 间距 */
+  --space-xs: calc(4px * var(--ui-scale));
+  --space-s: calc(8px * var(--ui-scale));
+  --space-m: calc(12px * var(--ui-scale));
+  --space-l: calc(16px * var(--ui-scale));
+  --space-xl: calc(24px * var(--ui-scale));
+
+  /* 阴影 */
+  --shadow-panel: 0 4px 24px rgba(0, 0, 0, 0.4);
+  --shadow-modal: 0 8px 32px rgba(0, 0, 0, 0.5);
+  --shadow-menu: 0 2px 12px rgba(0, 0, 0, 0.35);
+  --shadow-toast: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-density='compact'] {
+  --chrome-height: calc(84px * var(--ui-scale));
+  --tabbar-height: calc(36px * var(--ui-scale));
+  --toolbar-height: calc(48px * var(--ui-scale));
+  --tab-height: calc(32px * var(--ui-scale));
+  --address-bar-height: calc(34px * var(--ui-scale));
+}
+
+:root[data-density='spacious'] {
+  --chrome-height: calc(100px * var(--ui-scale));
+  --tabbar-height: calc(44px * var(--ui-scale));
+  --toolbar-height: calc(56px * var(--ui-scale));
+  --tab-height: calc(40px * var(--ui-scale));
+  --address-bar-height: calc(42px * var(--ui-scale));
+}
+
+:root[data-theme='light'] {
+  --bg-base: #f4f5f7;
+  --bg-chrome: #eceef2;
+  --bg-toolbar: #eceef2;
+  --bg-tabbar: #eceef2;
+  --bg-input: #ffffff;
+  --bg-panel: #f7f8fa;
+  --bg-modal: #ffffff;
+  --bg-hover: #e0e4ea;
+  --bg-active: #d7dde6;
+  --text-primary: #20242c;
+  --text-secondary: #4f5865;
+  --text-muted: #7a8492;
+  --text-placeholder: #9aa2ad;
+  --border-subtle: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg-app, var(--bg-base));
+  font-size: calc(14px * var(--ui-scale));
+}
+
+button,
+input,
+select {
+  font: inherit;
+}
+
+button {
+  border: 0;
+}
+
+.browser-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  user-select: none;
+  background: var(--bg-app, var(--bg-base));
+  pointer-events: none;
+}
+
+.browser-chrome,
+.bookmark-bar,
+.find-bar,
+.error-bar,
+.panel,
+.panel-only-shell,
+.panel-overlay,
+.panel-modal,
+.confirm-modal,
+.toast {
+  pointer-events: auto;
+}
+
+.browser-ui-shell > .panel-overlay,
+.browser-ui-shell > .panel {
+  display: none;
+}
+
+.browser-chrome {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: none;
+  height: var(--chrome-height);
+  flex-shrink: 0;
+  background: var(--bg-chrome);
+}

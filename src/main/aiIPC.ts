@@ -1,4 +1,14 @@
-import { ipcMain } from 'electron'
+import { aiConfigured, type ResearchInput, type PageReference } from '../shared/aiTypes'
+import {
+  research,
+  previewCapture,
+  discardCapture,
+  noteList,
+  sourceTitle,
+  sourceUrl as safePageUrl
+} from './ai/research'
+import { streaming } from './ai/stream'
+import { ipcMain } from './ipc-transport'
 import type { IpcMainInvokeEvent, WebContents, WebContentsView } from 'electron'
 import type { AIMessage, AIResponse, AIStatus, ExtractedPageContent } from '../shared/aiTypes'
 import type { AISearchMode, Preferences } from '../shared/preferences'
@@ -13,6 +23,9 @@ interface AIIPCOptions {
   uiView: WebContentsView
   panelView: WebContentsView | null
   getActiveWebContents: () => WebContents | null
+  resolvePage?: (id: string) => WebContents | null
+  privateActive?: () => boolean
+  prepareComparison?: (ids: string[]) => void
 }
 
 interface PageActionOptions {
@@ -71,11 +84,34 @@ export function registerAIIPC(options: AIIPCOptions): void {
     const controller = new AbortController()
     const abort = (): void => controller.abort()
     pending.set(sender, controller)
+    const originalPage = page?.getURL()
+    const privateChat = options.privateActive?.()
+    const original = getPreferences().ai
     let replaced = false
     const invalidate = (): void => {
       replaced = true
       abort()
     }
+    const stillValid = (): boolean => {
+      if (replaced) return false
+      const ai = getPreferences().ai
+      if (
+        privateChat !== options.privateActive?.() ||
+        (page &&
+          (page.isDestroyed() ||
+            getActiveWebContents() !== page ||
+            page.getURL() !== originalPage)) ||
+        ai.enabled !== original.enabled ||
+        ai.baseUrl !== original.baseUrl ||
+        ai.model !== original.model ||
+        ai.apiKey !== original.apiKey
+      ) {
+        invalidate()
+        return false
+      }
+      return true
+    }
+    const watchdog = setInterval(stillValid, 120)
     const onNavigation = (
       _event: Electron.Event,
       _url: string,
@@ -88,9 +124,23 @@ export function registerAIIPC(options: AIIPCOptions): void {
     page?.on('did-start-navigation', onNavigation)
     page?.once('destroyed', invalidate)
     try {
-      const result = await action(controller.signal)
-      return replaced ? { success: false, error: '页面已切换，请重新选择网页内容' } : result
+      const result = await streaming.run(
+        (text) => {
+          if (
+            !sender.isDestroyed() &&
+            !controller.signal.aborted &&
+            pending.get(sender) === controller &&
+            stillValid()
+          )
+            sender.send('ai:partial', text)
+        },
+        () => action(controller.signal)
+      )
+      return !stillValid()
+        ? { success: false, error: '页面已切换或模型设置已更改，请重新选择网页内容' }
+        : result
     } finally {
+      clearInterval(watchdog)
       page?.removeListener('did-start-navigation', onNavigation)
       page?.removeListener('destroyed', invalidate)
       sender.removeListener('destroyed', abort)
@@ -98,6 +148,45 @@ export function registerAIIPC(options: AIIPCOptions): void {
     }
   }
 
+  const source = { active: getActiveWebContents, resolve: options.resolvePage ?? (() => null) }
+  ipcMain.handle('ai:research', async (event, input: ResearchInput) => {
+    if (!isValidSender(event) || options.privateActive?.())
+      return { success: false, error: '无痕会话不提供网页资料' }
+    return runRequest(
+      event.sender,
+      (signal) => research(input, source, signal),
+      getActiveWebContents()
+    )
+  })
+  ipcMain.handle('ai:preview-image', async (event, ref: PageReference) => {
+    if (!isValidSender(event) || options.privateActive?.() || !getPreferences().personal.aiImages)
+      return null
+    try {
+      return await previewCapture(ref, source)
+    } catch {
+      return null
+    }
+  })
+  ipcMain.handle('ai:discard-image', (event, id: string) => {
+    if (isValidSender(event) && typeof id === 'string') discardCapture(id)
+  })
+  ipcMain.handle('ai:note-list', (event) =>
+    isValidSender(event) && !options.privateActive?.() ? noteList() : []
+  )
+  ipcMain.handle('ai:prepare-compare', (event, ids: unknown) => {
+    if (
+      !isValidSender(event) ||
+      event.sender !== uiView.webContents ||
+      options.privateActive?.() ||
+      !Array.isArray(ids) ||
+      ids.length < 2 ||
+      ids.length > 12 ||
+      ids.some((id) => typeof id !== 'string' || !source.resolve(id))
+    )
+      return false
+    options.prepareComparison?.(ids)
+    return true
+  })
   ipcMain.handle('ai:cancel', (event) => {
     if (isValidSender(event)) pending.get(event.sender)?.abort()
   })
@@ -107,7 +196,7 @@ export function registerAIIPC(options: AIIPCOptions): void {
     const prefs = getPreferences()
     return {
       enabled: prefs.ai.enabled,
-      configured: Boolean(prefs.ai.baseUrl && prefs.ai.apiKey && prefs.ai.model)
+      configured: aiConfigured(prefs.ai)
     }
   })
 
@@ -223,6 +312,7 @@ export function registerAIIPC(options: AIIPCOptions): void {
 
   ipcMain.handle('ai:search-library', async (event, query: string): Promise<AIResponse | null> => {
     if (!isValidSender(event)) return null
+    if (options.privateActive?.()) return { success: false, error: '无痕模式不读取资料库' }
     if (!query || typeof query !== 'string' || !query.trim()) {
       return { success: false, error: '搜索描述不能为空' }
     }
@@ -262,7 +352,7 @@ function hasUsableAIConfig(): AIResponse | null {
   if (!prefs.ai.enabled) {
     return { success: false, error: 'AI 功能未启用' }
   }
-  if (!prefs.ai.baseUrl || !prefs.ai.apiKey || !prefs.ai.model) {
+  if (!aiConfigured(prefs.ai)) {
     return { success: false, error: '请先完成 AI Provider 配置' }
   }
   return null
@@ -295,7 +385,7 @@ async function handlePageAction(
     { role: 'system', content: systemPrompt },
     {
       role: 'user',
-      content: `页面标题：${page.title}\n页面网址：${page.url}\n\n页面正文：\n${page.text}`
+      content: `页面标题：${sourceTitle(page.title, page.url)}\n页面网址：${safePageUrl(page.url)}\n\n页面正文：\n${page.text}`
     }
   ]
 
@@ -308,7 +398,7 @@ async function handlePageAction(
   })
   if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
     return { success: false, error: '页面已切换，请重新选择网页内容' }
-  return reply
+  return { ...reply, sources: [wc.getTitle().slice(0, 150) + ' · ' + new URL(sourceUrl).host] }
 }
 
 async function handlePageQuestion(
@@ -335,15 +425,15 @@ async function handlePageQuestion(
     {
       role: 'user',
       content: page.text
-        ? `页面标题：${page.title}\n页面网址：${page.url}\n\n页面正文：\n${page.text}\n\n我的问题：${question}`
-        : `当前网页无正文内容。\n页面标题：${page.title}\n页面网址：${page.url}\n\n我的问题：${question}`
+        ? `页面标题：${sourceTitle(page.title, page.url)}\n页面网址：${safePageUrl(page.url)}\n\n页面正文：\n${page.text}\n\n我的问题：${question}`
+        : `当前网页无正文内容。\n页面标题：${sourceTitle(page.title, page.url)}\n页面网址：${safePageUrl(page.url)}\n\n我的问题：${question}`
     }
   ]
 
   const reply = await callAI(prefs, messages, { signal })
   if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
     return { success: false, error: '页面已切换，请重新选择网页内容' }
-  return reply
+  return { ...reply, sources: [wc.getTitle().slice(0, 150) + ' · ' + new URL(sourceUrl).host] }
 }
 
 function recentConversation(history: unknown, maxChars: number): AIMessage[] {
@@ -387,23 +477,35 @@ async function handleBrowserDataSearch(query: string, signal: AbortSignal): Prom
   const configError = hasUsableAIConfig()
   if (configError) return configError
 
-  const historyResults = getHistoryForAI(query)
-  const bookmarkResults = getBookmarksForAI(query)
+  const prefs = getPreferences()
+  const historyResults = (await getHistoryForAI(query)).filter((item) => safePageUrl(item.url))
+  const bookmarkResults = getBookmarksForAI(query).filter((item) => safePageUrl(item.url))
+  if (signal.aborted) return { success: false, error: '已停止生成' }
   const historyContext =
-    historyResults.map((item) => `- ${item.title} | ${item.url} | ${item.time}`).join('\n') || '无'
+    historyResults
+      .map(
+        (item) => `- ${sourceTitle(item.title, item.url)} | ${safePageUrl(item.url)} | ${item.time}`
+      )
+      .join('\n') || '无'
   const bookmarkContext =
     bookmarkResults
-      .map((item) => `- ${item.title} | ${item.url} | 文件夹: ${item.folder}`)
+      .map(
+        (item) =>
+          `- ${sourceTitle(item.title, item.url)} | ${safePageUrl(item.url)} | 文件夹: ${item.folder}`
+      )
       .join('\n') || '无'
 
   const context = `## 相关浏览历史\n${historyContext}\n\n## 相关书签\n${bookmarkContext}`
-  const prefs = getPreferences()
   const messages: AIMessage[] = [
     { role: 'system', content: AI_SEARCH_SYSTEM_PROMPT },
-    { role: 'user', content: `用户查询: ${query}\n\n${context}` }
+    { role: 'user', content: `用户查询: ${query}\n\n${context.slice(0, prefs.ai.maxInputChars)}` }
   ]
 
-  return callAI(prefs, messages, { signal })
+  const answer = await callAI(prefs, messages, { signal })
+  return {
+    ...answer,
+    sources: ['相关历史 ' + historyResults.length + ' 项 · 书签 ' + bookmarkResults.length + ' 项']
+  }
 }
 
 async function handleSelectionAction(
@@ -436,7 +538,7 @@ async function handleSelectionAction(
   const reply = await callAI(prefs, messages, { signal })
   if (wc.isDestroyed() || getActiveWebContents() !== wc || wc.getURL() !== sourceUrl)
     return { success: false, error: '页面已切换，请重新选择网页内容' }
-  return reply
+  return { ...reply, sources: [wc.getTitle().slice(0, 150) + ' · ' + new URL(sourceUrl).host] }
 }
 
 function getAISearchMode(aiPrefs: Preferences['ai']): AISearchMode {

@@ -1,3 +1,4 @@
+import { diagnosticCode } from '../../shared/diagnostics'
 import fs from 'fs'
 import path from 'path'
 import { randomUUID } from 'crypto'
@@ -17,7 +18,10 @@ import { ExtensionInstaller } from './installer'
 import { ExtensionRegistry } from './registry'
 import { registerExtensionIpcHandlers } from './ipc-handlers'
 import { resolveManifestMessage } from './i18n-router'
-import { CHROME_BRIDGE_METHODS, validateChromeBridgePermission } from './polyfills/chrome-api-bridge.config'
+import {
+  CHROME_BRIDGE_METHODS,
+  validateChromeBridgePermission
+} from './polyfills/chrome-api-bridge.config'
 import { getPermissionDetails, readInstallManifest, scorePermissionRisk } from './crx-validator'
 import { confirmExtensionInstall } from './permission-prompt'
 import {
@@ -58,14 +62,6 @@ export class ExtensionSystem {
   async initialize(): Promise<void> {
     this.dnr.initialize(this.installer.getExtensionsDir())
 
-    this.ses.extensions.on('extension-loaded', (_event, extension) => {
-      console.log(`[Extensions] Loaded: ${extension.name} (${extension.id})`)
-    })
-
-    this.ses.extensions.on('extension-unloaded', (_event, extension) => {
-      console.log(`[Extensions] Unloaded: ${extension.name} (${extension.id})`)
-    })
-
     await this.loadRegisteredExtensions()
     registerExtensionIpcHandlers(this)
     this.startAutoUpdates()
@@ -78,11 +74,17 @@ export class ExtensionSystem {
   async installFromLocal(dirPath: string): Promise<ExtensionInfo> {
     const extensionPath = this.installer.getLocalExtensionPath(dirPath)
     return this.withExtensionOperation('local:' + path.resolve(extensionPath), async () => {
-      const ext = await this.ses.extensions.loadExtension(extensionPath, { allowFileAccess: true }) as ElectronExtension
+      const ext = (await this.ses.extensions.loadExtension(extensionPath, {
+        allowFileAccess: true
+      })) as ElectronExtension
       const previous = this.registry.get(ext.id)
       try {
         return this.registerInstalled(ext, {
-          id: ext.id, path: extensionPath, enabled: true, installedAt: previous?.installedAt || Date.now(), source: 'local'
+          id: ext.id,
+          path: extensionPath,
+          enabled: true,
+          installedAt: previous?.installedAt || Date.now(),
+          source: 'local'
         })
       } catch (error) {
         this.unload(ext.id)
@@ -99,7 +101,11 @@ export class ExtensionSystem {
     }
 
     return this.withExtensionOperation(extensionId, async () => {
-      if (this.registry.getAll().some((entry) => this.getManagedStorePaths(entry)?.storeId === extensionId)) {
+      if (
+        this.registry
+          .getAll()
+          .some((entry) => this.getManagedStorePaths(entry)?.storeId === extensionId)
+      ) {
         throw new Error('扩展已安装，请使用扩展更新功能')
       }
       const crxPath = await this.installer.downloadCrx(extensionId)
@@ -120,10 +126,20 @@ export class ExtensionSystem {
     return this.installPrepared(directory, 'CRX 直链', 'crx')
   }
 
-  private async installPrepared(directory: string, label: string, source: 'crx' | 'webstore'): Promise<ExtensionInfo> {
+  private async installPrepared(
+    directory: string,
+    label: string,
+    source: 'crx' | 'webstore'
+  ): Promise<ExtensionInfo> {
     const ext = await this.loadPreparedExtension(directory, label)
     try {
-      return this.registerInstalled(ext, { id: ext.id, path: directory, enabled: true, installedAt: Date.now(), source })
+      return this.registerInstalled(ext, {
+        id: ext.id,
+        path: directory,
+        enabled: true,
+        installedAt: Date.now(),
+        source
+      })
     } catch (error) {
       this.unload(ext.id)
       this.discardManaged(directory)
@@ -148,13 +164,20 @@ export class ExtensionSystem {
     return getPermissionDetails(extensionPath)
   }
 
-  private async loadPreparedExtension(directory: string, sourceLabel: string): Promise<ElectronExtension> {
+  private async loadPreparedExtension(
+    directory: string,
+    sourceLabel: string
+  ): Promise<ElectronExtension> {
     try {
       await this.confirmPreparedInstall(directory, sourceLabel)
-      return await this.ses.extensions.loadExtension(directory, { allowFileAccess: true }) as ElectronExtension
+      return (await this.ses.extensions.loadExtension(directory, {
+        allowFileAccess: true
+      })) as ElectronExtension
     } catch (error) {
-      try { this.installer.discardPreparedDirectory(directory) } catch (cleanupError) {
-        console.warn('[Extensions] Failed to clean prepared install:', cleanupError)
+      try {
+        this.installer.discardPreparedDirectory(directory)
+      } catch (cleanupError) {
+        console.warn('[Extensions] Failed to clean prepared install:', diagnosticCode(cleanupError))
       }
       throw error
     }
@@ -191,7 +214,8 @@ export class ExtensionSystem {
     let replaced = false
     try {
       const next = readInstallManifest(staged)
-      if (!isVersionNewer(next.version, oldManifest.version)) throw new Error('商店未返回较新的扩展版本')
+      if (!isVersionNewer(next.version, oldManifest.version))
+        throw new Error('商店未返回较新的扩展版本')
       const added = diffPermissions(
         oldManifest.permissions,
         oldManifest.hostPermissions,
@@ -226,7 +250,9 @@ export class ExtensionSystem {
         if (backedUp) fs.renameSync(managed.backup, entry.path)
         if (detached && !this.destroyed) await this.activate(entry)
       } catch (recoveryError) {
-        throw new Error(`更新失败，原版本文件已保留，但自动恢复失败。更新：${String(error)}。恢复：${String(recoveryError)}`)
+        throw new Error(
+          `更新失败，原版本文件已保留，但自动恢复失败。更新：${String(error)}。恢复：${String(recoveryError)}`
+        )
       }
       throw error
     } finally {
@@ -234,7 +260,9 @@ export class ExtensionSystem {
     }
   }
 
-  private getManagedStorePaths(entry: RegistryEntry): { storeId: string; backup: string } | undefined {
+  private getManagedStorePaths(
+    entry: RegistryEntry
+  ): { storeId: string; backup: string } | undefined {
     if (entry.source !== 'webstore') return undefined
     const root = path.resolve(this.installer.getExtensionsDir())
     const directory = path.resolve(entry.path)
@@ -244,8 +272,10 @@ export class ExtensionSystem {
   }
 
   private discardManaged(directory: string): void {
-    try { this.installer.discardPreparedDirectory(directory) } catch (error) {
-      console.warn('[Extensions] Could not clean managed directory:', error)
+    try {
+      this.installer.discardPreparedDirectory(directory)
+    } catch (error) {
+      console.warn('[Extensions] Could not clean managed directory:', diagnosticCode(error))
     }
   }
 
@@ -255,9 +285,12 @@ export class ExtensionSystem {
   }
 
   private async activate(entry: RegistryEntry): Promise<ElectronExtension> {
-    const ext = await this.ses.extensions.loadExtension(entry.path, { allowFileAccess: true }) as ElectronExtension
+    const ext = (await this.ses.extensions.loadExtension(entry.path, {
+      allowFileAccess: true
+    })) as ElectronExtension
     try {
-      if (entry.source === 'webstore' && ext.id !== entry.id) throw new Error('扩展标识与已安装版本不同')
+      if (entry.source === 'webstore' && ext.id !== entry.id)
+        throw new Error('扩展标识与已安装版本不同')
       if (this.destroyed) throw new Error('扩展系统已关闭')
       this.registerRuntimePolyfills(ext)
       return ext
@@ -290,7 +323,10 @@ export class ExtensionSystem {
         throw recoveryError
       }
       this.discardManaged(failed)
-      console.warn('[Extensions] Restoring previous version after load failure:', error)
+      console.warn(
+        '[Extensions] Restoring previous version after load failure:',
+        diagnosticCode(error)
+      )
       return this.activate(entry)
     }
   }
@@ -300,7 +336,10 @@ export class ExtensionSystem {
     if (this.activeOperations.has(extensionId)) throw new Error('扩展正在处理中，请稍后重试')
   }
 
-  private async withExtensionOperation<T>(extensionId: string, action: () => Promise<T>): Promise<T> {
+  private async withExtensionOperation<T>(
+    extensionId: string,
+    action: () => Promise<T>
+  ): Promise<T> {
     this.assertOperationAvailable(extensionId)
     this.activeOperations.add(extensionId)
     try {
@@ -317,7 +356,9 @@ export class ExtensionSystem {
     if (!CHROME_BRIDGE_METHODS.has(payload.method)) {
       throw new Error(`Unsupported chrome API: ${payload.method}`)
     }
-    const extension = this.ses.extensions.getAllExtensions().find((item) => item.id === payload.extensionId)
+    const extension = this.ses.extensions
+      .getAllExtensions()
+      .find((item) => item.id === payload.extensionId)
     if (!extension) throw new Error('扩展未启用或未安装')
     validateChromeBridgePermission(payload.method, getStringArray(extension.manifest.permissions))
     switch (payload.method) {
@@ -363,20 +404,22 @@ export class ExtensionSystem {
       }
       case 'history.search': {
         const input = readRecord(payload.args[0])
-        return getHistory(readNumber(input.maxResults) || 100, readString(input.text)).map((item) => ({
-          id: item.id || item.url,
-          url: item.url,
-          title: item.title,
-          lastVisitTime: item.visitedAt
-        }))
+        return (await getHistory(readNumber(input.maxResults) || 100, readString(input.text))).map(
+          (item) => ({
+            id: item.id || item.url,
+            url: item.url,
+            title: item.title,
+            lastVisitTime: item.visitedAt
+          })
+        )
       }
       case 'history.deleteUrl': {
         const input = readRecord(payload.args[0])
-        removeHistoryEntry(readString(input.url))
+        await removeHistoryEntry(readString(input.url))
         return true
       }
       case 'history.deleteAll':
-        clearHistory()
+        await clearHistory()
         return true
       case 'tabs.query':
         return [this.senderToTabInfo(sender)]
@@ -393,7 +436,11 @@ export class ExtensionSystem {
       case 'declarativeNetRequest.updateDynamicRules': {
         const entry = this.registry.get(payload.extensionId)
         if (!entry) throw new Error('扩展不在注册表中')
-        return this.dnr.updateDynamicRules(payload.extensionId, entry.path, readRecord(payload.args[0]))
+        return this.dnr.updateDynamicRules(
+          payload.extensionId,
+          entry.path,
+          readRecord(payload.args[0])
+        )
       }
       default:
         return null
@@ -502,13 +549,15 @@ export class ExtensionSystem {
         if (!entry.enabled || this.destroyed) continue
         const ext = await this.activateRegistered(entry)
         if (ext.id !== entry.id) {
-          try { this.registry.add({ ...entry, id: ext.id }, entry.id) } catch (error) {
+          try {
+            this.registry.add({ ...entry, id: ext.id }, entry.id)
+          } catch (error) {
             this.unload(ext.id)
             throw error
           }
         }
       } catch (error) {
-        console.error(`[Extensions] Failed to load ${entry.path}:`, error)
+        console.error('[Extensions] Failed to load extension', diagnosticCode(error))
       }
     }
   }
@@ -579,8 +628,6 @@ export class ExtensionSystem {
     return this.ses.extensions.getAllExtensions().some((extension) => extension.id === extensionId)
   }
 
-
-
   private registerRuntimePolyfills(ext: ElectronExtension): void {
     this.dnr.registerExtension(ext.id, ext.path, ext.manifest)
     this.swKeepalive.registerExtension(ext.id, ext.path, ext.manifest)
@@ -593,11 +640,14 @@ export class ExtensionSystem {
 
   private startAutoUpdates(): void {
     if (this.updateTimer) return
-    this.updateTimer = setInterval(() => {
-      this.runSilentUpdatePass().catch((error) => {
-        console.warn('[Extensions] Auto update pass failed:', error)
-      })
-    }, 12 * 60 * 60 * 1000)
+    this.updateTimer = setInterval(
+      () => {
+        this.runSilentUpdatePass().catch((error) => {
+          console.warn('[Extensions] Auto update pass failed:', diagnosticCode(error))
+        })
+      },
+      12 * 60 * 60 * 1000
+    )
   }
 
   private async runSilentUpdatePass(): Promise<void> {
@@ -607,7 +657,7 @@ export class ExtensionSystem {
       try {
         await this.applyUpdate(candidate.id)
       } catch (error) {
-        console.warn(`[Extensions] Skipped update for ${candidate.id}:`, error)
+        console.warn('[Extensions] Skipped update', diagnosticCode(error))
       }
     }
   }
@@ -673,7 +723,9 @@ function getString(value: unknown): string {
 }
 
 function getStringArray(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string')
+    : []
 }
 
 function getStringRecord(value: unknown): Record<string, string> {
@@ -708,7 +760,9 @@ function readRecord(value: unknown): Record<string, unknown> {
 
 function readManifestRecord(extensionPath: string): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(extensionPath, 'manifest.json'), 'utf-8')) as unknown
+    const parsed = JSON.parse(
+      fs.readFileSync(path.join(extensionPath, 'manifest.json'), 'utf-8')
+    ) as unknown
     return isRecord(parsed) ? parsed : {}
   } catch {
     return {}

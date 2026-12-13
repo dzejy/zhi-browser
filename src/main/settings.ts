@@ -14,48 +14,132 @@ import {
   normalizeUrl,
   validateImport
 } from '../shared/preferences'
+import {
+  classicLayout,
+  defaultPersonalization,
+  normalizePersonalization
+} from '../shared/personalization'
 import { protectString, unprotectString } from './protected-string'
-import { readJSON, readJsonFile, writeJSON } from './storage'
+import { readJSON, readJsonFile, writeJSON, writeJsonFileAtomic } from './storage'
 
 const PREFERENCES_FILE = 'preferences.json'
 const LEGACY_SETTINGS_FILE = 'settings.json'
 
 let cache: Preferences | null = null
+let generatedSecret = false
 let recoveryPath: string | undefined
 let hasLegacyHibernation = false
-let encryptedAiKey: string | undefined
-let aiKeyLocked = false
+type Secret = 'ai' | 'proxy' | 'subscription'
+type Vault = Partial<Record<Secret, string>>
+let encrypted: Vault = {}
+const locked = new Set<Secret>()
+const fields = ['ai', 'proxy', 'subscription'] as const
+function values(p: DeepPartial<Preferences>): Vault {
+  return { ai: p.ai?.apiKey, proxy: p.proxy?.secret, subscription: p.proxy?.subscriptionUrl }
+}
+function setValue(p: Preferences, key: Secret, plain: string): void {
+  if (key === 'ai') p.ai.apiKey = plain
+  else if (key === 'proxy') p.proxy.secret = plain
+  else p.proxy.subscriptionUrl = plain
+}
+async function seal(p: DeepPartial<Preferences>): Promise<Vault> {
+  const prepared: Vault = {}
+  for (const key of fields) {
+    const raw = values(p)[key]
+    if (
+      raw &&
+      typeof raw === 'string' &&
+      (!encrypted[key] || raw !== (cache && values(cache)[key]))
+    ) {
+      prepared[key] = await protectString(raw)
+    }
+  }
+  return prepared
+}
+
+// Resolve OS-protected values once before exposing settings or starting the proxy.
+export async function initializeSettings(): Promise<void> {
+  getPreferences()
+  const current = cache!
+  for (const key of fields) {
+    const cipher = encrypted[key]
+    if (!cipher) continue
+    try {
+      setValue(current, key, await unprotectString(cipher))
+      locked.delete(key)
+    } catch {
+      locked.add(key)
+    }
+  }
+  try {
+    const prepared = await seal(current)
+    if (Object.keys(prepared).length && !recoveryPath) commitPreferences(current, prepared)
+  } catch {
+    // Never fall back to writing a plaintext key. A fresh profile can still save
+    // unrelated settings while the OS credential store is unavailable.
+    if (generatedSecret && !encrypted.proxy) current.proxy.secret = ''
+  }
+}
 
 export function getPreferences(): Preferences {
   if (cache === null) {
-    let migrateKey = false
-    let initializeFile = false
     const file = join(getUserDataPath(), PREFERENCES_FILE)
     try {
       const savedPrefs = readJsonFile(file)
       if (savedPrefs === undefined) {
         const legacy = readJSON<unknown>(LEGACY_SETTINGS_FILE, null)
         cache = withRuntimeDefaults(migratePreferences(legacyToPreferences(legacy)))
-        initializeFile = true
+        if (!legacy) {
+          cache.proxy.secret = randomUUID()
+          generatedSecret = true
+        }
+        if (legacy) cache.personal.layout = structuredClone(classicLayout)
+        if (app.commandLine?.hasSwitch('public-profile')) {
+          cache.personal.layout.quickSearch = false
+          cache.personal.layout.pins = ['downloads', 'star', 'history']
+          cache.personal.layout.hidden = ['proxy', 'media', 'code', 'ai', 'panel', 'command']
+          cache.personal.layout.titleHidden = ['extensions', 'variant']
+          cache.showBookmarkBar = false
+          cache.ai.enabled = false
+        }
       } else {
         if (!savedPrefs || typeof savedPrefs !== 'object' || Array.isArray(savedPrefs)) {
           throw new Error('偏好设置格式无效')
         }
-        if ('_schemaVersion' in savedPrefs && typeof savedPrefs._schemaVersion === 'number' &&
-            savedPrefs._schemaVersion > PREFERENCES_SCHEMA_VERSION) {
+        if (
+          '_schemaVersion' in savedPrefs &&
+          typeof savedPrefs._schemaVersion === 'number' &&
+          savedPrefs._schemaVersion > PREFERENCES_SCHEMA_VERSION
+        ) {
           recoveryPath = `${file}.recovery-${randomUUID()}`
         }
-        const { _legacyHibernationMigrated, _encryptedAiKey, ...values } = savedPrefs as Record<string, unknown>
+        const {
+          _legacyHibernationMigrated,
+          _encryptedAiKey,
+          _encryptedProxy,
+          _encryptedSubscription,
+          ...rest
+        } = savedPrefs as Record<string, unknown>
         hasLegacyHibernation = _legacyHibernationMigrated === true
-        cache = withRuntimeDefaults(migratePreferences(values))
-        if (typeof _encryptedAiKey === 'string' && _encryptedAiKey) {
-          encryptedAiKey = _encryptedAiKey
-          try { cache.ai.apiKey = unprotectString(_encryptedAiKey) } catch {
-            cache.ai.apiKey = ''
-            aiKeyLocked = true
+        cache = withRuntimeDefaults(migratePreferences(rest))
+        if (!rest.personal) {
+          cache.personal = {
+            ...structuredClone(defaultPersonalization),
+            layout: structuredClone(classicLayout),
+            wheel: false
           }
-        } else {
-          migrateKey = !!cache.ai.apiKey
+        }
+        const stored = {
+          ai: _encryptedAiKey,
+          proxy: _encryptedProxy,
+          subscription: _encryptedSubscription
+        }
+        for (const key of fields) {
+          const cipher = stored[key]
+          if (typeof cipher !== 'string' || !cipher) continue
+          encrypted[key] = cipher
+          setValue(cache, key, '')
+          locked.add(key)
         }
       }
     } catch {
@@ -72,72 +156,117 @@ export function getPreferences(): Preferences {
           cache.hibernation = migratePreferences({ hibernation: old }).hibernation
           hasLegacyHibernation = true
         }
-      } catch { /* A damaged legacy file remains available for recovery. */ }
-    }
-    // Keep an older profile readable if the user's keychain is locked during migration.
-    if (initializeFile || (migrateKey && !recoveryPath)) {
-      try { commitPreferences(cache) } catch { /* Retry on the next settings save. */ }
+      } catch {
+        /* A damaged legacy file remains available for recovery. */
+      }
     }
   }
   return clonePreferences(cache)
 }
 
-function commitPreferences(next: Preferences, discardLockedKey = false): void {
-  let protectedKey: string | undefined
-  if (next.ai.apiKey) {
-    protectedKey = encryptedAiKey && next.ai.apiKey === cache?.ai.apiKey
-      ? encryptedAiKey : protectString(next.ai.apiKey)
-  } else if (aiKeyLocked && !discardLockedKey) {
-    if (next.ai.baseUrl !== cache?.ai.baseUrl) throw new Error('系统凭据暂不可读，请先解锁或重新输入 API Key')
-    protectedKey = encryptedAiKey
+function commitPreferences(next: Preferences, prepared: Vault = {}, discard: Secret[] = []): void {
+  const vault: Vault = {}
+  for (const key of fields) {
+    const plain = values(next)[key]
+    if (plain) {
+      const cipher =
+        prepared[key] ?? (cache && plain === values(cache)[key] ? encrypted[key] : undefined)
+      if (!cipher) throw new Error('系统凭据尚未加密')
+      vault[key] = cipher
+    } else if (locked.has(key) && !discard.includes(key)) {
+      if (
+        key === 'ai'
+          ? next.ai.baseUrl !== cache?.ai.baseUrl
+          : next.proxy.apiPort !== cache?.proxy.apiPort
+      )
+        throw new Error('系统凭据暂不可读，请先解锁或重新输入')
+      vault[key] = encrypted[key]
+    }
   }
   const disk = {
-    ...next, ai: { ...next.ai, apiKey: '' },
-    ...(protectedKey ? { _encryptedAiKey: protectedKey } : {}),
+    ...next,
+    ai: { ...next.ai, apiKey: '' },
+    proxy: { ...next.proxy, secret: '', subscriptionUrl: '' },
+    _encryptedAiKey: vault.ai,
+    _encryptedProxy: vault.proxy,
+    _encryptedSubscription: vault.subscription,
     ...(hasLegacyHibernation ? { _legacyHibernationMigrated: true } : {})
   }
   if (!writeJSON(PREFERENCES_FILE, disk, recoveryPath)) {
     throw new Error('设置未保存，请检查本地存储后重试。')
   }
   recoveryPath = undefined
-  encryptedAiKey = protectedKey
-  aiKeyLocked = !!protectedKey && !next.ai.apiKey
+  encrypted = vault
+  for (const key of fields) if (!vault[key] || prepared[key]) locked.delete(key)
   cache = next
 }
 
-export function updatePreferences(partial: DeepPartial<Preferences>): Preferences {
+function validEndpoint(value: string): boolean {
+  try {
+    const parsed = new URL(value)
+    return ['https:', 'http:'].includes(parsed.protocol) && !parsed.username && !parsed.password
+  } catch {
+    return false
+  }
+}
+
+export function updatePreferences(
+  partial: DeepPartial<Preferences>,
+  prepared: Vault = {}
+): Preferences {
   const current = getPreferences()
   const next = withRuntimeDefaults(
     migratePreferences(
       deepMerge(current as unknown as Record<string, unknown>, partialToRecord(partial))
     )
   )
+  if (partial.personal?.gestures)
+    next.personal.gestures = normalizePersonalization(partial.personal).gestures
   if (next.ai.baseUrl && next.ai.baseUrl !== current.ai.baseUrl) {
-    let endpoint: URL
-    try { endpoint = new URL(next.ai.baseUrl) } catch { throw new Error('AI 服务地址格式无效') }
-    if (!['https:', 'http:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) {
+    if (!validEndpoint(next.ai.baseUrl)) {
       throw new Error('AI 服务地址必须使用 HTTP 或 HTTPS，且不含登录信息')
     }
   }
-  if (next.ai.baseUrl !== current.ai.baseUrl && next.ai.apiKey && next.ai.apiKey === current.ai.apiKey) {
+  if (
+    next.ai.baseUrl !== current.ai.baseUrl &&
+    next.ai.apiKey &&
+    next.ai.apiKey === current.ai.apiKey
+  ) {
     let sameOrigin = false
-    try { sameOrigin = new URL(next.ai.baseUrl).origin === new URL(current.ai.baseUrl).origin } catch { /* cleared endpoint */ }
+    try {
+      sameOrigin = new URL(next.ai.baseUrl).origin === new URL(current.ai.baseUrl).origin
+    } catch {
+      /* cleared endpoint */
+    }
     if (!sameOrigin) next.ai.apiKey = ''
   }
-  commitPreferences(next)
+  commitPreferences(
+    next,
+    prepared,
+    fields.filter((key) => values(partial)[key] === '')
+  )
   return clonePreferences(next)
 }
 
 export function resetPreferences(): BrowserSettings {
   getPreferences()
-  commitPreferences(withRuntimeDefaults(cloneDefaultPreferences()), true)
+  const defaults = withRuntimeDefaults(cloneDefaultPreferences())
+  defaults.proxy.secret = ''
+  commitPreferences(defaults, {}, [...fields])
   return getSettings()
 }
 
-export const resetSettings = resetPreferences
+export function resetSettings(): Promise<BrowserSettings> {
+  return queueSettings(resetPreferences)
+}
 
-export function resetPreferenceGroup(group: string): BrowserSettings {
+export function resetPreferenceGroup(group: string): Promise<BrowserSettings> {
+  return queueSettings(() => resetGroup(group))
+}
+
+function resetGroup(group: string): BrowserSettings {
   const validGroups: Array<keyof Preferences> = [
+    'personal',
     'startup',
     'search',
     'appearance',
@@ -161,7 +290,12 @@ export function resetPreferenceGroup(group: string): BrowserSettings {
   const defaults = withRuntimeDefaults(cloneDefaultPreferences())
   const key = group as keyof Preferences
   const next = { ...current, [key]: defaults[key], _schemaVersion: PREFERENCES_SCHEMA_VERSION }
-  commitPreferences(withRuntimeDefaults(migratePreferences(next)), group === 'ai')
+  if (group === 'proxy') next.proxy.secret = ''
+  commitPreferences(
+    withRuntimeDefaults(migratePreferences(next)),
+    {},
+    group === 'ai' ? ['ai'] : group === 'proxy' ? ['proxy', 'subscription'] : []
+  )
   return getSettings()
 }
 
@@ -169,10 +303,27 @@ export function getSettings(): BrowserSettings {
   return toBrowserSettings(getPreferences())
 }
 
-export function updateSettings(partial: BrowserSettingsPatch): BrowserSettings {
-  const patch = toPreferencePatch(partial)
-  updatePreferences(patch)
-  return getSettings()
+let settingsQueue = Promise.resolve()
+export function settledSettings(): Promise<void> {
+  return settingsQueue
+}
+// A slow credential operation cannot overwrite a later import, edit or reset.
+// Keep the queue usable even if one write is rejected by the OS.
+function queueSettings<T>(operation: () => T | Promise<T>): Promise<T> {
+  const result = settingsQueue.then(operation)
+  settingsQueue = result.then(
+    () => {},
+    () => {}
+  )
+  return result
+}
+export function updateSettings(partial: BrowserSettingsPatch): Promise<BrowserSettings> {
+  return queueSettings(async () => {
+    const patch = toPreferencePatch(partial)
+    const prepared = await seal(patch)
+    updatePreferences(patch, prepared)
+    return getSettings()
+  })
 }
 
 export async function selectDownloadPath(): Promise<string | null> {
@@ -195,7 +346,12 @@ export function exportPreferences(): { data: string } {
   delete proxy.secret
   delete proxy.subscriptionUrl
   delete adblock.blockHistory
-  return { data: JSON.stringify({ ...prefs, ai, proxy, adblock }, null, 2) }
+  prefs.personal.localStats = false
+  prefs.personal.projectNote = ''
+  const portable = Object.fromEntries(
+    Object.entries(prefs).filter(([key]) => Object.hasOwn(DEFAULT_PREFERENCES, key))
+  )
+  return { data: JSON.stringify({ ...portable, ai, proxy, adblock }, null, 2) }
 }
 
 export async function exportPreferencesToFile(): Promise<{ success: boolean; error?: string }> {
@@ -207,19 +363,23 @@ export async function exportPreferencesToFile(): Promise<{ success: boolean; err
   })
   if (result.canceled || !result.filePath) return { success: false }
   try {
-    const { writeFileSync } = await import('fs')
-    writeFileSync(result.filePath, data, 'utf-8')
+    writeJsonFileAtomic(result.filePath, JSON.parse(data))
     return { success: true }
   } catch {
     return { success: false, error: '写入文件失败' }
   }
 }
 
-export function importPreferences(jsonStr: string): {
-  success: boolean
-  error?: string
-  prefs?: BrowserSettings
-} {
+type ImportResult = { success: boolean; error?: string; prefs?: BrowserSettings }
+const MAX_IMPORT_BYTES = 8 * 1024 * 1024
+
+export function importPreferences(jsonStr: string): Promise<ImportResult> {
+  return queueSettings(() => applyImport(jsonStr))
+}
+
+async function applyImport(jsonStr: string): Promise<ImportResult> {
+  if (Buffer.byteLength(jsonStr, 'utf8') > MAX_IMPORT_BYTES)
+    return { success: false, error: '设置文件超过 8 MB' }
   let parsed: unknown
   try {
     parsed = JSON.parse(jsonStr)
@@ -234,24 +394,42 @@ export function importPreferences(jsonStr: string): {
 
   try {
     const current = getPreferences()
-    const next = withRuntimeDefaults(migratePreferences(parsed))
+    const portable = Object.fromEntries(
+      Object.entries(parsed as Record<string, unknown>).filter(([key]) =>
+        Object.hasOwn(DEFAULT_PREFERENCES, key)
+      )
+    )
+    const next = withRuntimeDefaults(migratePreferences(portable))
+    // Consent and the selected local note are bound to the current profile.
+    next.personal.localStats = current.personal.localStats
+    next.personal.projectNote = current.personal.projectNote
+    if (next.ai.baseUrl && !validEndpoint(next.ai.baseUrl))
+      return { success: false, error: 'AI 服务地址格式无效' }
+    if (!current.ai.enabled || current.ai.baseUrl !== next.ai.baseUrl) next.ai.enabled = false
     // Missing private fields in a portable export can reuse credentials only at
     // their existing endpoint. An explicit field in an older backup is honored.
     if (isRecord(parsed)) {
-      if (isRecord(parsed.ai) && !('apiKey' in parsed.ai) &&
-        next.ai.baseUrl === current.ai.baseUrl && next.ai.baseUrl) {
+      if (
+        isRecord(parsed.ai) &&
+        !('apiKey' in parsed.ai) &&
+        next.ai.baseUrl === current.ai.baseUrl &&
+        next.ai.baseUrl
+      ) {
         next.ai.apiKey = current.ai.apiKey
       }
       if (isRecord(parsed.proxy)) {
         const sameController = next.proxy.apiPort === current.proxy.apiPort
-        if (!('secret' in parsed.proxy)) next.proxy.secret = sameController ? current.proxy.secret : ''
-        if (!('subscriptionUrl' in parsed.proxy) && sameController) next.proxy.subscriptionUrl = current.proxy.subscriptionUrl
+        if (!('secret' in parsed.proxy))
+          next.proxy.secret = sameController ? current.proxy.secret : ''
+        if (!('subscriptionUrl' in parsed.proxy) && sameController)
+          next.proxy.subscriptionUrl = current.proxy.subscriptionUrl
       }
       if (isRecord(parsed.adblock) && !('blockHistory' in parsed.adblock)) {
         next.adblock.blockHistory = current.adblock.blockHistory
       }
     }
-    commitPreferences(next)
+    const prepared = await seal(next)
+    commitPreferences(next, prepared)
     return { success: true, prefs: getSettings() }
   } catch {
     return { success: false, error: '设置未导入，请检查本地存储后重试。' }
@@ -270,8 +448,12 @@ export async function importPreferencesFromFile(): Promise<{
   })
   if (result.canceled || result.filePaths.length === 0) return { success: false }
   try {
-    const { readFileSync } = await import('fs')
-    return importPreferences(readFileSync(result.filePaths[0], 'utf-8'))
+    const { readFile, stat } = await import('node:fs/promises')
+    const file = result.filePaths[0]
+    const info = await stat(file)
+    if (!info.isFile() || info.size > MAX_IMPORT_BYTES)
+      return { success: false, error: '请选择不超过 8 MB 的设置文件' }
+    return importPreferences(await readFile(file, 'utf-8'))
   } catch {
     return { success: false, error: '读取文件失败' }
   }
@@ -298,6 +480,15 @@ function toBrowserSettings(prefs: Preferences): BrowserSettings {
 
   return {
     ...clonePreferences(prefs),
+    ai: { ...prefs.ai, apiKey: '' },
+    proxy: { ...prefs.proxy, secret: '', subscriptionUrl: '' },
+    publicProfile: app.commandLine?.hasSwitch('public-profile') ?? false,
+    credentials: {
+      ai: !!prefs.ai.apiKey,
+      proxy: !!prefs.proxy.secret,
+      subscription: !!prefs.proxy.subscriptionUrl,
+      locked: locked.size > 0
+    },
     searchEngine: prefs.search.defaultEngine,
     homepage: prefs.startup.homepageUrl,
     newTabBehavior,
@@ -318,6 +509,7 @@ function toPreferencePatch(partial: BrowserSettingsPatch): DeepPartial<Preferenc
     'showBookmarkBar',
     'displayLanguage',
     'webDarkMode',
+    'personal',
     'startup',
     'search',
     'appearance',
@@ -460,7 +652,14 @@ function withRuntimeDefaults(prefs: Preferences): Preferences {
   prefs.startup.homepageUrl = prefs.startup.homepageUrl.trim()
   prefs.startup.newTabUrl = prefs.startup.newTabUrl.trim()
 
-  if (isLegacyDefaultStartupUrl(prefs.startup.homepageUrl, ['jianavi.com', 'www.jianavi.com', 'baidu.com', 'www.baidu.com'])) {
+  if (
+    isLegacyDefaultStartupUrl(prefs.startup.homepageUrl, [
+      'jianavi.com',
+      'www.jianavi.com',
+      'baidu.com',
+      'www.baidu.com'
+    ])
+  ) {
     prefs.startup.homepageUrl = DEFAULT_PREFERENCES.startup.homepageUrl
   }
   if (prefs.startup.newTabUrl === 'about:blank') {
@@ -487,6 +686,7 @@ function deepMerge(
 ): Record<string, unknown> {
   const result = { ...target }
   for (const key of Object.keys(source)) {
+    if (['__proto__', 'prototype', 'constructor'].includes(key)) continue
     const sourceValue = source[key]
     const targetValue = target[key]
     if (isRecord(sourceValue) && isRecord(targetValue)) {

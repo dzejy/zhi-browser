@@ -1,4 +1,5 @@
 export interface ScreenshotData {
+  canAsk?: boolean
   dataUrl: string
   width: number
   height: number

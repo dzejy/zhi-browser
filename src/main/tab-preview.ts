@@ -1,7 +1,7 @@
-import { BrowserWindow, ipcMain, WebContentsView } from 'electron'
+import { registerScopedHandler } from './trusted-renderer'
+import { BrowserWindow, WebContentsView, nativeImage, screen } from 'electron'
 import { existsSync, readdirSync } from 'fs'
 import { join } from 'path'
-import { pathToFileURL } from 'url'
 
 const previewCache = new Map<number, string>()
 const cacheTimers = new Map<number, ReturnType<typeof setTimeout>>()
@@ -33,6 +33,7 @@ function getPreviewWindow(): BrowserWindow {
     hasShadow: false,
     backgroundColor: '#00000000',
     webPreferences: {
+      partition: 'zhi-preview',
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
@@ -92,13 +93,17 @@ function escapeHtml(value: string): string {
 
 function renderPreviewHtml(options: { image?: string; kind?: 'image' | 'newtab' }): string {
   const image = options.image ? escapeHtml(options.image) : ''
-  const snowUrl = getSnowImageUrl()
+  const snowUrl = options.kind === 'newtab' ? getSnowImageUrl() : ''
   const body =
     options.kind === 'newtab'
-      ? `<div class="newtab"><div class="bg"></div><div class="time">11:09:38</div><div class="search"></div><div class="grid">${Array.from({ length: 6 }).map(() => '<span></span>').join('')}</div></div>`
+      ? `<div class="newtab"><div class="bg"></div><div class="time">${new Date().toLocaleTimeString('zh-CN', { hour12: false })}</div><div class="search"></div><div class="grid">${Array.from(
+          { length: 6 }
+        )
+          .map(() => '<span></span>')
+          .join('')}</div></div>`
       : `<img class="image" src="${image}" />`
 
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'"><style>
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
 .image,.newtab{width:${PREVIEW_WIDTH}px;height:${PREVIEW_HEIGHT}px;border-radius:14px;border:1px solid rgba(255,255,255,.18);box-sizing:border-box;overflow:hidden;box-shadow:0 14px 42px rgba(0,0,0,.5),0 4px 14px rgba(0,0,0,.3)}
 .image{display:block;object-fit:cover;background:#171a22}
@@ -111,44 +116,65 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent
 </style></head><body>${body}</body></html>`
 }
 
+let snowThumbnail: string | undefined
 function getSnowImageUrl(): string {
-  const assetDir = join(__dirname, '../renderer/assets')
+  if (snowThumbnail !== undefined) return snowThumbnail
+  // The preview uses an isolated data: document, so it cannot refer to a
+  // file: URL. Generate one small thumbnail of the built-in artwork only.
   try {
-    if (existsSync(assetDir)) {
-      const file = readdirSync(assetDir).find((name) => /^snow-.*\.jpg$/i.test(name))
-      if (file) return pathToFileURL(join(assetDir, file)).toString()
+    const dir = join(__dirname, '../renderer/assets')
+    const name = existsSync(dir)
+      ? readdirSync(dir).find((n) => /^snow-.*\.jpg$/i.test(n))
+      : undefined
+    const path = name
+      ? join(dir, name)
+      : join(process.cwd(), 'src/renderer/src/assets/images/snow.jpg')
+    const image = nativeImage.createFromPath(path)
+    if (!image.isEmpty()) {
+      const bytes = image.resize({ width: 480 }).toJPEG(82)
+      return (snowThumbnail = 'data:image/jpeg;base64,' + bytes.toString('base64'))
     }
   } catch {
-    /* fall back below */
+    /* Keep the solid background if the artwork is unavailable. */
   }
-
-  const sourceImage = join(process.cwd(), 'src/renderer/src/assets/images/snow.jpg')
-  if (existsSync(sourceImage)) return pathToFileURL(sourceImage).toString()
-  return ''
+  return (snowThumbnail = '')
 }
 
 export function registerTabPreviewHandlers(
   getTabViewById: (tabId: number) => WebContentsView | null
 ): void {
-  ipcMain.handle('tabPreview:capture', async (_event, tabId: number) => {
-    const cached = previewCache.get(tabId)
-    if (cached) return cached
-
+  registerScopedHandler('tabPreview:capture', async (_event, tabId: number) => {
     const view = getTabViewById(tabId)
     if (!view || view.webContents.isDestroyed()) return null
+    const cached = previewCache.get(tabId)
+    if (cached) return cached
     const token = {}
     captures.set(tabId, token)
     try {
       const image = await view.webContents.capturePage()
-      if (view.webContents.isDestroyed() || captures.get(tabId) !== token || image.isEmpty()) return null
+      if (
+        view.webContents.isDestroyed() ||
+        getTabViewById(tabId) !== view ||
+        captures.get(tabId) !== token ||
+        image.isEmpty()
+      )
+        return null
 
-      const resized = image.resize({ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
+      const { width, height } = image.getSize()
+      const target = PREVIEW_WIDTH / PREVIEW_HEIGHT
+      const w = Math.min(width, Math.round(height * target))
+      const h = Math.min(height, Math.round(width / target))
+      const cropped = image.crop({ x: Math.floor((width - w) / 2), y: 0, width: w, height: h })
+      const resized = cropped.resize({ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
       const dataUrl = resized.toDataURL()
 
       previewCache.set(tabId, dataUrl)
       const oldTimer = cacheTimers.get(tabId)
       if (oldTimer) clearTimeout(oldTimer)
-      cacheTimers.set(tabId, setTimeout(() => clearTabPreview(tabId), 5000))
+      cacheTimers.set(
+        tabId,
+        setTimeout(() => clearTabPreview(tabId), 5000)
+      )
 
       return dataUrl
     } catch {
@@ -158,13 +184,19 @@ export function registerTabPreviewHandlers(
     }
   })
 
-  ipcMain.handle('tabPreview:clear', async (_event, tabId: number) => {
+  registerScopedHandler('tabPreview:clear', async (_event, tabId: number) => {
     clearTabPreview(tabId)
   })
 
-  ipcMain.handle(
+  registerScopedHandler(
     'tabPreview:show',
     async (event, options: { x: number; y: number; image?: string; kind?: 'image' | 'newtab' }) => {
+      if (!Number.isFinite(options.x) || !Number.isFinite(options.y)) return
+      if (
+        options.kind !== 'newtab' &&
+        (!options.image || !/^data:image\/(png|jpeg);base64,/.test(options.image))
+      )
+        return
       const parent = BrowserWindow.fromWebContents(event.sender)
       if (parent && !parent.isDestroyed()) {
         attachParentFocusFallback(parent)
@@ -172,21 +204,34 @@ export function registerTabPreviewHandlers(
       clearBlurHideTimer()
       const requestId = ++previewRequest
       const win = getPreviewWindow()
-      const x = Math.round(options.x - PREVIEW_WIDTH / 2)
-      const y = Math.round(options.y)
+      const area = screen.getDisplayNearestPoint({
+        x: Math.round(options.x),
+        y: Math.round(options.y)
+      }).workArea
+      const x = Math.max(
+        area.x,
+        Math.min(area.x + area.width - PREVIEW_WIDTH, Math.round(options.x - PREVIEW_WIDTH / 2))
+      )
+      const y = Math.max(
+        area.y,
+        Math.min(area.y + area.height - PREVIEW_HEIGHT, Math.round(options.y))
+      )
       win.setBounds({ x, y, width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT })
       try {
         await win.loadURL(
           'data:text/html;charset=utf-8,' + encodeURIComponent(renderPreviewHtml(options))
         )
-        if (requestId === previewRequest && !win.isDestroyed()) win.showInactive()
+        if (requestId === previewRequest && !win.isDestroyed()) {
+          win.webContents.navigationHistory.clear()
+          win.showInactive()
+        }
       } catch {
         // Rapid hover changes may cancel the previous preview navigation.
       }
     }
   )
 
-  ipcMain.handle('tabPreview:hide', async () => {
+  registerScopedHandler('tabPreview:hide', async () => {
     hidePreviewWindow()
   })
 }

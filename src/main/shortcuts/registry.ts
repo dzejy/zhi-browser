@@ -1,3 +1,4 @@
+import { diagnosticCode } from '../../shared/diagnostics'
 import { app, globalShortcut, type Input, type WebContents } from 'electron'
 import { randomUUID } from 'node:crypto'
 import * as path from 'path'
@@ -79,7 +80,7 @@ function reserveGlobal(item: ShortcutItem, key: string): boolean {
   try {
     const reserved = globalShortcut.register(item.currentKey, () => {
       // A reset can transfer an already reserved combination to a different action.
-      const owner = currentShortcuts.find(candidate => globalKey(candidate) === key)
+      const owner = currentShortcuts.find((candidate) => globalKey(candidate) === key)
       if (owner) actionHandlers.get(owner.id)?.()
     })
     if (reserved) registeredGlobals.set(key, item.currentKey)
@@ -212,7 +213,7 @@ export function resetAllShortcuts(): UpdateResult {
 }
 
 export function getShortcuts(): ShortcutItem[] {
-  return currentShortcuts.map(item => {
+  return currentShortcuts.map((item) => {
     const key = globalKey(item)
     return key && !registeredGlobals.has(key)
       ? { ...item, registrationError: registrationError(item) }
@@ -234,7 +235,7 @@ export function dispatchAppShortcut(
     try {
       handler()
     } catch (err) {
-      console.error('[shortcuts] handler error', item.id, err)
+      console.error('[shortcuts] handler error', diagnosticCode(err))
     }
     // The same Escape that stops navigation must also reach the focused find or address field.
     return !(inBrowserChrome && item.id === 'nav:stop' && input.key.toLowerCase() === 'escape')

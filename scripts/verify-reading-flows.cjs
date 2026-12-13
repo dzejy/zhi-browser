@@ -227,8 +227,11 @@ async function main() {
       const prefs = fs.readFileSync(path.join(profile, 'browser-data', 'preferences.json'), 'utf8')
       assert.ok(!prefs.includes('qa-fictional-token') && JSON.parse(prefs)._encryptedAiKey)
       assert.equal(
-        (await ui.evaluate(() => window.api.getSettings())).ai.apiKey,
-        'qa-fictional-token'
+        await ui.evaluate(async () => {
+          const settings = await window.api.getSettings()
+          return settings.credentials.ai && settings.ai.apiKey === '' && !JSON.stringify(settings).includes('qa-fictional-token')
+        }),
+        true
       )
     })
   await check('Reader exit preserves unsaved input and original page event listeners', async () => {
@@ -326,7 +329,16 @@ async function main() {
       'Reader selection, visible-frame translation and toolbar follow the current tab',
       async () => {
         const first = (await ui.evaluate(() => window.api.getBrowserState())).activeTabId
-        await ui.locator('button[title="阅读模式"]').click()
+        // Snowline starts with eight daily tools. Verify the default overflow
+        // path before pinning these two controls for the active-state checks.
+        if(!await ui.locator('.toolbar button[title="阅读模式"]').count()){
+          await ui.locator('.tools-trigger').click()
+          await ui.locator('button[title="阅读模式"]').waitFor()
+          await ui.locator('button[title="沉浸式翻译"]').waitFor()
+          await ui.locator('.tools-trigger').click()
+        }
+        await ui.evaluate(()=>window.api.updateSettings({personal:{layout:{pins:['reader','translate','ai']}}}))
+        await ui.locator('.toolbar button[title="阅读模式"]').click()
         await until(
           () =>
             articleJS(
@@ -631,6 +643,44 @@ async function main() {
   })
   await until(() => panelJS('!document.querySelector(".ai-loading")'), 'AI request did not finish')
   await panelJS(clear)
+  await check('Page questions include the active article and stay out of ordinary chat', async () => {
+    await panelJS('document.querySelectorAll(".ai-modes button")[1].click()')
+    await enterText('article-qa', submit)
+    await until(() => panelJS('!!document.querySelector(".ai-message-copy")'), 'page answer missing')
+    const pagePrompt = requests.at(-1).at(-1).content
+    assert.match(pagePrompt, /thirty water samples/)
+    assert.match(pagePrompt, /article-qa/)
+    await panelJS('document.querySelectorAll(".ai-modes button")[0].click()')
+    await enterText('ordinary-qa', submit)
+    await until(() => requests.at(-1).at(-1).content === 'ordinary-qa', 'ordinary conversation missing')
+    assert.ok(!JSON.stringify(requests.at(-1)).includes('article-qa'))
+    await until(() => panelJS('!document.querySelector(".ai-loading")'), 'chat did not settle')
+  })
+  await check('Stop and retry preserve previous answers and a new unsent draft', async () => {
+    const previous = await panelJS('document.querySelectorAll(".ai-message-copy").length')
+    holdNext = true
+    await enterText('retry-qa', submit)
+    await until(() => !!held && !held.destroyed, 'pending response missing')
+    await enterText('next-draft', submit)
+    await until(() => held.destroyed, 'stop did not cancel the request')
+    await until(() => panelJS('!!document.querySelector(".ai-error button")'), 'no retry after stop')
+    await panelJS('document.querySelector(".ai-error button").click()')
+    await until(() => panelJS('document.querySelectorAll(".ai-message-copy").length===' + (previous + 1)), 'retry answer missing')
+    assert.equal(await panelJS('document.querySelector(".ai-input").value'), 'next-draft')
+    assert.equal(await panelJS('Array.from(document.querySelectorAll(".ai-message-user")).filter(el=>el.textContent.includes("retry-qa")).length'), 1)
+  })
+  await panelJS(clear)
+  await check('Failed chat retries once without duplicating the user message', async () => {
+    const count = requests.length
+    await enterText('fail-qa', submit)
+    await until(() => panelJS('!!document.querySelector(".ai-error button")'), 'retry missing after 429')
+    await panelJS('document.querySelector(".ai-error button").click()')
+    await until(() => requests.length===count+2, 'retry request missing')
+    await until(() => panelJS('!!document.querySelector(".ai-error button")'), 'second 429 missing')
+    assert.equal(await panelJS('document.querySelectorAll(".ai-message-user").length'), 1)
+  })
+  await panelJS(clear)
+  held = undefined
   await check('Clearing a pending chat prevents a late answer from reappearing', async () => {
     await enterText('hold-qa', submit)
     await until(() => !!held, 'slow request did not start')
@@ -676,8 +726,11 @@ async function main() {
   if (!process.argv.includes('--baseline'))
     await check('AI credential decrypts after a full app restart', async () => {
       assert.equal(
-        (await ui.evaluate(() => window.api.getSettings())).ai.apiKey,
-        'qa-fictional-token'
+        await ui.evaluate(async () => {
+          const settings = await window.api.getSettings()
+          return settings.credentials.ai && settings.ai.apiKey === '' && !JSON.stringify(settings).includes('qa-fictional-token')
+        }),
+        true
       )
       assert.equal((await ui.evaluate(() => window.api.chatWithAI('retry-qa'))).success, true)
     })

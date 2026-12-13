@@ -11,6 +11,7 @@ import './styles.elegant.css'
 const COLORS = ['#ef4444', '#22c55e', '#3b82f6', '#eab308', '#fff', '#000']
 
 interface SourceData {
+  canAsk?: boolean
   dataUrl: string
   width: number
   height: number
@@ -55,7 +56,9 @@ export default function Screenshot(): React.JSX.Element {
         imgRef.current = img
         setSource(data)
       }
-      img.onerror = () => { if (mounted) setError('无法读取截图，请重新截图') }
+      img.onerror = () => {
+        if (mounted) setError('无法读取截图，请重新截图')
+      }
       img.src = data.dataUrl
     }
     const off = window.api.onScreenshotSource(applySource)
@@ -90,7 +93,10 @@ export default function Screenshot(): React.JSX.Element {
       const image = imgRef.current
       // Match the centered background-size: cover preview even when the captured
       // tab has a different aspect ratio from the screen-sized annotation window.
-      const scale = Math.max(window.innerWidth / image.naturalWidth, window.innerHeight / image.naturalHeight)
+      const scale = Math.max(
+        window.innerWidth / image.naturalWidth,
+        window.innerHeight / image.naturalHeight
+      )
       const offsetX = (image.naturalWidth * scale - window.innerWidth) / 2
       const offsetY = (image.naturalHeight * scale - window.innerHeight) / 2
       ctx.drawImage(
@@ -204,7 +210,7 @@ export default function Screenshot(): React.JSX.Element {
     setAnnotations((prev) => prev.slice(0, -1))
   }
 
-  const finishWith = async (action: 'copy' | 'save' | 'pin'): Promise<void> => {
+  const finishWith = async (action: 'copy' | 'save' | 'pin' | 'ask'): Promise<void> => {
     if (!rect || !canvasRef.current || finishing.current) return
     finishing.current = true
     setError('')
@@ -249,13 +255,12 @@ export default function Screenshot(): React.JSX.Element {
       onMouseMove={onMouseMove}
       onMouseUp={onMouseUp}
     >
-      {source && (
-        <div
-          className="shot-bg"
-          style={{ backgroundImage: `url(${source.dataUrl})` }}
-        />
+      {source && <div className="shot-bg" style={{ backgroundImage: `url(${source.dataUrl})` }} />}
+      {error && (
+        <div className="shot-error" role="alert">
+          {error}
+        </div>
       )}
-      {error && <div className="shot-error" role="alert">{error}</div>}
       {phase === 'select' && rect && (
         <div
           className="shot-selection"
@@ -315,6 +320,11 @@ export default function Screenshot(): React.JSX.Element {
             <button className="shot-action-btn" onClick={() => finishWith('save')}>
               保存
             </button>
+            {source?.canAsk && (
+              <button className="shot-action-btn" onClick={() => void finishWith('ask')}>
+                问 AI
+              </button>
+            )}
             <button className="shot-action-btn" onClick={() => finishWith('pin')}>
               贴图
             </button>

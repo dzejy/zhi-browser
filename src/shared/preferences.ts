@@ -1,4 +1,9 @@
-export const PREFERENCES_SCHEMA_VERSION = 1
+import {
+  defaultPersonalization,
+  normalizePersonalization,
+  type Personalization
+} from './personalization'
+export const PREFERENCES_SCHEMA_VERSION = 2
 
 export type DeepPartial<T> = T extends readonly unknown[]
   ? T
@@ -75,6 +80,7 @@ export interface AIProviderProfile {
   temperature: number
   maxInputChars: number
   stream: boolean
+  images: boolean
   searchMode?: AISearchMode
 }
 
@@ -89,6 +95,7 @@ export interface ProxyPreferences {
 }
 
 export interface Preferences {
+  personal: Personalization
   _schemaVersion: number
   showBookmarkBar: boolean
   displayLanguage: DisplayLanguage
@@ -203,16 +210,17 @@ export const DENSITY_VALUES = {
 } as const
 
 export const DEFAULT_PREFERENCES: Preferences = {
+  personal: defaultPersonalization,
   _schemaVersion: PREFERENCES_SCHEMA_VERSION,
   showBookmarkBar: true,
   displayLanguage: 'system',
-  themeColor: 'crimson',
+  themeColor: 'sky',
   uiFont: 'harmony',
   webDarkMode: false,
   startup: {
     behavior: 'homepage',
     homepageUrl: 'zhi://newtab',
-    newTabUrl: 'ONLINE.BONJOURR.FR',
+    newTabUrl: '',
     specificPages: []
   },
   search: {
@@ -221,7 +229,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   },
   appearance: {
     themeMode: 'dark',
-    accentColor: '#dc2626',
+    accentColor: '#91cefa',
     density: 'normal'
   },
   toolbar: {
@@ -273,7 +281,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
     subscriptionUrl: '',
     mixedPort: 17890,
     apiPort: 19090,
-    secret: 'zhi-browser-proxy',
+    secret: '',
     autoStart: false,
     lastUpdated: null
   },
@@ -400,11 +408,32 @@ export function validateImport(data: unknown): { valid: boolean; error?: string 
   if (!isPlainRecord(data)) {
     return { valid: false, error: '数据格式无效' }
   }
-  if (typeof data._schemaVersion !== 'number') {
+  if (
+    typeof data._schemaVersion !== 'number' ||
+    !Number.isSafeInteger(data._schemaVersion) ||
+    data._schemaVersion < 1
+  ) {
     return { valid: false, error: '缺少版本号' }
   }
   if (data._schemaVersion > PREFERENCES_SCHEMA_VERSION) {
     return { valid: false, error: '数据版本过高，请更新浏览器' }
+  }
+  const groups = Object.keys(DEFAULT_PREFERENCES).filter(
+    (key) => key !== '_schemaVersion' && Object.hasOwn(data, key)
+  )
+  if (!groups.length) return { valid: false, error: '未找到可导入的偏好设置' }
+  for (const key of groups) {
+    const example = DEFAULT_PREFERENCES[key as keyof Preferences]
+    const item = data[key]
+    if (
+      Array.isArray(example)
+        ? !Array.isArray(item)
+        : isPlainRecord(example)
+          ? !isPlainRecord(item)
+          : typeof item !== typeof example
+    ) {
+      return { valid: false, error: '偏好设置分组格式无效' }
+    }
   }
   return { valid: true }
 }
@@ -470,8 +499,10 @@ function sanitizePreferences(prefs: Preferences): Preferences {
     'yozai'
   ]
 
-  if (!startupBehaviors.includes(prefs.startup.behavior)) prefs.startup.behavior = defaults.startup.behavior
-  if (!displayLanguages.includes(prefs.displayLanguage)) prefs.displayLanguage = defaults.displayLanguage
+  if (!startupBehaviors.includes(prefs.startup.behavior))
+    prefs.startup.behavior = defaults.startup.behavior
+  if (!displayLanguages.includes(prefs.displayLanguage))
+    prefs.displayLanguage = defaults.displayLanguage
   if (!themeColors.includes(prefs.themeColor)) prefs.themeColor = defaults.themeColor
   if (!uiFonts.includes(prefs.uiFont)) prefs.uiFont = defaults.uiFont
   if (typeof prefs.startup.homepageUrl !== 'string') {
@@ -484,7 +515,8 @@ function sanitizePreferences(prefs: Preferences): Preferences {
   prefs.startup.specificPages = prefs.startup.specificPages.filter(
     (page): page is string => typeof page === 'string'
   )
-  if (!engines.includes(prefs.search.defaultEngine)) prefs.search.defaultEngine = defaults.search.defaultEngine
+  if (!engines.includes(prefs.search.defaultEngine))
+    prefs.search.defaultEngine = defaults.search.defaultEngine
   if (
     prefs.search.customEngine !== null &&
     (!prefs.search.customEngine ||
@@ -493,7 +525,8 @@ function sanitizePreferences(prefs: Preferences): Preferences {
   ) {
     prefs.search.customEngine = null
   }
-  if (!themes.includes(prefs.appearance.themeMode)) prefs.appearance.themeMode = defaults.appearance.themeMode
+  if (!themes.includes(prefs.appearance.themeMode))
+    prefs.appearance.themeMode = defaults.appearance.themeMode
   if (typeof prefs.appearance.accentColor !== 'string') {
     prefs.appearance.accentColor = defaults.appearance.accentColor
   }
@@ -526,6 +559,11 @@ function sanitizePreferences(prefs: Preferences): Preferences {
   if (typeof prefs.downloader.maxConcurrent !== 'number') {
     prefs.downloader.maxConcurrent = defaults.downloader.maxConcurrent
   }
+  const boundedInt = (value: number, limit: number, fallback: number): number =>
+    Number.isFinite(value) ? Math.min(limit, Math.max(1, Math.round(value))) : fallback
+  prefs.downloader.defaultThreads = boundedInt(prefs.downloader.defaultThreads, 32, 8)
+  prefs.downloader.maxConcurrent = boundedInt(prefs.downloader.maxConcurrent, 10, 3)
+
   if (typeof prefs.downloader.downloadDir !== 'string') {
     prefs.downloader.downloadDir = defaults.downloader.downloadDir
   }
@@ -674,6 +712,7 @@ function sanitizePreferences(prefs: Preferences): Preferences {
     }
   }
 
+  prefs.personal = normalizePersonalization(prefs.personal)
   prefs._schemaVersion = PREFERENCES_SCHEMA_VERSION
   return prefs
 }
@@ -684,6 +723,7 @@ function deepMerge(
 ): Record<string, unknown> {
   const result = { ...target }
   for (const key of Object.keys(source)) {
+    if (['__proto__', 'prototype', 'constructor'].includes(key)) continue
     const sourceValue = source[key]
     const targetValue = target[key]
     if (isPlainRecord(sourceValue) && isPlainRecord(targetValue)) {

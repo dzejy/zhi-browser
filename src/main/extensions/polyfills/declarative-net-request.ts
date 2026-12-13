@@ -1,3 +1,4 @@
+import { diagnosticCode } from '../../../shared/diagnostics'
 import fs from 'fs'
 import path from 'path'
 import type { Session } from 'electron'
@@ -109,13 +110,19 @@ export class DeclarativeNetRequestPolyfill {
     this.refreshCompiledRules()
   }
 
-  updateDynamicRules(extensionId: string, extensionPath: string, patch: DynamicRulePatch): RawDnrRule[] {
+  updateDynamicRules(
+    extensionId: string,
+    extensionPath: string,
+    patch: DynamicRulePatch
+  ): RawDnrRule[] {
     const current = this.dynamicRawRules.get(extensionId) || []
     const removeIds = new Set(readNumberArray(patch.removeRuleIds))
     const retained = current.filter((rule) => !removeIds.has(rule.id))
     const addRules = readRuleArray(patch.addRules)
-    const merged = [...retained.filter((rule) => !addRules.some((item) => item.id === rule.id)), ...addRules]
-      .slice(0, DNR_MAX_DYNAMIC_RULES_PER_EXTENSION)
+    const merged = [
+      ...retained.filter((rule) => !addRules.some((item) => item.id === rule.id)),
+      ...addRules
+    ].slice(0, DNR_MAX_DYNAMIC_RULES_PER_EXTENSION)
 
     this.dynamicRawRules.set(extensionId, merged)
     this.dynamicRules.set(
@@ -157,7 +164,7 @@ export class DeclarativeNetRequestPolyfill {
           rules.push(...this.compileRule(extensionId, extensionPath, rule))
         }
       } catch (error) {
-        console.warn(`[Extensions:DNR] Failed to load ${relativePath}:`, error)
+        console.warn('[Extensions:DNR] Failed to load rules', diagnosticCode(error))
       }
     }
     return rules
@@ -169,12 +176,11 @@ export class DeclarativeNetRequestPolyfill {
     rule: RawDnrRule
   ): CompiledDnrRule[] {
     if (!DNR_SUPPORTED_ACTION_TYPES.has(rule.action.type)) return []
-    const urlRegex = rule.condition.urlFilter
-      ? compileUrlFilter(rule.condition.urlFilter)
-      : null
+    const urlRegex = rule.condition.urlFilter ? compileUrlFilter(rule.condition.urlFilter) : null
     const regexFilter = rule.condition.regexFilter ? safeRegExp(rule.condition.regexFilter) : null
     const resourceTypes = toResourceTypeSet(rule.condition.resourceTypes)
-    const excludedResourceTypes = toResourceTypeSet(rule.condition.excludedResourceTypes) || new Set()
+    const excludedResourceTypes =
+      toResourceTypeSet(rule.condition.excludedResourceTypes) || new Set()
 
     return [
       {
@@ -372,7 +378,9 @@ function readString(value: unknown): string | undefined {
 
 function readStringArray(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined
-  const items = value.filter((item): item is string => typeof item === 'string' && item.length <= 4096)
+  const items = value.filter(
+    (item): item is string => typeof item === 'string' && item.length <= 4096
+  )
   return items.length ? items : undefined
 }
 
@@ -535,7 +543,8 @@ function applyHeaderOperations(
     if (operation.operation === 'append' && typeof operation.value === 'string') {
       const previous = headers[key]
       if (Array.isArray(previous)) headers[key] = [...previous, operation.value]
-      else if (typeof previous === 'string' && previous) headers[key] = `${previous}, ${operation.value}`
+      else if (typeof previous === 'string' && previous)
+        headers[key] = `${previous}, ${operation.value}`
       else headers[key] = operation.value
       changed = true
     }

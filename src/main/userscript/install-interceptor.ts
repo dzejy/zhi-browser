@@ -1,3 +1,4 @@
+import { diagnosticCode } from '../../shared/diagnostics'
 import { BaseWindow, WebContents, dialog } from 'electron'
 import { parseMetadata } from './metadata-parser'
 import { cacheExternalAssets, fetchScriptAsset, installScript } from './store'
@@ -66,8 +67,13 @@ export function setupInstallInterceptor(
 function isUserScriptUrl(url: string): boolean {
   try {
     const target = new URL(url)
-    return ['http:', 'https:'].includes(target.protocol) && target.pathname.toLowerCase().endsWith('.user.js')
-  } catch { return false }
+    return (
+      ['http:', 'https:'].includes(target.protocol) &&
+      target.pathname.toLowerCase().endsWith('.user.js')
+    )
+  } catch {
+    return false
+  }
 }
 
 function isCrxUrl(url: string): boolean {
@@ -88,7 +94,7 @@ async function handleCrxInstall(
     const extension = await installCrxUrl(url)
     onInstalled?.({ name: extension.name })
   } catch (error) {
-    console.error('[Extensions] Install from CRX URL failed:', error)
+    console.error('[Extensions] Install from CRX URL failed:', diagnosticCode(error))
   }
 }
 
@@ -129,11 +135,11 @@ async function handleUserScriptInstall(
     if (result.response === 0) {
       const script = installScript(code)
       await cacheExternalAssets(script).catch((error) => {
-        console.warn('[UserScript] Cache external assets failed:', error)
+        console.warn('[UserScript] Cache external assets failed:', diagnosticCode(error))
       })
       onInstalled?.({ name: meta.name })
     }
   } catch (error) {
-    console.error('[UserScript] Install from URL failed:', error)
+    console.error('[UserScript] Install from URL failed:', diagnosticCode(error))
   }
 }

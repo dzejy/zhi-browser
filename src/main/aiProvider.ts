@@ -1,3 +1,5 @@
+import { streaming, readEventStream } from './ai/stream'
+import { aiConfigured } from '../shared/aiTypes'
 import { net } from 'electron'
 import type { Preferences } from '../shared/preferences'
 import type { AIMessage, AIResponse } from '../shared/aiTypes'
@@ -7,6 +9,7 @@ export interface AICallOptions {
   timeoutMs?: number
   extraBody?: Record<string, unknown>
   webSearchEnabled?: boolean
+  image?: string
 }
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -64,16 +67,28 @@ export async function callAI(
 ): Promise<AIResponse> {
   const { baseUrl, apiKey, model, temperature } = prefs.ai
 
-  if (!baseUrl || !apiKey || !model) {
+  if (!aiConfigured(prefs.ai)) {
     return { success: false, error: 'AI 配置不完整，请检查 Base URL、API Key 和模型名称' }
   }
 
   const endpoint = normalizeBaseUrl(baseUrl)
   const requestBody = {
     model,
-    messages,
+    messages: options.image
+      ? messages.map((message, i) =>
+          i !== messages.length - 1
+            ? message
+            : {
+                ...message,
+                content: [
+                  { type: 'text', text: message.content },
+                  { type: 'image_url', image_url: { url: options.image } }
+                ]
+              }
+        )
+      : messages,
     temperature: temperature ?? 0.3,
-    stream: false,
+    stream: Boolean(prefs.personal?.aiStream && streaming.getStore()),
     ...(options.extraBody ?? {})
   }
   const body = JSON.stringify(requestBody)
@@ -86,10 +101,12 @@ export async function callAI(
   try {
     const response = await net.fetch(endpoint, {
       method: 'POST',
+      redirect: 'error',
+      credentials: 'omit',
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
+        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
       },
       body
     })
@@ -136,6 +153,9 @@ export async function callAI(
       }
     }
 
+    if (response.headers.get('content-type')?.includes('text/event-stream')) {
+      return await readEventStream(response, controller.signal, apiKey, streaming.getStore())
+    }
     const data = JSON.parse(await readBoundedResponse(response, 16 * 1024 * 1024)) as {
       choices?: Array<{
         message?: { content?: string; annotations?: unknown; citations?: unknown }
@@ -151,7 +171,7 @@ export async function callAI(
       return { success: false, error: 'AI 返回格式异常，未获取到文本内容' }
     }
 
-    return { success: true, text: appendReferences(text, data) }
+    return { success: true, text: redactSecret(appendReferences(text, data), apiKey) }
   } catch (err: unknown) {
     if (options.signal?.aborted) return { success: false, error: 'AI 请求已取消' }
     if (controller.signal.aborted)

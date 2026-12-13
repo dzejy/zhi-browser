@@ -90,7 +90,15 @@ export function loadWorkspaceState(): WorkspaceState {
 }
 
 function commit(next: WorkspaceState): void {
-  writeJsonFileAtomic(file, next, recoveryPath)
+  const disk = {
+    ...next,
+    workspaces: next.workspaces.map((ws) => ({
+      ...ws,
+      tabIds: ws.tabIds.filter((id) => !privateTabs.has(id)),
+      pinnedTabIds: ws.pinnedTabIds.filter((id) => !privateTabs.has(id))
+    }))
+  }
+  writeJsonFileAtomic(file, disk, recoveryPath)
   state = next
   recoveryPath = undefined
 }
@@ -120,7 +128,21 @@ export function removeWorkspace(id: string): boolean {
   if (id === 'default' || !state.workspaces.some((ws) => ws.id === id)) return false
   commit({
     ...state,
-    workspaces: state.workspaces.filter((ws) => ws.id !== id),
+    workspaces: state.workspaces
+      .filter((ws) => ws.id !== id)
+      .map((ws) =>
+        ws.id === 'default'
+          ? {
+              ...ws,
+              tabIds: [
+                ...new Set([
+                  ...ws.tabIds,
+                  ...(state.workspaces.find((item) => item.id === id)?.tabIds || [])
+                ])
+              ]
+            }
+          : ws
+      ),
     activeWorkspaceId: state.activeWorkspaceId === id ? 'default' : state.activeWorkspaceId
   })
   return true
@@ -151,10 +173,23 @@ export function switchWorkspace(id: string): boolean {
 
 export function addTabToWorkspace(workspaceId: string, tabId: string): boolean {
   const ws = state.workspaces.find((item) => item.id === workspaceId)
-  if (!ws || typeof tabId !== 'string' || !tabId) return false
-  return (
-    ws.tabIds.includes(tabId) || updateWorkspace(workspaceId, { tabIds: [...ws.tabIds, tabId] })
-  )
+  if (!ws || typeof tabId !== 'string' || !tabId || privateTabs.has(tabId)) return false
+  const wasPinned = state.workspaces.some((item) => item.pinnedTabIds.includes(tabId))
+  const workspaces = state.workspaces.map((item) => {
+    if (item.id === workspaceId)
+      return {
+        ...item,
+        tabIds: [...new Set([...item.tabIds, tabId])],
+        pinnedTabIds: wasPinned ? [...new Set([...item.pinnedTabIds, tabId])] : item.pinnedTabIds
+      }
+    return {
+      ...item,
+      tabIds: item.tabIds.filter((id) => id !== tabId),
+      pinnedTabIds: item.pinnedTabIds.filter((id) => id !== tabId)
+    }
+  })
+  if (!isDeepStrictEqual(state.workspaces, workspaces)) commit({ ...state, workspaces })
+  return true
 }
 
 export function removeTabFromWorkspace(workspaceId: string, tabId: string): boolean {
@@ -187,7 +222,45 @@ export function setTabLayout(layout: WorkspaceState['tabLayout']): void {
   if (state.tabLayout !== layout) commit({ ...state, tabLayout: layout })
 }
 
-export function getEffectiveSidebarWidth(): number {
+export function getEffectiveSidebarWidth(collapsed = state.sidebarCollapsed): number {
   if (state.tabLayout !== 'vertical') return 0
-  return state.sidebarCollapsed ? 48 : state.sidebarWidth
+  return collapsed ? 48 : state.sidebarWidth
+}
+
+// Membership is projected from live tabs into the workspace API. Only session.json
+// owns the restorable snapshot, so creating 100 tabs does not cause 100 disk writes.
+const privateTabs = new Set<string>()
+export function workspaceOf(tabId: string): string {
+  return state.workspaces.find((ws) => ws.tabIds.includes(tabId))?.id ?? state.activeWorkspaceId
+}
+export function attachTab(tabId: string, requested?: string, incognito = false): void {
+  const ws =
+    state.workspaces.find((item) => item.id === requested) ??
+    state.workspaces.find((item) => item.id === workspaceOf(tabId)) ??
+    state.workspaces[0]
+  if (incognito) privateTabs.add(tabId)
+  for (const item of state.workspaces) {
+    if (item !== ws) item.tabIds = item.tabIds.filter((id) => id !== tabId)
+  }
+  if (!ws.tabIds.includes(tabId)) ws.tabIds.push(tabId)
+}
+export function detachTab(tabId: string): void {
+  for (const ws of state.workspaces) {
+    ws.tabIds = ws.tabIds.filter((id) => id !== tabId)
+    ws.pinnedTabIds = ws.pinnedTabIds.filter((id) => id !== tabId)
+  }
+  privateTabs.delete(tabId)
+}
+export function reconcileWorkspaceTabs(ids: string[]): void {
+  const valid = new Set(ids)
+  for (const ws of state.workspaces) {
+    ws.tabIds = ws.tabIds.filter((id) => valid.has(id))
+    ws.pinnedTabIds = ws.pinnedTabIds.filter((id) => valid.has(id))
+  }
+}
+export function activateOwner(tabId: string): string | undefined {
+  const id = workspaceOf(tabId)
+  if (state.activeWorkspaceId === id) return
+  state.activeWorkspaceId = id
+  return id
 }

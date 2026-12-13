@@ -1,4 +1,5 @@
-import { WebContentsView, ipcMain, app } from 'electron'
+import { ipcMain } from './ipc-transport'
+import { WebContentsView, app } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { readJsonFile, writeJsonFileAtomic } from './storage'
 import { isTrustedUIEvent } from './trusted-renderer'
@@ -28,7 +29,7 @@ const state: WebPanelState = {
 
 const panelViews: Map<string, WebContentsView> = new Map()
 let mainWindowRef: Electron.BaseWindow | null = null
-let getLayoutOffsetsRef: (() => { top: number; leftIconBar: number; verticalTab: number }) | null = null
+let getLayoutOffsetsRef: (() => { top: number; x: number; width: number }) | null = null
 let onLayoutChangedRef: (() => void) | null = null
 
 const DATA_FILE = 'web-panels.json'
@@ -41,7 +42,11 @@ let needsRecoveryCopy = false
 
 function validWebUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false
-  try { return ['https:', 'http:'].includes(new URL(value).protocol) } catch { return false }
+  try {
+    return ['https:', 'http:'].includes(new URL(value).protocol)
+  } catch {
+    return false
+  }
 }
 
 function loadPanels(): void {
@@ -51,17 +56,25 @@ function loadPanels(): void {
     if (data === undefined) return
     if (!Array.isArray(data?.panels)) throw new Error('invalid panels')
     const ids = new Set<string>()
-    state.panels = data.panels.filter(item => {
-      if (!item || typeof item.id !== 'string' || ids.has(item.id) || !validWebUrl(item.url)) return false
-      ids.add(item.id)
-      return true
-    }).map((item, order) => ({
-      id: item.id, url: item.url, name: typeof item.name === 'string' ? item.name : item.url,
-      icon: typeof item.icon === 'string' ? item.icon : '🌐', order
-    }))
+    state.panels = data.panels
+      .filter((item) => {
+        if (!item || typeof item.id !== 'string' || ids.has(item.id) || !validWebUrl(item.url))
+          return false
+        ids.add(item.id)
+        return true
+      })
+      .map((item, order) => ({
+        id: item.id,
+        url: item.url,
+        name: typeof item.name === 'string' ? item.name : item.url,
+        icon: typeof item.icon === 'string' ? item.icon : '🌐',
+        order
+      }))
     needsRecoveryCopy = data.panels.length !== state.panels.length
-    state.width = typeof data.width === 'number' && Number.isFinite(data.width)
-      ? Math.max(200, Math.min(600, Math.round(data.width))) : 360
+    state.width =
+      typeof data.width === 'number' && Number.isFinite(data.width)
+        ? Math.max(200, Math.min(600, Math.round(data.width)))
+        : 360
   } catch {
     needsRecoveryCopy = true
     state.panels = []
@@ -70,7 +83,7 @@ function loadPanels(): void {
 
 function savePanels(panels: WebPanelItem[], width = state.width): void {
   const file = getDataPath()
-  writeJsonFileAtomic(file, {panels, width}, needsRecoveryCopy ? file + '.recovery' : undefined)
+  writeJsonFileAtomic(file, { panels, width }, needsRecoveryCopy ? file + '.recovery' : undefined)
   needsRecoveryCopy = false
   state.panels = panels
   state.width = width
@@ -83,24 +96,22 @@ function createPanelView(panel: WebPanelItem): WebContentsView {
       contextIsolation: true
     }
   })
-  void view.webContents.loadURL(panel.url).catch(() => { /* Chromium renders its load error. */ })
+  void view.webContents.loadURL(panel.url).catch(() => {
+    /* Chromium renders its load error. */
+  })
   panelViews.set(panel.id, view)
   return view
 }
 
-function relayoutPanel(): void {
+export function relayoutPanel(): void {
   if (!mainWindowRef || mainWindowRef.isDestroyed() || !state.visible || !state.activeId) return
   const view = panelViews.get(state.activeId)
   if (!view) return
 
-  const offsets = getLayoutOffsetsRef?.() || { top: 0, leftIconBar: 0, verticalTab: 0 }
-  const bounds = mainWindowRef.getBounds()
-  const x = offsets.leftIconBar + offsets.verticalTab
-  const y = offsets.top
-  const w = Math.min(state.width, Math.max(0, bounds.width - x))
-  const h = Math.max(0, bounds.height - y)
-
-  view.setBounds({ x, y, width: w, height: h })
+  const rect = getLayoutOffsetsRef?.()
+  if (!rect) return
+  const height = Math.max(0, mainWindowRef.getContentBounds().height - rect.top)
+  view.setBounds({ x: rect.x, y: rect.top, width: rect.width, height })
 }
 
 function notifyLayoutChanged(): void {
@@ -108,7 +119,7 @@ function notifyLayoutChanged(): void {
 }
 
 function showPanel(id: string): void {
-  const panel = state.panels.find(item => item.id === id)
+  const panel = state.panels.find((item) => item.id === id)
   if (!panel || !mainWindowRef || mainWindowRef.isDestroyed()) return
 
   // Hide current
@@ -157,7 +168,7 @@ export function getWebPanelRailWidth(): number {
 
 export function registerWebPanelHandlers(
   mainWindow: Electron.BaseWindow,
-  getLayoutOffsets: () => { top: number; leftIconBar: number; verticalTab: number },
+  getLayoutOffsets: () => { top: number; x: number; width: number },
   onLayoutChanged?: () => void
 ): void {
   mainWindowRef = mainWindow
@@ -177,20 +188,24 @@ export function registerWebPanelHandlers(
     state.activeId = null
   })
 
-  ipcMain.handle('webpanel:getAll', event => isTrustedUIEvent(event) ? state.panels : [])
+  ipcMain.handle('webpanel:getAll', (event) => (isTrustedUIEvent(event) ? state.panels : []))
   ipcMain.handle('webpanel:add', (event, item: Omit<WebPanelItem, 'id' | 'order'>) => {
-    if (!isTrustedUIEvent(event) || !validWebUrl(item?.url)) throw new Error('请输入有效的 HTTP 或 HTTPS 网址')
+    if (!isTrustedUIEvent(event) || !validWebUrl(item?.url))
+      throw new Error('请输入有效的 HTTP 或 HTTPS 网址')
     const panel: WebPanelItem = {
-      id: 'wp-' + randomUUID(), name: String(item.name || item.url).trim(), url: item.url.trim(),
-      icon: String(item.icon || '🌐'), order: state.panels.length
+      id: 'wp-' + randomUUID(),
+      name: String(item.name || item.url).trim(),
+      url: item.url.trim(),
+      icon: String(item.icon || '🌐'),
+      order: state.panels.length
     }
     savePanels([...state.panels, panel])
     notifyLayoutChanged()
     return panel
   })
   ipcMain.handle('webpanel:remove', (event, id: string) => {
-    if (!isTrustedUIEvent(event) || !state.panels.some(p => p.id === id)) return false
-    savePanels(state.panels.filter(p => p.id !== id))
+    if (!isTrustedUIEvent(event) || !state.panels.some((p) => p.id === id)) return false
+    savePanels(state.panels.filter((p) => p.id !== id))
     if (state.activeId === id) hidePanel()
     const view = panelViews.get(id)
     if (view && !view.webContents.isDestroyed()) view.webContents.close()
@@ -199,12 +214,17 @@ export function registerWebPanelHandlers(
     return true
   })
   ipcMain.handle('webpanel:update', (event, id: string, updates: Partial<WebPanelItem>) => {
-    const current = state.panels.find(p => p.id === id)
+    const current = state.panels.find((p) => p.id === id)
     if (!current || !isTrustedUIEvent(event) || !updates) return false
     if (updates.url !== undefined && !validWebUrl(updates.url)) return false
-    const panel = {...current, name: updates.name ?? current.name, url: updates.url ?? current.url, icon: updates.icon ?? current.icon}
+    const panel = {
+      ...current,
+      name: updates.name ?? current.name,
+      url: updates.url ?? current.url,
+      icon: updates.icon ?? current.icon
+    }
     if (typeof panel.name !== 'string' || typeof panel.icon !== 'string') return false
-    savePanels(state.panels.map(p => p.id === id ? panel : p))
+    savePanels(state.panels.map((p) => (p.id === id ? panel : p)))
     const view = panelViews.get(id)
     if (view && !view.webContents.isDestroyed() && panel.url !== current.url) {
       void view.webContents.loadURL(panel.url).catch(() => {})
@@ -213,20 +233,20 @@ export function registerWebPanelHandlers(
     return true
   })
   ipcMain.handle('webpanel:toggle', (event, id: string) => {
-    if (isTrustedUIEvent(event) && state.panels.some(panel => panel.id === id)) {
+    if (isTrustedUIEvent(event) && state.panels.some((panel) => panel.id === id)) {
       if (state.activeId === id && state.visible) hidePanel()
       else showPanel(id)
       notifyLayoutChanged()
     }
-    return {visible: state.visible, activeId: state.activeId}
+    return { visible: state.visible, activeId: state.activeId }
   })
-  ipcMain.handle('webpanel:hide', event => {
+  ipcMain.handle('webpanel:hide', (event) => {
     if (!isTrustedUIEvent(event)) return false
     hideWebPanel()
     return true
   })
-  ipcMain.handle('webpanel:isVisible', event => isTrustedUIEvent(event) && state.visible)
-  ipcMain.handle('webpanel:getActive', event => isTrustedUIEvent(event) ? state.activeId : null)
+  ipcMain.handle('webpanel:isVisible', (event) => isTrustedUIEvent(event) && state.visible)
+  ipcMain.handle('webpanel:getActive', (event) => (isTrustedUIEvent(event) ? state.activeId : null))
   ipcMain.handle('webpanel:setWidth', (event, width: number) => {
     if (isTrustedUIEvent(event) && Number.isFinite(width)) {
       savePanels(state.panels, Math.max(200, Math.min(600, Math.round(width))))
@@ -237,17 +257,20 @@ export function registerWebPanelHandlers(
   })
   ipcMain.handle('webpanel:reorder', (event, orderedIds: string[]) => {
     if (!isTrustedUIEvent(event) || !Array.isArray(orderedIds)) return state.panels
-    const byId = new Map(state.panels.map(p => [p.id, p]))
+    const byId = new Map(state.panels.map((p) => [p.id, p]))
     const ordered: WebPanelItem[] = []
     for (const id of orderedIds) {
       const panel = byId.get(id)
-      if (panel) { ordered.push(panel); byId.delete(id) }
+      if (panel) {
+        ordered.push(panel)
+        byId.delete(id)
+      }
     }
-    savePanels([...ordered, ...byId.values()].map((p, order) => ({...p, order})))
+    savePanels([...ordered, ...byId.values()].map((p, order) => ({ ...p, order })))
     notifyLayoutChanged()
     return state.panels
   })
-  ipcMain.handle('webpanel:relayout', event => {
+  ipcMain.handle('webpanel:relayout', (event) => {
     if (!isTrustedUIEvent(event)) return false
     relayoutPanel()
     return true

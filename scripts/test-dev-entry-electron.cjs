@@ -199,7 +199,7 @@ async function main() {
   report.dataInsideFixture = true
   report.electron = about.electronVersion
   await until(
-    () => shell.evaluate('!!document.querySelector(\'input[placeholder="输入网址或搜索内容"]\')'),
+    () => shell.evaluate('!!document.querySelector(\'input[aria-label="地址栏"]\')'),
     'app shell mount',
     7000
   )
@@ -208,7 +208,18 @@ async function main() {
   report.checks.push(
     'UI at exact loopback Vite origin shows the address bar and its trusted state IPC succeeds'
   )
-  await click(shell, 'button[title="AI 助手"]')
+  // The toolbar moves lower-priority actions into More when space is limited.
+  const clickTool = async (label) => {
+    const selector = 'button[aria-label="' + label + '"]'
+    const toolbar = '.toolbar ' + selector
+    if (await shell.evaluate('document.querySelector(' + JSON.stringify(toolbar) + ')?.offsetWidth > 0')) {
+      await click(shell, toolbar)
+    } else {
+      await click(shell, '.toolbar .tools-trigger')
+      await click(shell, '.tools-drawer ' + selector)
+    }
+  }
+  await clickTool('AI 助手')
   const panel = await page(origin + '/?panel=true')
   await until(
     () =>
@@ -220,7 +231,7 @@ async function main() {
   await sleep(250)
   report.afterClick = {
     pressed: await shell.evaluate(
-      "document.querySelector('.toolbar-ai-btn').getAttribute('aria-pressed')"
+      "document.querySelector('.toolbar-ai-btn')?.getAttribute('aria-pressed')"
     ),
     panel: await panel.evaluate('document.body.innerText.slice(0,120)')
   }
@@ -230,9 +241,9 @@ async function main() {
     await until(aiOpen, 'AI on first open', 3500)
   } catch (e) {
     report.firstOpenFailure = e.message
-    await click(shell, 'button[title="AI 助手"]')
+    await clickTool('AI 助手')
     await sleep(150)
-    await click(shell, 'button[title="AI 助手"]')
+    await clickTool('AI 助手')
     await until(aiOpen, 'AI on reopen')
   }
   const settings = await panel.evaluate('window.api.getSettings()')
@@ -265,12 +276,12 @@ async function main() {
       }
       await panel.evaluate('window.__qaReloadMarker=true')
       await panel.send('Page.reload')
-      await click(shell, 'button[title="下载"]')
-      await click(shell, 'button[title="历史"]')
+      await clickTool('下载')
+      await clickTool('历史')
       await until(
         () =>
           panel.evaluate(
-            "!window.__qaReloadMarker && document.querySelector('h3')?.innerText==='历史'"
+            "!window.__qaReloadMarker && document.querySelector('.history-page .library-header h3')?.innerText==='历史记录'"
           ),
         'latest selection after overlapping refresh',
         4000
@@ -289,7 +300,7 @@ async function main() {
   const before = (await shellState()).tabs.length
   await click(shell, 'button[title="新标签页 (Ctrl+T)"]')
   await until(async () => (await shellState()).tabs.length === before + 1, 'new tab UI')
-  await click(shell, 'input[placeholder="输入网址或搜索内容"]')
+  await click(shell, 'input[aria-label="地址栏"]')
   const current = await shellState()
   await shell.evaluate(
     'window.api.loadUrl(' +

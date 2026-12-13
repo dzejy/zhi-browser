@@ -365,7 +365,13 @@ async function main() {
   await check('retry button in the native error document opens the recovered page', async () => {
     const target = url + '/retry'
     await invoke('loadUrl', tab.id, target)
-    await waitFor(async () => (await native(tab.webContentsId)).url.startsWith('data:text/html'), 'native error page')
+    await waitFor(async () => {
+      const view = await native(tab.webContentsId)
+      if (!view?.url.startsWith('data:text/html') || view.loading) return false
+      const retryUrl = await app.evaluate(({ webContents }, id) => webContents.fromId(id).mainFrame.executeJavaScript(
+        "document.querySelector('.actions .primary')?.dataset.retryUrl"), tab.webContentsId)
+      return retryUrl === target
+    }, 'rendered retry button for the failed document')
     retryOnline = true
     await app.evaluate(({ webContents }, id) => webContents.fromId(id).mainFrame.executeJavaScript(
       "document.querySelector('.actions .primary').click()"), tab.webContentsId)
@@ -457,11 +463,16 @@ async function main() {
     await app.evaluate(({ webContents }, id) => webContents.fromId(id).executeJavaScript('scrollTo(0,600)'), second.webContentsId)
     await invoke('switchTab', tab.id)
     assert.equal((await invoke('hibernationHibernateTab', second.id)).success, true)
-    const sleepUrl = (await native(second.webContentsId)).url
-    assert.equal(sleepUrl, 'about:blank')
+    await waitFor(async () => (await native(second.webContentsId)) === null, 'released native renderer')
+    const frozen = (await invoke('getBrowserState')).tabs.find(t => t.id === second.id)
+    assert.equal(frozen.webContentsId, -1)
+    assert.equal(frozen.lifecycle, 'sleeping')
     await invoke('switchTab', second.id)
-    await documentAt(second, url + '/sleeping')
-    await waitFor(() => app.evaluate(({ webContents }, id) => webContents.fromId(id).executeJavaScript('scrollY === 600'), second.webContentsId), 'scroll restored')
+    await waitFor(async () => (await active())?.id === second.id && (await active()).webContentsId > 0, 'new renderer')
+    const resumed = await active()
+    assert.notEqual(resumed.webContentsId,second.webContentsId)
+    await documentAt(resumed, url + '/sleeping')
+    await waitFor(() => app.evaluate(({ webContents }, id) => webContents.fromId(id).executeJavaScript('scrollY === 600'), resumed.webContentsId), 'scroll restored')
     await invoke('switchTab', tab.id)
   })
   await check('session persists a hibernated tab across a full restart', async () => {

@@ -1,3 +1,4 @@
+import { diagnosticCode } from '../../../shared/diagnostics'
 import fs from 'fs'
 import path from 'path'
 import { BrowserWindow, session } from 'electron'
@@ -54,7 +55,9 @@ export class ServiceWorkerKeepalive {
       win.setMenuBarVisibility(false)
       win
         .loadURL(`chrome-extension://${extensionId}/${GENERATED_BACKGROUND_PAGE}`)
-        .catch((error) => console.warn(`[Extensions:SW] keepalive load failed ${extensionId}:`, error))
+        .catch((error) =>
+          console.warn('[Extensions:SW] keepalive load failed', diagnosticCode(error))
+        )
       win.webContents.once('dom-ready', () => {
         win.webContents.executeJavaScript(createChromeApiBridgeScript(), true).catch(() => {})
       })
@@ -71,7 +74,7 @@ export class ServiceWorkerKeepalive {
 
       this.entries.set(extensionId, { window: win, timer, generatedPagePath })
     } catch (error) {
-      console.warn(`[Extensions:SW] keepalive setup failed ${extensionId}:`, error)
+      console.warn('[Extensions:SW] keepalive setup failed', diagnosticCode(error))
     }
   }
 

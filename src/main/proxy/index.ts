@@ -1,10 +1,29 @@
+import { diagnosticCode } from '../../shared/diagnostics'
+import { updateSettings, getSettings } from '../settings'
+import { ruleState, getRule } from '../rules/store'
+import { validateRuleBook, type RuleBook, type RuleState } from '../../shared/rules'
+import { randomUUID } from 'node:crypto'
 import { registerUIHandler } from '../trusted-renderer'
-import { session, app } from 'electron'
+import { session, app, net } from 'electron'
 import fs from 'fs'
 import type { DeepPartial, Preferences } from '../../shared/preferences'
 import { startCore, stopCore, isCoreRunning, getCoreOutput, setUnexpectedExitHandler } from './core'
-import { updateSubscription, getConfigPath, getLastSubscriptionInfo } from './subscription'
-import { getProxies, switchProxy, testGroupDelay, testNodeDelay, setApiConfig, isCoreReady } from './api'
+import {
+  commitRoutes,
+  updateSubscription,
+  getConfigPath,
+  getLastSubscriptionInfo,
+  withCoreConfig,
+  clearRuntimeConfigs
+} from './subscription'
+import {
+  getProxies,
+  switchProxy,
+  testGroupDelay,
+  testNodeDelay,
+  setApiConfig,
+  isCoreReady
+} from './api'
 import type { ProxyGroup, ProxyStatus } from './types'
 import { setIncognitoProxy } from '../incognito'
 
@@ -15,15 +34,18 @@ function buildProxyRules(port: number): string {
   return `http=127.0.0.1:${port};https=127.0.0.1:${port};socks=127.0.0.1:${port}`
 }
 
-async function enableSessionProxy(port: number): Promise<void> {
+async function enableSessionProxy(port: number, bypass: string[]): Promise<void> {
   const proxyRules = buildProxyRules(port)
-  await session.defaultSession.setProxy({ proxyRules })
-  setIncognitoProxy(proxyRules)
+  const proxyBypassRules = bypass
+    .flatMap((item) => (item.startsWith('*.') ? [item, item.slice(2)] : [item]))
+    .join(',')
+  await session.defaultSession.setProxy({ proxyRules, proxyBypassRules })
+  await setIncognitoProxy(proxyRules, proxyBypassRules)
 }
 
 async function disableSessionProxy(): Promise<void> {
   await session.defaultSession.setProxy({ mode: 'direct' })
-  setIncognitoProxy(null)
+  await setIncognitoProxy(null)
 }
 
 function updateProxyPreferences(
@@ -54,11 +76,32 @@ async function collectProxyGroups(): Promise<ProxyGroup[]> {
 
 let pendingChange: Promise<void> = Promise.resolve()
 let shuttingDown = false
+let statusChanged = (): void => {}
+let lastBypass = ''
+export async function refreshProxyRouting(prefs: Preferences): Promise<void> {
+  const key = prefs.personal.proxyBypass.join(',')
+  if (!isCoreRunning() || !prefs.proxy.enabled || key === lastBypass) return
+  await serializeChange(async () => {
+    if (!isCoreRunning()) return
+    await enableSessionProxy(prefs.proxy.mixedPort, prefs.personal.proxyBypass)
+    lastBypass = key
+  })
+}
 
 function serializeChange<T>(fn: () => Promise<T>): Promise<T> {
   const result = pendingChange.then(fn)
-  pendingChange = result.then(() => {}, () => {})
+  pendingChange = result.then(
+    () => {},
+    () => {}
+  )
   return result
+}
+
+export function saveRuleChange(build: (current: RuleBook) => unknown): Promise<RuleState> {
+  return serializeChange(async () => {
+    if (shuttingDown) throw new Error('浏览器正在关闭')
+    return commitRoutes(validateRuleBook(build(ruleState().book)))
+  })
 }
 
 export function toggleProxy(
@@ -74,15 +117,26 @@ export function toggleProxy(
       if (wanted) {
         const configPath = getConfigPath()
         if (!fs.existsSync(configPath)) return { success: false, error: '请先更新订阅' }
-        setApiConfig(prefs.apiPort, prefs.secret)
-        if (!startCore(configPath)) throw new Error('代理内核启动失败')
-        const deadline = Date.now() + 5000
-        while (!await isCoreReady()) {
-          if (shuttingDown || !isCoreRunning() || Date.now() >= deadline) throw new Error('代理内核未能就绪')
-          await new Promise(resolve => setTimeout(resolve, 80))
+        if (!prefs.secret) {
+          if (getSettings().credentials.locked) throw new Error('无法读取系统凭据，请解锁后重试')
+          prefs.secret = randomUUID()
+          await updateSettings({ proxy: { secret: prefs.secret } })
         }
-        if (shuttingDown || !isCoreRunning()) throw new Error('代理内核已退出')
-        await enableSessionProxy(prefs.mixedPort)
+        if (prefs.apiPort === prefs.mixedPort) throw new Error('代理端口和控制端口必须不同')
+        setApiConfig(prefs.apiPort, prefs.secret)
+        await withCoreConfig(prefs, async (configPath) => {
+          if (!startCore(configPath)) throw new Error('代理内核启动失败')
+          const deadline = Date.now() + 5000
+          while (!(await isCoreReady())) {
+            if (shuttingDown || !isCoreRunning() || Date.now() >= deadline)
+              throw new Error('代理内核未能就绪')
+            await new Promise((resolve) => setTimeout(resolve, 80))
+          }
+          if (shuttingDown || !isCoreRunning()) throw new Error('代理内核已退出')
+        })
+        const bypass = getPreferences().personal.proxyBypass
+        await enableSessionProxy(prefs.mixedPort, bypass)
+        lastBypass = bypass.join(',')
       } else {
         await disableSessionProxy()
         await stopCore()
@@ -93,25 +147,62 @@ export function toggleProxy(
       if (wanted) {
         await disableSessionProxy().catch(() => {})
         await stopCore().catch(() => {})
-        if (!shuttingDown && getPreferences().proxy.enabled) updateProxyPreferences(updatePreferences, { enabled: false })
+        if (!shuttingDown && getPreferences().proxy.enabled)
+          updateProxyPreferences(updatePreferences, { enabled: false })
       }
       return { success: false, error: String(error) }
+    } finally {
+      statusChanged()
     }
   })
 }
 
 export function registerProxyHandlers(
   getPreferences: GetPreferences,
-  updatePreferences: UpdatePreferences
+  updatePreferences: UpdatePreferences,
+  notify: () => void = () => {}
 ): void {
+  statusChanged = notify
+  clearRuntimeConfigs()
   setUnexpectedExitHandler(() => {
     void serializeChange(async () => {
       if (shuttingDown || isCoreRunning()) return
       await disableSessionProxy()
-      if (getPreferences().proxy.enabled) updateProxyPreferences(updatePreferences, { enabled: false })
-    }).catch(error => console.warn('[Proxy] 无法恢复直连', String(error)))
+      if (getPreferences().proxy.enabled)
+        updateProxyPreferences(updatePreferences, { enabled: false })
+    })
+      .finally(statusChanged)
+      .catch(() => console.warn('[Proxy] 无法恢复直连'))
   })
-  registerUIHandler('proxy:toggle', (enable: boolean) => toggleProxy(getPreferences, updatePreferences, enable))
+  registerUIHandler('proxy:toggle', (enable: boolean) =>
+    toggleProxy(getPreferences, updatePreferences, enable)
+  )
+
+  registerUIHandler('proxy:diagnose', async (host: string) => {
+    const running = isCoreRunning()
+    const result = {
+      online: net.isOnline(),
+      configured: fs.existsSync(getConfigPath()),
+      running,
+      ready: running && (await isCoreReady()),
+      policy: undefined as string | undefined,
+      route: 'unknown' as 'unknown' | 'direct' | 'proxy'
+    }
+    if (
+      typeof host === 'string' &&
+      /^[.a-z0-9-]{1,253}$/i.test(host) &&
+      URL.canParse('https://' + host)
+    ) {
+      const actual = await session.defaultSession.resolveProxy('https://' + host + '/')
+      result.route = actual === 'DIRECT' ? 'direct' : 'proxy'
+      if (result.route === 'proxy' && result.ready)
+        result.policy = getRule(
+          'route',
+          new URL('https://' + host).hostname.replace(/\.$/, '')
+        )?.value
+    }
+    return result
+  })
 
   registerUIHandler('proxy:status', async () => {
     try {
@@ -136,25 +227,37 @@ export function registerProxyHandlers(
     }
   })
 
-  registerUIHandler('proxy:updateSubscription', (url: string) => serializeChange(async () => {
-    try {
-      const prefs = getPreferences().proxy
-      const nodeCount = await updateSubscription(url, {
-        mixedPort: prefs.mixedPort,
-        apiPort: prefs.apiPort,
-        secret: prefs.secret
-      })
+  registerUIHandler('proxy:updateSubscription', (url: string) =>
+    serializeChange(async () => {
+      try {
+        const prefs = getPreferences().proxy
+        url = url || prefs.subscriptionUrl
+        if (!prefs.secret) {
+          if (getSettings().credentials.locked) throw new Error('无法读取系统凭据，请解锁后重试')
+          prefs.secret = randomUUID()
+        }
+        if (prefs.apiPort === prefs.mixedPort) throw new Error('代理端口和控制端口必须不同')
+        const nodeCount = await updateSubscription(
+          url,
+          {
+            mixedPort: prefs.mixedPort,
+            apiPort: prefs.apiPort,
+            secret: prefs.secret
+          },
+          async () => {
+            await updateSettings({
+              proxy: { secret: prefs.secret, subscriptionUrl: url, lastUpdated: Date.now() }
+            })
+          }
+        )
+        statusChanged()
 
-      updateProxyPreferences(updatePreferences, {
-        subscriptionUrl: url,
-        lastUpdated: Date.now()
-      })
-
-      return { success: true, nodeCount }
-    } catch (error) {
-      return { success: false, error: String(error) }
-    }
-  }))
+        return { success: true, nodeCount }
+      } catch (error) {
+        return { success: false, error: String(error) }
+      }
+    })
+  )
 
   registerUIHandler('proxy:getGroups', async () => {
     try {
@@ -219,7 +322,15 @@ export function registerProxyHandlers(
 
   registerUIHandler('proxy:getLogs', () => {
     try {
-      return getCoreOutput()
+      return getCoreOutput().map((line) => {
+        // Raw core diagnostics can contain destinations, userinfo or query strings.
+        if (line.startsWith('[INFO] 内核')) return line
+        if (/timeout|timed out/i.test(line)) return '[连接] 连接超时'
+        if (/refused/i.test(line)) return '[连接] 目标拒绝连接'
+        if (/dns/i.test(line)) return '[解析] 域名解析提示'
+        if (/error|fail|fatal/i.test(line)) return '[异常] 内核报告错误'
+        return '[运行] 内核状态更新'
+      })
     } catch {
       return []
     }
@@ -235,12 +346,21 @@ export function registerProxyHandlers(
 
   app.on('will-quit', () => {
     shuttingDown = true
-    void stopCore().catch(error => console.warn('[Proxy] 内核退出失败', String(error)))
+    void stopCore().catch((error) => console.warn('[Proxy] 内核退出失败', diagnosticCode(error)))
   })
 }
 
-export async function proxyAutoStart(getPreferences: GetPreferences, updatePreferences: UpdatePreferences): Promise<void> {
-  if (!getPreferences().proxy.autoStart) return
+export async function proxyAutoStart(
+  getPreferences: GetPreferences,
+  updatePreferences: UpdatePreferences
+): Promise<void> {
+  if (!getPreferences().proxy.autoStart) {
+    if (getPreferences().proxy.enabled && !isCoreRunning()) {
+      updateProxyPreferences(updatePreferences, { enabled: false })
+      statusChanged()
+    }
+    return
+  }
   const result = await toggleProxy(getPreferences, updatePreferences, true)
-  if (!result.success) console.warn('[Proxy]', result.error)
+  if (!result.success) console.warn('[Proxy]', diagnosticCode(result.error))
 }

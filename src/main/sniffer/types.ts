@@ -1,10 +1,1 @@
-export interface SniffedResource {
-  id: string
-  url: string
-  contentType: string
-  size: string | null
-  filename: string
-  tabId: number
-  timestamp: number
-  resourceType: 'video' | 'audio' | 'document' | 'archive' | 'other'
-}
+export type { SniffedResource } from '../../shared/sniffer'

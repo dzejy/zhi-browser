@@ -1,0 +1,468 @@
+/* ==========================================================
+   Vertical Sidebar (Workspaces + Tabs)
+   ========================================================== */
+.vertical-sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: rgba(18, 18, 30, 0.95);
+  backdrop-filter: blur(20px);
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
+  transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  overflow: hidden;
+  z-index: 100;
+  flex-shrink: 0;
+}
+
+.vertical-sidebar.collapsed {
+  width: 48px !important;
+}
+
+.browser-layout-vertical {
+  display: flex; /* browser-shell */
+  flex-direction: row; /* browser-shell */
+}
+
+.browser-layout-vertical .tab-bar {
+  display: none;
+}
+
+.browser-layout-horizontal .vertical-sidebar {
+  display: none;
+}
+
+.vsidebar-workspaces {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--ui-scale));
+  padding: calc(10px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  align-items: center;
+}
+
+.vsidebar-ws-btn {
+  position: relative;
+  width: calc(32px * var(--ui-scale));
+  height: calc(32px * var(--ui-scale));
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--t-primary, #eee);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(16px * var(--ui-scale));
+  transition:
+    transform 0.15s ease,
+    background 0.15s ease;
+  -webkit-app-region: no-drag; /* vsidebar */
+  flex-shrink: 0;
+}
+
+.vsidebar-ws-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  transform: scale(1.05);
+}
+
+.vsidebar-ws-btn.active::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--ws-color, #6366f1);
+}
+
+.vsidebar-ws-btn.active {
+  background: color-mix(in srgb, var(--ws-color, #6366f1) 22%, transparent);
+}
+
+.vsidebar-ws-add {
+  background: transparent;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.vsidebar-divider {
+  height: 1px;
+  margin: calc(4px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.vsidebar-tabs-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  padding: calc(6px * var(--ui-scale)) calc(8px * var(--ui-scale));
+  display: flex;
+  flex-direction: column;
+  gap: calc(4px * var(--ui-scale));
+}
+
+.vsidebar-pinned-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, calc(36px * var(--ui-scale)));
+  gap: calc(4px * var(--ui-scale));
+  padding: calc(4px * var(--ui-scale)) 0;
+}
+
+.vsidebar-pinned-tab {
+  width: calc(36px * var(--ui-scale));
+  height: calc(36px * var(--ui-scale));
+  border-radius: 8px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-app-region: no-drag; /* vsidebar */
+}
+
+.vsidebar-pinned-tab img {
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+}
+
+.vsidebar-pinned-tab:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.vsidebar-pinned-tab.active {
+  background: rgba(99, 102, 241, 0.18);
+}
+
+.vsidebar-tab-divider {
+  height: 1px;
+  margin: calc(6px * var(--ui-scale)) calc(4px * var(--ui-scale));
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.vsidebar-tab-list {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: calc(2px * var(--ui-scale));
+}
+
+.vsidebar-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(4px * var(--ui-scale));
+  padding: calc(4px * var(--ui-scale)) 0 calc(2px * var(--ui-scale));
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.vsidebar-pager-btn {
+  width: calc(26px * var(--ui-scale));
+  height: calc(26px * var(--ui-scale));
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+  font-size: calc(13px * var(--ui-scale));
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vsidebar-pager-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.vsidebar-pager-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.vsidebar-pager-indicator {
+  min-width: calc(34px * var(--ui-scale));
+  text-align: center;
+  font-size: calc(11px * var(--ui-scale));
+  color: rgba(255, 255, 255, 0.55);
+  font-variant-numeric: tabular-nums;
+}
+
+.vertical-sidebar.collapsed .vsidebar-pager-indicator {
+  display: none;
+}
+
+.vertical-sidebar.collapsed .vsidebar-pager {
+  flex-direction: column;
+  gap: calc(2px * var(--ui-scale));
+}
+
+.vsidebar-empty {
+  padding: calc(18px * var(--ui-scale)) calc(10px * var(--ui-scale));
+  color: rgba(255, 255, 255, 0.42);
+  font-size: calc(12px * var(--ui-scale));
+  line-height: 1.5;
+  text-align: center;
+  white-space: normal;
+}
+
+.vsidebar-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--ui-scale));
+  padding: calc(6px * var(--ui-scale)) calc(10px * var(--ui-scale)) calc(6px * var(--ui-scale))
+    calc(14px * var(--ui-scale));
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--t-secondary, #aaa);
+  font-size: calc(13px * var(--ui-scale));
+  -webkit-app-region: no-drag; /* vsidebar */
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.vsidebar-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--t-primary, #eee);
+}
+
+.vsidebar-tab.active {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--t-primary, #eee);
+}
+
+.vsidebar-tab.active::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  border-radius: 2px;
+  background: #6366f1;
+}
+
+.vsidebar-tab-icon {
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.vsidebar-tab-icon img {
+  width: calc(16px * var(--ui-scale));
+  height: calc(16px * var(--ui-scale));
+}
+
+.vsidebar-tab-dot {
+  width: calc(8px * var(--ui-scale));
+  height: calc(8px * var(--ui-scale));
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.vsidebar-tab-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden; /* vsidebar */
+  text-overflow: ellipsis; /* vsidebar */
+  white-space: nowrap;
+  transition: opacity 0.2s ease;
+}
+
+.vsidebar-tab-hint {
+  flex: 0 0 auto;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: calc(12px * var(--ui-scale));
+}
+
+.vsidebar-tab-close {
+  width: calc(18px * var(--ui-scale));
+  height: calc(18px * var(--ui-scale));
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.15s ease,
+    background 0.15s ease;
+  -webkit-app-region: no-drag; /* vsidebar */
+  flex-shrink: 0;
+}
+
+.vsidebar-tab:hover .vsidebar-tab-close {
+  opacity: 1;
+}
+
+.vsidebar-tab-close:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.vsidebar-footer {
+  display: flex;
+  gap: calc(4px * var(--ui-scale));
+  padding: calc(8px * var(--ui-scale));
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  justify-content: space-around;
+  flex-shrink: 0;
+}
+
+.vsidebar-footer-btn {
+  width: calc(32px * var(--ui-scale));
+  height: calc(32px * var(--ui-scale));
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  -webkit-app-region: no-drag; /* vsidebar */
+  font-size: calc(14px * var(--ui-scale));
+  flex-shrink: 0;
+}
+
+.vsidebar-footer-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.vertical-sidebar.collapsed .vsidebar-tab-title,
+.vertical-sidebar.collapsed .vsidebar-tab-hint,
+.vertical-sidebar.collapsed .vsidebar-tab-close,
+.vertical-sidebar.collapsed .vsidebar-footer-btn:not(:first-child) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.vertical-sidebar.collapsed .vsidebar-tab {
+  padding: 6px;
+  justify-content: center;
+}
+
+/* New Workspace Dialog */
+.ws-dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 999999;
+  -webkit-app-region: no-drag; /* ws-dialog */
+}
+
+.ws-dialog {
+  width: 360px;
+  background: #1f1f24;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 20px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  color: #eee;
+}
+
+.ws-dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+
+.ws-dialog-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #eee;
+  font-size: 13px;
+  outline: none;
+  margin-bottom: 14px;
+  box-sizing: border-box;
+}
+
+.ws-dialog-input:focus {
+  border-color: #6366f1;
+}
+
+.ws-dialog-section-label {
+  font-size: 11px;
+  color: #888;
+  margin-bottom: 6px;
+}
+
+.ws-dialog-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.ws-dialog-emoji {
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  font-size: 18px;
+}
+
+.ws-dialog-emoji.active {
+  border-color: #6366f1;
+  background: rgba(99, 102, 241, 0.2);
+}
+
+.ws-dialog-color-grid {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.ws-dialog-color {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+}
+
+.ws-dialog-color.active {
+  border-color: #fff;
+  transform: scale(1.1);
+}
+
+.ws-dialog-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.ws-dialog-btn {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: transparent;
+  color: #ccc;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.ws-dialog-btn-primary {
+  background: #6366f1;
+  border-color: #6366f1;
+  color: #fff;
+}
+
+.ws-dialog-btn-primary:hover {
+  background: #5558e6;
+}

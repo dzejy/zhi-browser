@@ -1,10 +1,36 @@
-import { registerAppRenderer, rendererArguments, isTrustedUIEvent as validateSender } from './trusted-renderer'
+import { diagnosticCode } from '../shared/diagnostics'
+import type { HistoryOptions } from '../shared/ipc'
+import {
+  setupMetrics,
+  recordStartup,
+  setMetricsEnabled,
+  countFeature,
+  flushMetrics
+} from './local-metrics'
+import { changes, emptyState } from '../shared/browser-delta'
+import { stageCapture } from './ai/research'
+import { aiConfigured } from '../shared/aiTypes'
+import { pasteDestination } from './navigation'
+import { registerRuleHandlers } from './rules'
+import { getRule, recordRule } from './rules/store'
+import { DEFAULT_CHROME_HEIGHT, DENSITY_VALUES, fitSidebar, fitPanels } from '../shared/uiScale'
+import {
+  browserTabMainFrame,
+  registerAppRenderer,
+  rendererArguments,
+  rendererArgsFor,
+  canCall,
+  rendererRole,
+  registerScopedHandler,
+  registerManagement,
+  isTrustedUIEvent as validateSender
+} from './trusted-renderer'
+import { ipcMain } from './ipc-transport'
 import {
   app,
   BaseWindow,
   BrowserWindow,
   WebContentsView,
-  ipcMain,
   clipboard,
   session,
   screen,
@@ -17,7 +43,7 @@ import { join, resolve } from 'path'
 import { pathToFileURL } from 'node:url'
 import { is } from '@electron-toolkit/utils'
 import { TabManager } from './tabs'
-import { readJsonFile, writeJSON } from './storage'
+import { BrowserSession } from './browser-session'
 import {
   addBookmark,
   addManagedBookmark,
@@ -34,6 +60,7 @@ import {
 import {
   getHistory,
   getHistoryPage,
+  closeHistory,
   getHistoryForAI,
   searchHistory,
   clearHistory,
@@ -48,6 +75,7 @@ import {
   showInFolder,
   loadCompletedDownloads,
   getDownloads,
+  controlDownload,
   removeDownload,
   clearDownloads,
   showDownloadInFolder
@@ -55,10 +83,12 @@ import {
 import {
   getSettings,
   getPreferences,
+  getSearchUrl,
   updatePreferences,
   updateSettings,
   resetSettings,
   resetPreferenceGroup,
+  initializeSettings,
   exportPreferencesToFile,
   importPreferencesFromFile,
   selectDownloadPath,
@@ -66,15 +96,11 @@ import {
   getUserDataPath
 } from './settings'
 import { buildMenu, popupMenu } from './menu'
-import {
-  PersistedSession,
-  BrowserSettingsPatch,
-  BrowserLayout,
-  SidePanelType
-} from '../shared/types'
-import { normalizeUrl, isValidNavigableUrl } from '../shared/preferences'
+import { BrowserSettingsPatch, BrowserLayout, SidePanelType } from '../shared/types'
 import { AdBlockController } from './adblockController'
 import { registerAdBlockIPC } from './adblockIPC'
+import { sourceUrl as aiPageUrl } from './ai/research'
+import { registerAIProfiles } from './ai/profiles'
 import { registerAIIPC } from './aiIPC'
 import { setAsDefaultBrowser, isDefaultBrowser } from './default-browser'
 import {
@@ -85,33 +111,40 @@ import {
   registerDarkModeHandlers
 } from './darkMode'
 import { registerTranslateHandlers } from './translate'
-import type { AISelectionAction } from '../shared/aiTypes'
+import type { AIStart } from '../shared/aiTypes'
 import { registerUserScriptIPC } from './userscript/ipc-handler'
 import { registerReaderHandlers } from './reader'
 import { registerSnifferHandlers } from './sniffer'
+import { scheduleDownloads } from './downloader/download-manager'
 import { registerDownloaderHandlers, registerBuiltinDownloaderHandlers } from './downloader'
 import { disposeTabPreview, registerTabPreviewHandlers } from './tab-preview'
 import {
   registerWebPanelHandlers,
+  relayoutPanel as relayoutWebPanel,
   getWebPanelOffset,
   getWebPanelRailWidth,
   hideWebPanel
 } from './web-panel'
-import { registerMouseGestureHandlers } from './mouse-gesture'
-import { executeGestureAction } from './mouse-gesture-actions'
+import { registerMouseGestureHandlers, gestureConfig } from './mouse-gesture'
 import {
   registerSplitViewHandlers,
+  setSplitPrivacy,
   closeSplitView,
   relayoutSplitView,
-  isSplitViewActive,
   getLeftViewWidth
 } from './split-view'
 import { stopCore } from './proxy/core'
-import { registerProxyHandlers, proxyAutoStart, toggleProxy } from './proxy'
+import {
+  registerProxyHandlers,
+  saveRuleChange,
+  proxyAutoStart,
+  toggleProxy,
+  refreshProxyRouting
+} from './proxy'
 import { registerPasswordHandlers } from './passwords'
 import { getIncognitoSession, registerIncognitoHandlers } from './incognito'
 import { registerWorkspaceHandlers } from './workspace'
-import { getEffectiveSidebarWidth } from './workspace/store'
+import { getEffectiveSidebarWidth, reconcileWorkspaceTabs } from './workspace/store'
 import {
   initShortcuts,
   registerShortcutHandlers,
@@ -129,25 +162,27 @@ import {
   registerCommandPaletteHandlers,
   toggleCommandPalette
 } from './command-palette'
-import { registerHibernationHandlers, initHibernation, hibernateOthers, disposeHibernation } from './hibernation'
+import {
+  registerHibernationHandlers,
+  initHibernation,
+  hibernateOthers,
+  disposeHibernation
+} from './hibernation'
 import { initQuickNote, registerQuickNoteHandlers, toggleQuickNote } from './quick-note'
 import { registerPasswordHandlers as registerPasswordAutoHandlers } from './password'
 import { getExtensionSystem } from './extensions'
 import { getThemeSystem } from './themes'
 
 const IS_DEV_VARIANT = process.env['ZHI_BROWSER_VARIANT'] === 'dev'
-const APP_DISPLAY_NAME = process.env['ZHI_BROWSER_APP_NAME'] || (IS_DEV_VARIANT ? 'Zhi Browser Dev' : 'Zhi Browser')
+const APP_DISPLAY_NAME =
+  process.env['ZHI_BROWSER_APP_NAME'] || (IS_DEV_VARIANT ? 'Zhi Browser Dev' : 'Zhi Browser')
 const WINDOW_BRAND = IS_DEV_VARIANT ? 'Zhi Browser [DEV]' : 'Zhi Browser'
 
 let win: BaseWindow
 let uiView: WebContentsView
 let tabManager: TabManager
 let appliedWebDarkMode = false
-let sessionSaved = false
-let pendingSession: PersistedSession | undefined
-let sessionRecoveryPath: string | undefined
-let checkpointTimer: ReturnType<typeof setTimeout> | undefined
-let lastCheckpoint = ''
+let browserSession: BrowserSession | undefined
 let panelView: WebContentsView | null = null
 let panelVisible = false
 let panelCloseTimeout: ReturnType<typeof setTimeout> | null = null
@@ -160,7 +195,15 @@ let pendingStartupUrl: string | null = null
 let appIsQuitting = false
 let uiShellRecoveryAttempts = 0
 
-const STARTUP_FILE_EXTENSIONS = new Set(['.html', '.htm', '.shtml', '.xht', '.xhtml', '.mhtml', '.svg'])
+const STARTUP_FILE_EXTENSIONS = new Set([
+  '.html',
+  '.htm',
+  '.shtml',
+  '.xht',
+  '.xhtml',
+  '.mhtml',
+  '.svg'
+])
 
 function getStartupIntentLogPath(): string {
   try {
@@ -206,15 +249,11 @@ function ensureMainWindow(): boolean {
   if (appIsQuitting) return false
   if (isMainWindowAlive()) return true
 
-  sessionSaved = false
-  pendingSession = undefined
-  sessionRecoveryPath = undefined
-  lastCheckpoint = ''
   try {
     createWindow()
     return true
   } catch (err) {
-    console.error('[main-window] failed to recreate window', err)
+    console.error('[main-window] failed to recreate window', diagnosticCode(err))
     return false
   }
 }
@@ -223,9 +262,9 @@ function extractUrlFromArgs(args: string[], workingDirectory?: string): string |
   const normalizeCandidate = (value: string): string => value.trim().replace(/^"|"$/g, '')
   const isSchemeUrl = (value: string): boolean => /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//.test(value)
   const isSwitch = (value: string): boolean => /^--?\w+/.test(value)
-  const isProjectEntry = (value: string): boolean => value === '.' || value === './' || value === '.\\'
-  const normalizePathForCompare = (value: string): string =>
-    value.replace(/\\/g, '/').toLowerCase()
+  const isProjectEntry = (value: string): boolean =>
+    value === '.' || value === './' || value === '.\\'
+  const normalizePathForCompare = (value: string): string => value.replace(/\\/g, '/').toLowerCase()
   const internalStartupFileCandidates = new Set(
     [
       resolve(process.cwd(), 'src/renderer/index.html'),
@@ -335,27 +374,98 @@ function getMenuThemePalette(themeId: string): {
   activeA: string
   activeB: string
 } {
-  const map: Record<string, { bg: string; bg2: string; text: string; muted: string; border: string; hover: string; activeA: string; activeB: string }> = {
-    void: { bg: '#11151f', bg2: '#1f2533', text: '#e5ebf5', muted: '#9aa7bc', border: 'rgba(148,163,184,.2)', hover: 'rgba(96,165,250,.12)', activeA: 'rgba(37,99,235,.24)', activeB: 'rgba(37,99,235,.08)' },
-    ocean: { bg: '#102338', bg2: '#16324a', text: '#d8e8f0', muted: '#7ea8be', border: 'rgba(100,180,240,.22)', hover: 'rgba(100,180,240,.16)', activeA: 'rgba(56,189,248,.24)', activeB: 'rgba(56,189,248,.08)' },
-    nebula: { bg: '#1a1225', bg2: '#2a1d3d', text: '#e0d8f0', muted: '#b09ac9', border: 'rgba(160,100,240,.22)', hover: 'rgba(160,100,240,.16)', activeA: 'rgba(168,85,247,.24)', activeB: 'rgba(168,85,247,.08)' },
-    forest: { bg: '#112017', bg2: '#1c3528', text: '#d4e8dc', muted: '#86b69a', border: 'rgba(80,200,120,.2)', hover: 'rgba(80,200,120,.14)', activeA: 'rgba(34,197,94,.24)', activeB: 'rgba(34,197,94,.08)' },
-    charcoal: { bg: '#1b1815', bg2: '#2c2926', text: '#e8e2dc', muted: '#b8aa9b', border: 'rgba(200,160,120,.2)', hover: 'rgba(200,160,120,.14)', activeA: 'rgba(245,158,11,.2)', activeB: 'rgba(245,158,11,.08)' },
-    light: { bg: '#ffffff', bg2: '#f3f4f7', text: '#1d1d1f', muted: '#6e6e73', border: 'rgba(0,0,0,.14)', hover: 'rgba(0,0,0,.05)', activeA: 'rgba(59,130,246,.18)', activeB: 'rgba(59,130,246,.08)' },
-    apple: { bg: '#1c1c1e', bg2: '#2c2c2e', text: '#f5f5f7', muted: '#a4a4aa', border: 'rgba(255,255,255,.14)', hover: 'rgba(255,255,255,.08)', activeA: 'rgba(96,165,250,.22)', activeB: 'rgba(96,165,250,.08)' }
+  const map: Record<
+    string,
+    {
+      bg: string
+      bg2: string
+      text: string
+      muted: string
+      border: string
+      hover: string
+      activeA: string
+      activeB: string
+    }
+  > = {
+    void: {
+      bg: '#11151f',
+      bg2: '#1f2533',
+      text: '#e5ebf5',
+      muted: '#9aa7bc',
+      border: 'rgba(148,163,184,.2)',
+      hover: 'rgba(96,165,250,.12)',
+      activeA: 'rgba(37,99,235,.24)',
+      activeB: 'rgba(37,99,235,.08)'
+    },
+    ocean: {
+      bg: '#102338',
+      bg2: '#16324a',
+      text: '#d8e8f0',
+      muted: '#7ea8be',
+      border: 'rgba(100,180,240,.22)',
+      hover: 'rgba(100,180,240,.16)',
+      activeA: 'rgba(56,189,248,.24)',
+      activeB: 'rgba(56,189,248,.08)'
+    },
+    nebula: {
+      bg: '#1a1225',
+      bg2: '#2a1d3d',
+      text: '#e0d8f0',
+      muted: '#b09ac9',
+      border: 'rgba(160,100,240,.22)',
+      hover: 'rgba(160,100,240,.16)',
+      activeA: 'rgba(168,85,247,.24)',
+      activeB: 'rgba(168,85,247,.08)'
+    },
+    forest: {
+      bg: '#112017',
+      bg2: '#1c3528',
+      text: '#d4e8dc',
+      muted: '#86b69a',
+      border: 'rgba(80,200,120,.2)',
+      hover: 'rgba(80,200,120,.14)',
+      activeA: 'rgba(34,197,94,.24)',
+      activeB: 'rgba(34,197,94,.08)'
+    },
+    charcoal: {
+      bg: '#1b1815',
+      bg2: '#2c2926',
+      text: '#e8e2dc',
+      muted: '#b8aa9b',
+      border: 'rgba(200,160,120,.2)',
+      hover: 'rgba(200,160,120,.14)',
+      activeA: 'rgba(245,158,11,.2)',
+      activeB: 'rgba(245,158,11,.08)'
+    },
+    light: {
+      bg: '#ffffff',
+      bg2: '#f3f4f7',
+      text: '#1d1d1f',
+      muted: '#6e6e73',
+      border: 'rgba(0,0,0,.14)',
+      hover: 'rgba(0,0,0,.05)',
+      activeA: 'rgba(59,130,246,.18)',
+      activeB: 'rgba(59,130,246,.08)'
+    },
+    apple: {
+      bg: '#1c1c1e',
+      bg2: '#2c2c2e',
+      text: '#f5f5f7',
+      muted: '#a4a4aa',
+      border: 'rgba(255,255,255,.14)',
+      hover: 'rgba(255,255,255,.08)',
+      activeA: 'rgba(96,165,250,.22)',
+      activeB: 'rgba(96,165,250,.08)'
+    }
   }
   return map[themeId] || map['void']
 }
 
-const UI_SCALE = 1.5
-const BASE_TOP_CHROME_HEIGHT = 92
-const BASE_MIN_CHROME_HEIGHT = 84
-const TOP_CHROME_HEIGHT = Math.round(BASE_TOP_CHROME_HEIGHT * UI_SCALE)
-const MIN_CHROME_HEIGHT = Math.round(BASE_MIN_CHROME_HEIGHT * UI_SCALE)
-const TITLE_BAR_OVERLAY_HEIGHT = Math.round(34 * UI_SCALE)
-const FULLSCREEN_BUTTON_SIZE = Math.round(36 * UI_SCALE)
-const PANEL_WIDTH = 400
-const PANEL_RIGHT_MARGIN = 8
+const TOP_CHROME_HEIGHT = DEFAULT_CHROME_HEIGHT
+const MIN_CHROME_HEIGHT = DENSITY_VALUES.compact.tabbar + DENSITY_VALUES.compact.toolbar
+const TITLE_BAR_OVERLAY_HEIGHT = DENSITY_VALUES.compact.tabbar
+const FULLSCREEN_BUTTON_SIZE = DENSITY_VALUES.normal.tab
+
 let currentChromeHeight = TOP_CHROME_HEIGHT
 let lastWindowedLayout: BrowserLayout = {
   uiViewHeight: TOP_CHROME_HEIGHT,
@@ -452,14 +562,19 @@ function broadcastBookmarksChanged(): void {
 function installAppMenu(): void {
   buildMenu({
     newTab: () => {
-      tabManager.createTab()
+      tabManager.openFromActive()
       sendToUi('browser:focus-address-bar')
     },
     newIncognitoTab: () => {
-      tabManager.createTab(undefined, { session: getIncognitoSession(), incognito: true })
+      void getIncognitoSession()
+        .then((session) => tabManager.createTab(undefined, { session, incognito: true }))
+        .catch(() =>
+          sendToUi('browser:toast', { id: 'private-setup', text: '无法初始化无痕网络设置' })
+        )
       sendToUi('browser:focus-address-bar')
     },
     openFile: () => {
+      const sourceId = tabManager.getActiveTabId()
       dialog
         .showOpenDialog({
           title: '打开文件',
@@ -473,7 +588,7 @@ function installAppMenu(): void {
           if (result.canceled) return
           for (const filePath of result.filePaths) {
             const fileUrl = pathToFileURL(filePath).toString()
-            tabManager.createTab(fileUrl)
+            tabManager.createTab(fileUrl, { sourceId })
           }
         })
     },
@@ -512,7 +627,12 @@ function installAppMenu(): void {
         setBookmarkBarVisible(visible)
       } catch {
         installAppMenu()
-        sendToUi('browser:toast', { id: 'bookmark-bar-save', text: '书签栏设置未保存', tone: 'error', duration: 2200 })
+        sendToUi('browser:toast', {
+          id: 'bookmark-bar-save',
+          text: '书签栏设置未保存',
+          tone: 'error',
+          duration: 2200
+        })
       }
     }
   })
@@ -527,20 +647,35 @@ function openSidePanelFromShortcut(type: 'history' | 'downloads'): void {
   openPanelFromCommand(type)
 }
 
-function openAIPanelFromAction(action?: AISelectionAction): void {
+function openAIPanelFromAction(action?: AIStart): void {
   showPanelView('ai')
   sendToUi('browser:open-panel', 'ai')
   if (action) {
-    setTimeout(() => {
-      sendToPanel('ai:trigger-action', action)
-    }, 80)
+    const origin = tabManager.getActiveTabId()
+    const deliver = (): void => {
+      if (
+        tabManager.getActiveTabId() === origin &&
+        !tabManager.getActiveTab()?.isIncognito &&
+        currentPanelType === 'ai'
+      )
+        sendToPanel('ai:trigger-action', action)
+    }
+    if (panelReady) deliver()
+    else panelView?.webContents.once('did-finish-load', () => setImmediate(deliver))
   }
 }
 
 function collapseTransientChromeFromPage(): void {
-  hidePanelView(true)
-  hideWebPanel()
-  sendToUi('browser:panel-closed')
+  const keepAssistant =
+    isMainWindowAlive() &&
+    panelVisible &&
+    currentPanelType === 'ai' &&
+    getPanelGeometry(win.getContentBounds().width).docked
+  if (!keepAssistant) {
+    hidePanelView(false)
+    hideWebPanel()
+    sendToUi('browser:panel-closed')
+  }
   try {
     if (quickSearchMenuWindow && !quickSearchMenuWindow.isDestroyed()) {
       quickSearchMenuWindow.close()
@@ -559,7 +694,8 @@ function collapseTransientChromeFromPage(): void {
 
 function getVerticalTabWidth(): number {
   if (isFullscreenChromeMode()) return 0
-  return getEffectiveSidebarWidth()
+  const width = getEffectiveSidebarWidth(lastWindowedLayout.sidebarCollapsed)
+  return width > 0 ? fitSidebar(win.getContentBounds().width, width) : 0
 }
 
 function isFullscreenChromeMode(): boolean {
@@ -590,6 +726,21 @@ function handleFullscreenChanged(fullscreen: boolean): void {
   }
 
   sendToUi('window:fullscreen-changed', fullscreen)
+}
+
+function applyWorkspaceLayout(id: string): void {
+  if (tabManager.getActiveTab()?.isIncognito) return
+  const rule = getRule('workspace', id)
+  if (!rule) return
+  const layout = getPreferences().personal.layouts.find((item) => item.name === rule.value)
+  if (!layout) {
+    recordRule(rule, '布局不存在', false)
+    return
+  }
+  void updateSettings({ personal: { layout } })
+    .then(publishSettings)
+    .then(() => recordRule(rule))
+    .catch(() => recordRule(rule, '布局保存失败', false))
 }
 
 function createWindow(): void {
@@ -656,7 +807,7 @@ function createWindow(): void {
       try {
         loadUiShell()
       } catch (error) {
-        console.error('[ui-shell] recover failed', error)
+        console.error('[ui-shell] recover failed', diagnosticCode(error))
       }
     }, 220)
   }
@@ -710,14 +861,23 @@ function createWindow(): void {
     uiView,
     () => {
       pushBrowserState()
-      scheduleSessionCheckpoint()
+      browserSession?.schedule()
     },
     openAIPanelFromAction,
     (payload) => {
       sendToUi('userscript:installed', payload)
       sendToPanel('userscript:installed', payload)
     },
-    collapseTransientChromeFromPage
+    collapseTransientChromeFromPage,
+    (full) => {
+      if (isMainWindowAlive() && !win.isFullScreen()) handleFullscreenChanged(full)
+    },
+    applyWorkspaceLayout
+  )
+  const owner = tabManager
+  browserSession = new BrowserSession(
+    owner,
+    () => !appIsQuitting && isMainWindowAlive() && tabManager === owner
   )
   installAppMenu()
 
@@ -726,13 +886,13 @@ function createWindow(): void {
   panelView = new WebContentsView({
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      additionalArguments: rendererArguments,
+      additionalArguments: rendererArgsFor('panel'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true
     }
   })
-  registerAppRenderer(panelView.webContents)
+  registerAppRenderer(panelView.webContents, 'panel')
   panelView.setBackgroundColor('#1e2026')
   panelView.webContents.on('did-finish-load', () => {
     panelReady = true
@@ -775,17 +935,44 @@ function createWindow(): void {
     if (!tab || tab.isNewTab || tab.internalPage || tab.error) return null
     return tabManager.getActiveWebContents()
   }
+  registerAIProfiles(publishSettings)
   registerAIIPC({
     uiView,
     panelView,
-    getActiveWebContents: getVisiblePageContents
+    getActiveWebContents: () => {
+      if (tabManager.getActiveTab()?.isIncognito) return null
+      const wc = getVisiblePageContents()
+      return wc && !wc.isDestroyed() && aiPageUrl(wc.getURL()) ? wc : null
+    },
+    privateActive: () => !!tabManager.getActiveTab()?.isIncognito,
+    resolvePage: (id) => {
+      const tab = tabManager.getTab(id)
+      return !tab ||
+        !tab.materialized ||
+        tab.isIncognito ||
+        tab.isNewTab ||
+        tab.internalPage ||
+        tab.error ||
+        tab.isLoading ||
+        tab.view.webContents.isDestroyed()
+        ? null
+        : tab.view.webContents
+    },
+    prepareComparison: (ids) => openAIPanelFromAction({ type: 'choose-tabs', ids })
   })
   registerPasswordHandlers()
+  registerRuleHandlers(saveRuleChange)
   registerWorkspaceHandlers({
-    onLayoutChanged: () => updateLayout(),
+    onLayoutChanged: () => {
+      updateLayout()
+      sendToUi('workspace:changed')
+      pushBrowserState()
+    },
+    onEnter: applyWorkspaceLayout,
+    moveTab: (id, tabId) => tabManager.moveToWorkspace(id, tabId),
     validateSender
   })
-  initShortcuts(items => {
+  initShortcuts((items) => {
     sendToUi('shortcuts:changed', items)
     sendToPanel('shortcuts:changed', items)
   })
@@ -793,33 +980,50 @@ function createWindow(): void {
   initCommandPalette(
     () => win,
     getVisiblePageContents,
-    (url) => tabManager.createTab(url)
+    (url) => tabManager.openFromActive(url)
   )
   initQuickNote(() => win)
   // Wire shortcut actions to their handlers
-  registerAction('screenshot:capture', () => { openScreenshotWindow().catch(() => {}) })
-  registerAction('screenshot:pin', () => { openScreenshotWindow().catch(() => {}) })
+  registerAction('screenshot:capture', () => {
+    openScreenshotWindow().catch(() => {})
+  })
+  registerAction('screenshot:pin', () => {
+    openScreenshotWindow().catch(() => {})
+  })
   registerAction('screenshot:long', () => {
     const wc = getVisiblePageContents()
     captureLongScreenshotToClipboard(wc).catch(() => {})
   })
-  registerAction('command-palette:toggle', () => { toggleCommandPalette() })
-  registerAction('quick-note:toggle', () => { toggleQuickNote() })
-  registerAction('tab:hibernate-others', () => { hibernateOthers().catch(() => {}) })
+  registerAction('command-palette:toggle', () => {
+    toggleCommandPalette()
+  })
+  registerAction('quick-note:toggle', () => {
+    toggleQuickNote()
+  })
+  registerAction('tab:hibernate-others', () => {
+    hibernateOthers().catch(() => {})
+  })
   registerAction('translate:page', () => sendToUi('browser:page-action', 'translate'))
   registerAction('reader:toggle', () => sendToUi('browser:page-action', 'reader'))
   registerAction('proxy:toggle', () => {
-    void toggleProxy(getPreferences, updatePreferences).then(result => {
-      if (!result.success) console.warn('[Proxy]', result.error)
-    }).catch(error => console.warn('[Proxy]', String(error)))
+    void toggleProxy(getPreferences, updatePreferences)
+      .then((result) => {
+        if (!result.success) console.warn('[Proxy]', diagnosticCode(result.error))
+      })
+      .catch((error) => console.warn('[Proxy]', diagnosticCode(error)))
   })
 
   // App-scope shortcut actions (window-local, dispatched via before-input-event)
   registerAction('tab:new', () => {
-    tabManager.createTab()
+    tabManager.openFromActive()
     sendToUi('browser:focus-address-bar')
   })
   registerAction('tab:close', () => tabManager.closeTab(tabManager.getActiveTabId()))
+  registerAction('tab:search', () => {
+    if (!isUiViewAlive() || isFullscreenChromeMode()) return
+    uiView.webContents.focus()
+    sendToUi('browser:search-tabs')
+  })
   registerAction('tab:restore', () => tabManager.restoreClosed())
   registerAction('tab:next', () => {
     const order = tabManager.getTabOrder()
@@ -847,7 +1051,11 @@ function createWindow(): void {
     if (order.length > 0) tabManager.switchTab(order[order.length - 1])
   })
   registerAction('tab:incognito-new', () => {
-    tabManager.createTab(undefined, { session: getIncognitoSession(), incognito: true })
+    void getIncognitoSession()
+      .then((session) => tabManager.createTab(undefined, { session, incognito: true }))
+      .catch(() =>
+        sendToUi('browser:toast', { id: 'private-setup', text: '无法初始化无痕网络设置' })
+      )
     sendToUi('browser:focus-address-bar')
   })
 
@@ -915,7 +1123,7 @@ function createWindow(): void {
   registerAction('page:view-source', () => {
     const url = tabManager.getActiveTabUrl()
     if (url && /^https?:\/\//i.test(url)) {
-      tabManager.createTab(`view-source:${url}`)
+      tabManager.openFromActive(`view-source:${url}`)
     }
   })
 
@@ -941,12 +1149,26 @@ function createWindow(): void {
 
   registerAction('browser:history', () => openSidePanelFromShortcut('history'))
   registerAction('browser:downloads', () => openSidePanelFromShortcut('downloads'))
-  registerAction('browser:settings', () => tabManager.createTab('zhi://settings'))
-  registerAction('browser:shortcuts', () => tabManager.createTab('zhi://shortcuts'))
+  registerAction('browser:settings', () => tabManager.openFromActive('zhi://settings'))
+  registerAction('browser:shortcuts', () => tabManager.openFromActive('zhi://shortcuts'))
 
   registerAction('ai:toggle', () => sendToUi('browser:toggle-ai-panel'))
 
-  registerScreenshotHandlers(getVisiblePageContents)
+  registerScreenshotHandlers(getVisiblePageContents, (wc, image) => {
+    const tab = tabManager.getActiveTab()
+    const { ai } = getPreferences()
+    if (
+      !tab ||
+      tab.isIncognito ||
+      !ai.enabled ||
+      !aiConfigured(ai) ||
+      !getPreferences().personal.aiImages
+    )
+      return false
+    const draft = stageCapture(image, wc, { id: tab.id, url: tab.url, webContentsId: wc.id })
+    openAIPanelFromAction({ type: 'preview', draft })
+    return true
+  })
   registerCommandPaletteHandlers()
   registerHibernationHandlers()
   initHibernation({
@@ -960,7 +1182,11 @@ function createWindow(): void {
   registerPasswordAutoHandlers((channel, payload) => {
     sendToUi(channel, payload)
   })
-  registerProxyHandlers(getPreferences, updatePreferences)
+  registerProxyHandlers(getPreferences, updatePreferences, () => {
+    const settings = getSettings()
+    sendToUi('browser:settings', settings)
+    sendToPanel('browser:settings', settings)
+  })
   registerIncognitoHandlers({
     createTab: (url, options) => {
       tabManager.createTab(url, {
@@ -970,9 +1196,11 @@ function createWindow(): void {
     },
     getActiveTabWebContents: () => tabManager.getActiveWebContents()
   })
-  registerTranslateHandlers(getVisiblePageContents)
-  registerUserScriptIPC((url, active) => {
-    tabManager.createTab(url, { background: !active })
+  registerTranslateHandlers(() =>
+    tabManager.getActiveTab()?.isIncognito ? null : getVisiblePageContents()
+  )
+  registerUserScriptIPC((url, active, source) => {
+    tabManager.openFromContents(source, url, !active)
   })
   registerReaderHandlers(getVisiblePageContents, () => sendToUi('reader:modes-changed'))
   registerSnifferHandlers(
@@ -985,51 +1213,56 @@ function createWindow(): void {
       sendToPanel(channel, payload)
     }
   )
-  registerTabPreviewHandlers((tabId) => tabManager.getTabViewByWebContentsId(tabId))
-  registerWebPanelHandlers(win, () => {
-    const fullscreen = isFullscreenChromeMode()
-    return {
-      top: fullscreen ? 0 : currentChromeHeight,
-      leftIconBar: fullscreen ? 0 : getWebPanelRailWidth(),
-      verticalTab: fullscreen ? 0 : getVerticalTabWidth()
+  registerTabPreviewHandlers((tabId) => tabManager.getPreviewView(tabId))
+  registerWebPanelHandlers(
+    win,
+    () => {
+      const fullscreen = isFullscreenChromeMode()
+      const geometry = getPanelGeometry(win.getContentBounds().width)
+      return {
+        top: fullscreen ? 0 : currentChromeHeight,
+        x: fullscreen ? 0 : geometry.webX,
+        width: fullscreen ? 0 : geometry.webWidth
+      }
+    },
+    () => {
+      updateLayout()
+      sendToUi('webpanel:changed')
+      sendToPanel('webpanel:changed')
     }
-  }, () => {
-    updateLayout()
-    sendToUi('webpanel:changed')
-    sendToPanel('webpanel:changed')
-  })
+  )
 
-  registerMouseGestureHandlers((action) => {
-    executeGestureAction(
-      action,
-      () => tabManager.getActiveTabView(),
-      () => {
-        tabManager.createTab()
-        sendToUi('browser:focus-address-bar')
-      },
-      () => tabManager.closeTab(tabManager.getActiveTabId()),
-      () => tabManager.restoreClosed()
-    )
-  }, getVisiblePageContents)
+  registerMouseGestureHandlers(
+    (action) => tabManager.performAction(action),
+    getVisiblePageContents,
+    () => getPreferences().personal,
+    (value, search) => {
+      tabManager.openFromActive(search ? getSearchUrl(value) : value, { background: true })
+    }
+  )
+  win.on('app-command', (event, command) => {
+    if (command !== 'browser-backward' && command !== 'browser-forward') return
+    event.preventDefault()
+    const action = getPreferences().personal.gestures[command === 'browser-backward' ? 'X1' : 'X2']
+    if (action) tabManager.performAction(action)
+  })
   registerSplitViewHandlers(
     () => win,
     getBrowserContentBounds,
     () => updateLayout(),
-    (url) => tabManager.createTab(url),
-    validateSender
+    (url, options) => tabManager.createTab(url, options),
+    validateSender,
+    (sourceId) =>
+      !tabManager.getActiveTab()?.isIncognito &&
+      (!sourceId || sourceId === tabManager.getActiveTabId()),
+    (state) => sendToUi('splitView:state', state)
   )
   tabManager.setPageBoundsProvider((bounds) => {
+    setSplitPrivacy(!!tabManager.getActiveTab()?.isIncognito)
     if (isFullscreenChromeMode()) return bounds
 
-    const verticalTabWidth = getVerticalTabWidth()
-    const leftOffset = getWebPanelRailWidth() + verticalTabWidth + getWebPanelOffset()
-
-    const availableWidth = Math.max(0, bounds.width - leftOffset)
-    return {
-      ...bounds,
-      x: bounds.x + leftOffset,
-      width: isSplitViewActive() ? getLeftViewWidth(availableWidth) : availableWidth
-    }
+    const { x, width } = getBrowserContentBounds()
+    return { ...bounds, x, width: getLeftViewWidth(width) }
   })
   appliedWebDarkMode = getPreferences().webDarkMode
   const toggleWebDarkMode = registerDarkModeHandlers({
@@ -1037,9 +1270,14 @@ function createWindow(): void {
     onSettingsChanged: publishSettings
   })
   registerAction('darkmode:toggle', () => {
-    void toggleWebDarkMode().catch(() => sendToUi('browser:toast', {
-      id: 'dark-mode-save', text: '网页暗色模式未保存，请检查本地存储后重试', tone: 'error', duration: 2200
-    }))
+    void toggleWebDarkMode().catch(() =>
+      sendToUi('browser:toast', {
+        id: 'dark-mode-save',
+        text: '网页暗色模式未保存，请检查本地存储后重试',
+        tone: 'error',
+        duration: 2200
+      })
+    )
   })
 
   startShortcuts()
@@ -1080,7 +1318,9 @@ function createWindow(): void {
   win.on('enter-full-screen', () => handleFullscreenChanged(true))
   win.on('leave-full-screen', () => handleFullscreenChanged(false))
 
-  restoreSession()
+  browserSession.restore(pendingStartupUrl)
+  pendingStartupUrl = null
+  reconcileWorkspaceTabs(tabManager.getTabOrder())
 
   // Push initial state once uiView is loaded so renderer gets tabs immediately
   uiView.webContents.once('did-finish-load', () => {
@@ -1105,7 +1345,7 @@ function createWindow(): void {
     } catch {
       /* window may already be torn down */
     }
-    saveSession()
+    browserSession?.save()
     disposeTabPreview()
     closeSplitView(() => win)
     tabManager.destroyAll()
@@ -1126,15 +1366,11 @@ function updateLayout(): void {
   }
   try {
     tabManager.updateLayout()
+    relayoutWebPanel()
     relayoutSplitView(getBrowserContentBounds)
     if (panelVisible && isPanelViewAlive()) {
       const { width, height } = win.getContentBounds()
-      panelView?.setBounds({
-        x: width - PANEL_WIDTH - PANEL_RIGHT_MARGIN,
-        y: currentChromeHeight,
-        width: PANEL_WIDTH,
-        height: Math.max(0, height - currentChromeHeight)
-      })
+      panelView?.setBounds(getPanelBounds(width, height))
     }
   } catch {
     /* ignore layout events racing with window teardown */
@@ -1146,11 +1382,31 @@ function sendPanelType(): void {
   sendToPanel('browser:panel-type', currentPanelType)
 }
 
+let previousState = emptyState
+let pendingState = false
 function pushBrowserState(): void {
+  if (pendingState) return
+  pendingState = true
+  queueMicrotask(() => {
+    pendingState = false
+    deliverBrowserState()
+  })
+}
+
+function deliverBrowserState(): void {
   if (typeof tabManager === 'undefined') return
   const state = tabManager.getBrowserState()
-  sendToUi('browser:state', state)
-  if (panelReady) sendToPanel('browser:state', state)
+  const delta = changes(previousState, state)
+  if (!delta) return
+  // Native DownloadItems and find-in-page results are mutated by Electron callbacks.
+  previousState = {
+    ...state,
+    revision: delta.revision,
+    findState: state.findState ? { ...state.findState } : null,
+    downloads: state.downloads.map((item) => ({ ...item }))
+  }
+  sendToUi('browser:delta', delta)
+  if (panelReady) sendToPanel('browser:delta', delta)
 
   const activeTab = tabManager.getActiveTab()
   if (activeTab && isMainWindowAlive()) {
@@ -1160,113 +1416,6 @@ function pushBrowserState(): void {
       /* window may be gone */
     }
   }
-}
-
-function scheduleSessionCheckpoint(): void {
-  if (checkpointTimer || appIsQuitting || sessionSaved || pendingSession) return
-  // Coalesce navigation, title and tab changes. Repeated loading / hover updates
-  // with an unchanged set of recoverable pages need no filesystem write.
-  checkpointTimer = setTimeout(() => {
-    checkpointTimer = undefined
-    if (!isMainWindowAlive() || getPreferences().startup.behavior !== 'restoreSession') return
-    const snapshot = tabManager.getSessionData()
-    const key = JSON.stringify(snapshot)
-    if (key !== lastCheckpoint && writeJSON('session.json', snapshot, sessionRecoveryPath)) {
-      lastCheckpoint = key
-      sessionRecoveryPath = undefined
-    }
-  }, 1000)
-}
-
-function saveSession(): void {
-  if (checkpointTimer) clearTimeout(checkpointTimer)
-  checkpointTimer = undefined
-  if (sessionSaved || !tabManager) return
-  // A second quit/close callback can retry even after the first one removed the tab views.
-  pendingSession ??= tabManager.getSessionData()
-  if (writeJSON('session.json', pendingSession, sessionRecoveryPath)) {
-    sessionSaved = true
-    pendingSession = undefined
-    sessionRecoveryPath = undefined
-  }
-}
-
-function restoreSession(): void {
-  const explicitStartupTarget = pendingStartupUrl
-  pendingStartupUrl = null
-  const prefs = getPreferences()
-
-  if (explicitStartupTarget) {
-    tabManager.createTab(explicitStartupTarget)
-    return
-  }
-
-  if (prefs.startup.behavior === 'homepage') {
-    const homepageUrl = prefs.startup.homepageUrl.trim()
-    if (!homepageUrl || /^zhi:\/\/newtab\/?$/i.test(homepageUrl)) {
-      tabManager.createTab('zhi://newtab')
-      return
-    }
-
-    const normalized = normalizeUrl(homepageUrl)
-    const url = isValidNavigableUrl(homepageUrl) ? normalized || homepageUrl : 'zhi://newtab'
-    tabManager.createTab(url)
-    return
-  }
-
-  if (prefs.startup.behavior === 'specificPages') {
-    const pages = prefs.startup.specificPages
-      .map((page) => normalizeUrl(page) || page)
-      .filter((page) => isValidNavigableUrl(page))
-    if (pages.length > 0) {
-      pages.forEach((page, index) => {
-        tabManager.createTab(page, { background: index > 0, insertMode: 'atEnd' })
-      })
-    } else {
-      tabManager.createTab(prefs.startup.newTabUrl || undefined)
-    }
-    return
-  }
-
-  if (prefs.startup.behavior === 'restoreSession') {
-    const sessionPath = join(app.getPath('userData'), 'browser-data', 'session.json')
-    let saved: PersistedSession | null | undefined
-    try {
-      saved = readJsonFile(sessionPath) as PersistedSession | null | undefined
-    } catch {
-      saved = null
-    }
-    const markDamaged = (): void => {
-      sessionRecoveryPath ??= `${sessionPath}.recovery-${Date.now()}`
-    }
-    if (Array.isArray(saved?.tabs)) {
-      let firstRestoredId = ''
-      let activeId = ''
-      for (const [index, tabData] of saved.tabs.entries()) {
-        const url = typeof tabData?.url === 'string' ? tabData.url.trim() : ''
-        if (!URL.canParse(url) || !/^(?:https?:\/\/|file:\/\/|chrome-extension:\/\/|zhi:\/\/|about:blank$)/i.test(url)) {
-          markDamaged()
-          continue
-        }
-        const id = tabManager.createTab(url, {
-          restoredId: tabData.id,
-          background: true,
-          insertMode: 'atEnd',
-          pinned: Boolean(tabData.isPinned)
-        })
-        firstRestoredId ||= id
-        if (index === saved.activeIndex) activeId = id
-      }
-      if (firstRestoredId) {
-        tabManager.switchTab(activeId || firstRestoredId)
-        return
-      }
-    } else if (saved !== undefined) {
-      markDamaged()
-    }
-  }
-
-  tabManager.createTab(prefs.startup.newTabUrl || undefined)
 }
 
 function showPanelView(type: SidePanelType): void {
@@ -1285,15 +1434,10 @@ function showPanelView(type: SidePanelType): void {
   } catch {
     return
   }
+  if (type !== currentPanelType) countFeature(type)
   currentPanelType = type
 
-  view.setBounds({
-    x: width - PANEL_WIDTH - PANEL_RIGHT_MARGIN,
-    y: currentChromeHeight,
-    width: PANEL_WIDTH,
-    height: Math.max(0, height - currentChromeHeight)
-  })
-
+  view.setBounds(getPanelBounds(width, height))
   sendPanelType()
 
   if (panelVisible) {
@@ -1309,6 +1453,7 @@ function showPanelView(type: SidePanelType): void {
     return
   }
   panelVisible = true
+  updateLayout()
   try {
     view.webContents.focus()
   } catch {
@@ -1324,6 +1469,7 @@ function hidePanelView(notifyRenderer = true): void {
     // may not be attached
   }
   panelVisible = false
+  updateLayout()
   if (notifyRenderer) {
     sendToUi('browser:panel-closed')
   }
@@ -1348,27 +1494,54 @@ function getRawContentBounds(): { x: number; y: number; width: number; height: n
   }
 }
 
-function getBrowserContentBounds(): { x: number; y: number; width: number; height: number } {
+function getPanelGeometry(width: number, showing = panelVisible): ReturnType<typeof fitPanels> {
+  const layout = getPreferences().personal.layout
+  const ai = currentPanelType === 'ai'
+  return fitPanels({
+    width,
+    rail: getWebPanelRailWidth(),
+    verticalTabs: getVerticalTabWidth(),
+    tabSide: layout.sidebarSide,
+    webPanel: getWebPanelOffset(),
+    panel: ai ? layout.aiWidth : layout.panelWidth,
+    panelSide: ai ? layout.aiSide : layout.panelSide,
+    dock: showing && ai && layout.aiDock
+  })
+}
+
+function getPanelBounds(width: number, height: number): Electron.Rectangle {
+  const { panelX, panelWidth } = getPanelGeometry(width, true)
+  return {
+    x: panelX,
+    y: currentChromeHeight,
+    width: panelWidth,
+    height: Math.max(0, height - currentChromeHeight)
+  }
+}
+
+function getBrowserContentBounds(): Electron.Rectangle {
   const bounds = getRawContentBounds()
   if (isFullscreenChromeMode()) return bounds
-
-  const verticalTabWidth = getVerticalTabWidth()
-  const leftOffset = getWebPanelRailWidth() + verticalTabWidth + getWebPanelOffset()
-
-  return {
-    ...bounds,
-    x: bounds.x + leftOffset,
-    width: Math.max(0, bounds.width - leftOffset)
-  }
+  const { pageX, pageWidth } = getPanelGeometry(bounds.width)
+  return { ...bounds, x: pageX, width: pageWidth }
 }
 
 // ===== IPC Handlers =====
 
-async function publishSettings(updated: ReturnType<typeof getSettings>): Promise<ReturnType<typeof getSettings>> {
-  if (updated.restoreSession) scheduleSessionCheckpoint()
+async function publishSettings(
+  updated: ReturnType<typeof getSettings>
+): Promise<ReturnType<typeof getSettings>> {
+  setMetricsEnabled(updated.personal.localStats)
+  scheduleDownloads()
+  await refreshProxyRouting(getPreferences())
+  browserSession?.schedule()
+  updateLayout()
   installAppMenu()
   sendToUi('browser:settings', updated)
   sendToPanel('browser:settings', updated)
+  const gestureSettings = gestureConfig(updated.personal)
+  for (const view of tabManager.getAllTabViews())
+    view.webContents.send('gesture:changed', gestureSettings)
   broadcastBookmarkBarVisibility(updated.showBookmarkBar)
   if (appliedWebDarkMode !== updated.webDarkMode) {
     appliedWebDarkMode = updated.webDarkMode
@@ -1384,7 +1557,7 @@ function setupIPC(): void {
   const validateUiSender = (
     event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent
   ): boolean => {
-    return isUiViewAlive() && event.sender === uiView.webContents
+    return isUiViewAlive() && event.sender === uiView.webContents && validateSender(event)
   }
 
   const isSidePanelType = (type: unknown): type is SidePanelType => {
@@ -1402,7 +1575,9 @@ function setupIPC(): void {
       ? Math.max(0, Math.round(layout.uiViewWidth as number))
       : null
 
-    return { uiViewHeight, pageTop, uiViewWidth }
+    const sidebarCollapsed =
+      typeof layout.sidebarCollapsed === 'boolean' ? layout.sidebarCollapsed : undefined
+    return { uiViewHeight, pageTop, uiViewWidth, sidebarCollapsed }
   }
 
   ipcMain.on('ui:set-height', (event, height: number) => {
@@ -1428,11 +1603,13 @@ function setupIPC(): void {
     applyBrowserLayout(normalized)
   })
 
-  ipcMain.on('ui-overlay-show', () => {
+  ipcMain.on('ui-overlay-show', (event) => {
+    if (!validateUiSender(event)) return
     tabManager.setModalOverlayActive(true)
   })
 
-  ipcMain.on('ui-overlay-hide', () => {
+  ipcMain.on('ui-overlay-hide', (event) => {
+    if (!validateUiSender(event)) return
     tabManager.setModalOverlayActive(false)
   })
 
@@ -1442,7 +1619,7 @@ function setupIPC(): void {
   })
 
   ipcMain.on('panel:show', (event, args: { type?: unknown }) => {
-    if (!validateSender(event)) return
+    if (!canCall(event, 'panel:show')) return
     if (!isSidePanelType(args?.type)) return
     const panelType = args.type
     if (panelCloseTimeout) {
@@ -1450,7 +1627,7 @@ function setupIPC(): void {
       panelCloseTimeout = null
     }
     showPanelView(panelType)
-    if (event.sender === panelView?.webContents) {
+    if (event.sender !== uiView?.webContents) {
       sendToUi('browser:open-panel', panelType)
     }
   })
@@ -1467,6 +1644,12 @@ function setupIPC(): void {
   ipcMain.handle('menu:popup', (event) => {
     if (!validateUiSender(event) || !isMainWindowAlive()) return
     popupMenu({ window: win })
+  })
+
+  ipcMain.on('page:scroll-position', (event, position: number) => {
+    if (browserTabMainFrame(event) && tabManager.rememberScroll(event.sender, position)) {
+      browserSession?.schedule()
+    }
   })
 
   ipcMain.on('page:primary-pointer', (event) => {
@@ -1508,20 +1691,26 @@ function setupIPC(): void {
 
   // Tab commands
   ipcMain.on('tab:create', (event, args: { url?: string; foreground?: boolean }) => {
-    if (!validateSender(event)) return
-    tabManager.createTab(args?.url, args?.foreground === true ? { background: false } : undefined)
+    if (!canCall(event, 'tab:create')) return
+    countFeature('newTab')
+    tabManager.openFromActive(
+      args?.url,
+      args?.foreground === true ? { background: false } : undefined
+    )
     if (!args?.url) {
       uiView.webContents.send('browser:focus-address-bar')
     }
   })
 
   ipcMain.on('tab:close', (event, args: { tabId: string }) => {
-    if (!validateSender(event)) return
+    if (!canCall(event, 'tab:close')) return
+    if (!tabManager.getTab(args?.tabId)?.isIncognito) countFeature('closeTab')
     tabManager.closeTab(args.tabId)
   })
 
   ipcMain.on('tab:switch', (event, args: { tabId: string }) => {
-    if (!validateSender(event)) return
+    if (!canCall(event, 'tab:switch')) return
+    if (!tabManager.getTab(args?.tabId)?.isIncognito) countFeature('switchTab')
     tabManager.switchTab(args.tabId)
   })
 
@@ -1532,16 +1721,19 @@ function setupIPC(): void {
 
   ipcMain.on('tab:back', (event, args: { tabId: string }) => {
     if (!validateSender(event)) return
+    if (!tabManager.getTab(args?.tabId)?.isIncognito) countFeature('back')
     tabManager.goBack(args.tabId)
   })
 
   ipcMain.on('tab:forward', (event, args: { tabId: string }) => {
     if (!validateSender(event)) return
+    if (!tabManager.getTab(args?.tabId)?.isIncognito) countFeature('forward')
     tabManager.goForward(args.tabId)
   })
 
   ipcMain.on('tab:reload', (event, args: { tabId: string }) => {
     if (!validateSender(event)) return
+    if (!tabManager.getTab(args?.tabId)?.isIncognito) countFeature('reload')
     tabManager.reload(args.tabId)
   })
 
@@ -1573,15 +1765,16 @@ function setupIPC(): void {
   })
 
   ipcMain.handle('tab:toggle-devtools', (event, tabId?: string) => {
-    if (!validateSender(event)) return { success: false }
+    if (!canCall(event, 'tab:toggle-devtools')) return { success: false }
     const targetTabId = typeof tabId === 'string' && tabId ? tabId : tabManager.getActiveTabId()
     tabManager.toggleDevTools(targetTabId)
     return { success: true }
   })
 
-  ipcMain.on('tab:restore-closed', (event) => {
-    if (!validateSender(event)) return
-    tabManager.restoreClosed()
+  ipcMain.on('tab:restore-closed', (event, id?: string) => {
+    if (!canCall(event, 'tab:restore-closed') || (id !== undefined && typeof id !== 'string'))
+      return
+    tabManager.restoreClosed(id)
   })
 
   ipcMain.on('tab:move', (event, args: { tabId: string; toIndex: number }) => {
@@ -1590,9 +1783,9 @@ function setupIPC(): void {
   })
 
   ipcMain.on('tab:open-url', (event, args: { url: string; newTab?: boolean }) => {
-    if (!validateSender(event)) return
+    if (!canCall(event, 'tab:open-url')) return
     if (args.newTab) {
-      tabManager.createTab(args.url)
+      tabManager.openFromActive(args.url)
     } else {
       tabManager.loadUrl(tabManager.getActiveTabId(), args.url)
     }
@@ -1626,9 +1819,19 @@ function setupIPC(): void {
 
   // Browser state sync — renderer requests current state on mount
   ipcMain.handle('browser:get-state', (event) => {
-    if (!validateSender(event))
+    if (!canCall(event, 'browser:get-state'))
       return { tabs: [], activeTabId: '', findState: null, downloads: [], recentlyClosed: [] }
-    return tabManager.getBrowserState()
+    const state = tabManager.getBrowserState()
+    if (rendererRole(event) === 'command') {
+      const privacy = !!state.tabs.find((t) => t.id === state.activeTabId)?.isIncognito
+      return {
+        activeTabId: state.activeTabId,
+        tabs: state.tabs
+          .filter((t) => !!t.isIncognito === privacy)
+          .map(({ id, title, url }) => ({ id, title, url }))
+      }
+    }
+    return { ...state, revision: previousState.revision }
   })
 
   ipcMain.handle('bookmarkBar:toggle', (event) => {
@@ -1688,40 +1891,38 @@ function setupIPC(): void {
     return getBookmarks()
   })
 
-  ipcMain.handle(
-    'bookmarks:update',
-    (
-      event,
-      id: string,
-      titleOrUpdates: string | { title?: string; url?: string; folder?: string; favicon?: string },
-      url?: string
-    ) => {
-      try {
-        if (!validateSender(event)) return typeof titleOrUpdates === 'object' ? { success: false } : []
-        const updates =
-          typeof titleOrUpdates === 'object'
-            ? titleOrUpdates
-            : { title: titleOrUpdates, url: typeof url === 'string' ? url : '' }
-        const nextTitle = typeof updates.title === 'string' ? updates.title.trim() : undefined
-        const nextUrl = typeof updates.url === 'string' ? updates.url.trim() : undefined
-        if (!id) return typeof titleOrUpdates === 'object' ? { success: false } : getBookmarks()
-        if (nextUrl && !nextUrl.includes('.') && !nextUrl.includes('://')) {
-          return typeof titleOrUpdates === 'object' ? { success: false } : getBookmarks()
-        }
-        const updated = updateBookmark(id, {
-          ...updates,
-          title: nextTitle,
-          url: nextUrl
-        })
-        broadcastBookmarksChanged()
-        return typeof titleOrUpdates === 'object' ? { success: true } : updated
-      } catch (error) {
-        return typeof titleOrUpdates === 'object'
-          ? { success: false, error: error instanceof Error ? error.message : '书签保存失败' }
-          : getBookmarks()
-      }
+  registerManagement('bookmarks:update', (id, updates) => {
+    if (
+      typeof id !== 'string' ||
+      !id ||
+      !updates ||
+      typeof updates !== 'object' ||
+      Array.isArray(updates) ||
+      !Object.keys(updates).length ||
+      Object.entries(updates).some(
+        ([key, value]) =>
+          !['title', 'url', 'folder', 'favicon'].includes(key) ||
+          typeof value !== 'string' ||
+          value.length > (key === 'favicon' ? 1048576 : 16384)
+      )
+    ) {
+      return { success: false, error: '书签修改内容无效' }
     }
-  )
+    const url = updates.url?.trim()
+    if (
+      url !== undefined &&
+      (!url || (!/^(?:https?:|file:|zhi:)/i.test(url) && !/^[^\s:/]+\.[^\s:]+/.test(url)))
+    ) {
+      return { success: false, error: '请填写有效的书签地址' }
+    }
+    try {
+      updateBookmark(id, { ...updates, url, title: updates.title?.trim() })
+      broadcastBookmarksChanged()
+      return { success: true }
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : '书签保存失败' }
+    }
+  })
 
   ipcMain.handle('bookmarks:clear', (event) => {
     try {
@@ -1736,7 +1937,7 @@ function setupIPC(): void {
 
   ipcMain.handle('bookmarks:getAll', (event, options?: { folder?: string; search?: string }) => {
     try {
-      if (!validateSender(event)) return []
+      if (!canCall(event, 'bookmarks:getAll')) return []
       return getManagedBookmarks(options)
     } catch {
       return []
@@ -1805,43 +2006,40 @@ function setupIPC(): void {
     }
   })
 
-  ipcMain.handle('history:clear', (event) => {
+  ipcMain.handle('history:clear', async (event) => {
     try {
       if (!validateSender(event)) return { success: false }
-      clearHistory()
-      return { success: true }
+      const affected = await clearHistory()
+      return { success: true, affected }
     } catch {
       return { success: false }
     }
   })
 
-  ipcMain.handle('history:remove', (event, id: string) => {
+  ipcMain.handle('history:remove', async (event, id: string) => {
     try {
       if (!validateSender(event)) return { success: false }
-      removeHistoryEntry(id)
-      return { success: true }
+      const affected = await removeHistoryEntry(id)
+      return { success: affected > 0, affected }
     } catch {
       return { success: false }
     }
   })
 
-  ipcMain.handle(
-    'history:getAll',
-    (event, options?: { limit?: number; offset?: number; search?: string }) => {
-      try {
-        if (!validateSender(event)) return { items: [], total: 0 }
-        return getHistoryPage(options)
-      } catch {
-        return { items: [], total: 0 }
-      }
+  registerScopedHandler('history:getAll', (event, options?: HistoryOptions) => {
+    // Never include visits in private-window command suggestions.
+    if (rendererRole(event) === 'command') {
+      if (tabManager.getActiveTab()?.isIncognito) return { items: [], total: 0 }
+      return getHistoryPage({ limit: 100 })
     }
-  )
+    return getHistoryPage(options)
+  })
 
-  ipcMain.handle('history:delete', (event, ids: string[]) => {
+  ipcMain.handle('history:delete', async (event, ids: string[]) => {
     try {
       if (!validateSender(event)) return { success: false }
-      removeHistoryEntries(Array.isArray(ids) ? ids : [])
-      return { success: true }
+      const affected = await removeHistoryEntries(Array.isArray(ids) ? ids : [])
+      return { success: affected > 0, affected }
     } catch {
       return { success: false }
     }
@@ -1868,12 +2066,16 @@ function setupIPC(): void {
   // Downloads
   ipcMain.on('download:open-file', (event, args: { downloadId: string }) => {
     if (!validateSender(event)) return
-    openDownloadFile(args.downloadId)
+    void openDownloadFile(args.downloadId).catch(() => {})
   })
 
   ipcMain.on('download:show-in-folder', (event, args: { downloadId: string }) => {
     if (!validateSender(event)) return
-    showInFolder(args.downloadId)
+    try {
+      showInFolder(args.downloadId)
+    } catch {
+      /* legacy fire-and-forget */
+    }
   })
 
   ipcMain.handle('downloads:list', (event) => {
@@ -1883,7 +2085,7 @@ function setupIPC(): void {
 
   ipcMain.handle('downloads:open-file', (event, id: string) => {
     if (!validateSender(event)) return
-    openDownloadFile(id)
+    return openDownloadFile(id)
   })
 
   ipcMain.handle('downloads:show-in-folder', (event, id: string) => {
@@ -1891,24 +2093,35 @@ function setupIPC(): void {
     showDownloadInFolder(id)
   })
 
+  ipcMain.handle(
+    'downloads:control',
+    (event, id: string, action: 'pause' | 'resume' | 'cancel') => {
+      if (!validateSender(event)) return false
+      return controlDownload(id, action)
+    }
+  )
+
   ipcMain.handle('downloads:remove', (event, id: string) => {
     if (!validateSender(event)) return
     removeDownload(id)
     pushBrowserState()
   })
 
-  ipcMain.handle('downloads:clear', (event) => {
+  ipcMain.handle('downloads:clear', (event, ids?: string[]) => {
     if (!validateSender(event)) return
-    clearDownloads()
-    pushBrowserState()
+    try {
+      clearDownloads(ids)
+    } finally {
+      pushBrowserState()
+    }
   })
 
   // Quick Search
-  ipcMain.handle('quickSearch:getEngine', () => {
+  registerScopedHandler('quickSearch:getEngine', () => {
     return getPreferences().quickSearch?.engine || 'google'
   })
 
-  ipcMain.handle('quickSearch:setEngine', (_e, engine: string) => {
+  registerScopedHandler('quickSearch:setEngine', (_e, engine: string) => {
     const prefs = getPreferences()
     if (!prefs.quickSearch) {
       prefs.quickSearch = { engine: 'google' }
@@ -1948,10 +2161,19 @@ function setupIPC(): void {
         Math.max(170, titleHeight + payload.engines.length * rowHeight + padding)
       )
 
-      const display = screen.getDisplayNearestPoint({ x: Math.round(payload.x), y: Math.round(payload.y) })
+      const display = screen.getDisplayNearestPoint({
+        x: Math.round(payload.x),
+        y: Math.round(payload.y)
+      })
       const bounds = display.workArea
-      const x = Math.max(bounds.x + 8, Math.min(Math.round(payload.x), bounds.x + bounds.width - width - 8))
-      const y = Math.max(bounds.y + 8, Math.min(Math.round(payload.y), bounds.y + bounds.height - height - 8))
+      const x = Math.max(
+        bounds.x + 8,
+        Math.min(Math.round(payload.x), bounds.x + bounds.width - width - 8)
+      )
+      const y = Math.max(
+        bounds.y + 8,
+        Math.min(Math.round(payload.y), bounds.y + bounds.height - height - 8)
+      )
 
       quickSearchMenuWindow = new BrowserWindow({
         width,
@@ -2055,10 +2277,13 @@ window.addEventListener('blur',()=>done(''));
           }
         })
         quickSearchMenuWindow?.on('closed', () => finish(null))
-        quickSearchMenuWindow?.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).then(() => {
-          quickSearchMenuWindow?.show()
-          quickSearchMenuWindow?.focus()
-        }).catch(() => finish(null))
+        quickSearchMenuWindow
+          ?.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+          .then(() => {
+            quickSearchMenuWindow?.show()
+            quickSearchMenuWindow?.focus()
+          })
+          .catch(() => finish(null))
       })
     }
   )
@@ -2093,10 +2318,19 @@ window.addEventListener('blur',()=>done(''));
         Math.max(180, titleHeight + payload.themes.length * rowHeight + padding)
       )
 
-      const display = screen.getDisplayNearestPoint({ x: Math.round(payload.x), y: Math.round(payload.y) })
+      const display = screen.getDisplayNearestPoint({
+        x: Math.round(payload.x),
+        y: Math.round(payload.y)
+      })
       const bounds = display.workArea
-      const x = Math.max(bounds.x + 8, Math.min(Math.round(payload.x), bounds.x + bounds.width - width - 8))
-      const y = Math.max(bounds.y + 8, Math.min(Math.round(payload.y), bounds.y + bounds.height - height - 8))
+      const x = Math.max(
+        bounds.x + 8,
+        Math.min(Math.round(payload.x), bounds.x + bounds.width - width - 8)
+      )
+      const y = Math.max(
+        bounds.y + 8,
+        Math.min(Math.round(payload.y), bounds.y + bounds.height - height - 8)
+      )
 
       themeMenuWindow = new BrowserWindow({
         width,
@@ -2179,10 +2413,13 @@ window.addEventListener('mouseleave',()=>{});
         })
         themeMenuWindow?.on('blur', () => finish(null))
         themeMenuWindow?.on('closed', () => finish(null))
-        themeMenuWindow?.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).then(() => {
-          themeMenuWindow?.show()
-          themeMenuWindow?.focus()
-        }).catch(() => finish(null))
+        themeMenuWindow
+          ?.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+          .then(() => {
+            themeMenuWindow?.show()
+            themeMenuWindow?.focus()
+          })
+          .catch(() => finish(null))
       })
     }
   )
@@ -2193,19 +2430,19 @@ window.addEventListener('mouseleave',()=>{});
     return getSettings()
   })
 
-  ipcMain.handle('settings:update', (event, args: BrowserSettingsPatch) => {
+  ipcMain.handle('settings:update', async (event, args: BrowserSettingsPatch) => {
     if (!validateSender(event)) return null
-    return publishSettings(updateSettings(args))
+    return publishSettings(await updateSettings(args))
   })
 
-  ipcMain.handle('settings:reset', (event) => {
+  ipcMain.handle('settings:reset', async (event) => {
     if (!validateSender(event)) return null
-    return publishSettings(resetSettings())
+    return publishSettings(await resetSettings())
   })
 
-  ipcMain.handle('settings:reset-group', (event, group: string) => {
+  ipcMain.handle('settings:reset-group', async (event, group: string) => {
     if (!validateSender(event)) return null
-    return publishSettings(resetPreferenceGroup(group))
+    return publishSettings(await resetPreferenceGroup(group))
   })
 
   ipcMain.handle('settings:export', async (event) => {
@@ -2244,17 +2481,25 @@ window.addEventListener('mouseleave',()=>{});
     }
   })
 
-  ipcMain.handle('util:copy-to-clipboard', (event, text: string) => {
+  ipcMain.handle('address:paste', async (event, id: string) => {
+    if (!validateSender(event) || event.sender !== uiView.webContents) return false
+    const value = pasteDestination(await clipboard.readText())
+    if (!value || id !== tabManager.getActiveTabId()) return false
+    tabManager.loadUrl(id, value)
+    return true
+  })
+  ipcMain.handle('util:copy-to-clipboard', async (event, text: string) => {
     if (!validateSender(event)) return
     if (typeof text === 'string') {
-      clipboard.writeText(text)
+      await clipboard.writeText(text)
     }
   })
 }
 
 // ===== App lifecycle =====
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await initializeSettings()
   // Critical-path: register IPC handlers and download infrastructure synchronously
   // so the renderer can query state immediately on mount. These calls are cheap
   // (just hooking up listeners) and don't actually do work.
@@ -2265,30 +2510,56 @@ app.whenReady().then(() => {
   registerBuiltinDownloaderHandlers(
     () => getPreferences(),
     () => win,
-    () => uiView.webContents
-  )
-  setupDownloadHandler()
-  setOnDownloadUpdate((item) => {
-    try {
-      uiView.webContents.send('browser:download-update', item)
+    pushBrowserState,
+    (progress, progressOnly) => {
+      sendToUi('download:progress', progress)
+      if (panelReady) sendToPanel('download:progress', progress)
+      if (progressOnly) return
       pushBrowserState()
-    } catch {
-      /* ignore */
+      if (progress.status === 'completed' || (progress.status === 'error' && !progress.cancelled)) {
+        sendToUi('browser:toast', {
+          id: 'download-' + progress.id,
+          text: (progress.status === 'completed' ? '下载完成：' : '下载失败：') + progress.filename,
+          duration: 3500
+        })
+      }
+    },
+    (started) => {
+      if (started) sendToUi('browser:open-downloads-panel')
+      else
+        sendToUi('browser:toast', {
+          id: 'download-start-error',
+          text: '下载未能开始，请检查网络和保存位置后重试',
+          duration: 4000
+        })
     }
+  )
+  setupDownloadHandler((text) =>
+    sendToUi('browser:toast', { id: 'download-path-error', text, duration: 4000 })
+  )
+  const nativeProgress = new Map<
+    string,
+    { phase: import('../shared/types').DownloadItem['phase']; at: number }
+  >()
+  setOnDownloadUpdate((item, started) => {
+    if (started) sendToUi('browser:open-downloads-panel')
+    const prior = nativeProgress.get(item.id)
+    const structural = started || !item.phase || !prior || prior.phase !== item.phase
+    if (!structural && prior && Date.now() - prior.at < 180) return
+    if (item.phase) nativeProgress.set(item.id, { phase: item.phase, at: Date.now() })
+    else nativeProgress.delete(item.id)
+    sendToUi('browser:download-update', item)
+    if (panelReady) sendToPanel('browser:download-update', item)
+    if (structural) pushBrowserState()
   })
   setOnDownloadCompleted((item) => {
-    try {
-      uiView.webContents.send('browser:download-completed', item)
-      uiView.webContents.send('browser:toast', {
-        id: `download-${item.id}`,
-        text: `下载完成：${item.filename}`,
-        duration: 2600
-      })
-      pushBrowserState()
-    } catch {
-      /* ignore */
-    }
+    sendToUi('browser:download-completed', item)
   })
+  setupMetrics(
+    getUserDataPath(),
+    getPreferences().personal.localStats,
+    () => !tabManager || Boolean(tabManager.getActiveTab()?.isIncognito)
+  )
   setupIPC()
 
   // Show the window as early as possible.
@@ -2304,16 +2575,17 @@ app.whenReady().then(() => {
       loadCompletedDownloads()
       pushBrowserState()
     } catch (err) {
-      console.warn('[startup] loadCompletedDownloads failed', err)
+      console.warn('[startup] loadCompletedDownloads failed', diagnosticCode(err))
     }
     getExtensionSystem()
       .initialize()
-      .catch((err) => console.warn('[startup] extension init failed', err))
+      .catch((err) => console.warn('[startup] extension init failed', diagnosticCode(err)))
     proxyAutoStart(getPreferences, updatePreferences).catch((err) =>
-      console.warn('[startup] proxy auto-start failed', err)
+      console.warn('[startup] proxy auto-start failed', diagnosticCode(err))
     )
   }
   uiView.webContents.once('did-finish-load', () => {
+    recordStartup()
     setImmediate(runDeferredStartup)
   })
   // Backstop: if did-finish-load somehow does not fire (load aborted, etc.),
@@ -2325,8 +2597,20 @@ app.on('window-all-closed', () => {
   app.quit()
 })
 
-app.on('before-quit', () => {
+let closingData = false
+let dataClosed = false
+app.on('before-quit', (event) => {
+  if (dataClosed) return
+  event.preventDefault()
+  if (closingData) return
+  closingData = true
   appIsQuitting = true
-  saveSession()
-  void stopCore().catch(() => {})
+  browserSession?.save()
+  flushMetrics()
+  void Promise.allSettled([stopCore(), closeHistory()]).then((results) => {
+    if (results.some((r) => r.status === 'rejected'))
+      console.warn('[shutdown] 未能完成所有退出检查')
+    dataClosed = true
+    app.quit()
+  })
 })

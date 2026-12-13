@@ -1,7 +1,7 @@
-import { ipcMain } from 'electron'
+import { ipcMain } from '../ipc-transport'
 import type { WebContents } from 'electron'
 import { translatePage, removePageTranslation } from './orchestrator'
-import { isTrustedUIEvent } from '../trusted-renderer'
+import { canCall, isTrustedUIEvent } from '../trusted-renderer'
 import { translateText } from './translateText'
 
 export { translateText } from './translateText'
@@ -18,7 +18,7 @@ export function registerTranslateHandlers(getActiveWebContents: () => WebContent
   })
 
   ipcMain.handle('translate:page', async (event, enable: boolean) => {
-    if (!isTrustedUIEvent(event)) return
+    if (!canCall(event, 'translate:page')) return
     const webContents = getActiveWebContents()
     if (!webContents) return
 

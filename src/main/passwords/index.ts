@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain } from '../ipc-transport'
 import { isTrustedUIEvent } from '../trusted-renderer'
 import {
   getAllPasswords,
@@ -19,10 +19,10 @@ export function registerPasswordHandlers(): void {
     }
   })
 
-  ipcMain.handle('passwords:getPassword', (event, id: string) => {
+  ipcMain.handle('passwords:getPassword', async (event, id: string) => {
     if (!isTrustedUIEvent(event)) return null
     try {
-      return getPassword(id)
+      return await getPassword(id)
     } catch {
       return null
     }
@@ -30,10 +30,10 @@ export function registerPasswordHandlers(): void {
 
   ipcMain.handle(
     'passwords:add',
-    (event, data: { url: string; username: string; password: string; title: string }) => {
+    async (event, data: { url: string; username: string; password: string; title: string }) => {
       if (!isTrustedUIEvent(event)) return { success: false }
       try {
-        const id = addPassword(data)
+        const id = await addPassword(data)
         return { success: true, id }
       } catch {
         return { success: false }
@@ -43,14 +43,14 @@ export function registerPasswordHandlers(): void {
 
   ipcMain.handle(
     'passwords:update',
-    (
+    async (
       event,
       id: string,
       data: Partial<{ url: string; username: string; password: string; title: string }>
     ) => {
       if (!isTrustedUIEvent(event)) return { success: false }
       try {
-        const success = updatePassword(id, data)
+        const success = await updatePassword(id, data)
         return { success }
       } catch {
         return { success: false }

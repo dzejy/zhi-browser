@@ -47,7 +47,7 @@ const server = http.createServer((req, res) => {
   if (req.method === 'HEAD') {
     if (route === '/nohead') { res.writeHead(405); res.end(); return }
     if (route !== '/unknown') res.setHeader('Content-Length', String(source.length))
-    if (['/range', '/ignore-range', '/bad-range'].includes(route)) {
+    if (['/range', '/ignore-range', '/bad-range', '/pause-range'].includes(route)) {
       res.setHeader('Accept-Ranges', 'bytes')
       res.setHeader('ETag', '"sample-v1"')
     }
@@ -72,13 +72,14 @@ const server = http.createServer((req, res) => {
     setTimeout(() => res.destroy(), 80)
     return
   }
-  if (req.headers.range && ['/range', '/bad-range'].includes(route)) {
+  if (req.headers.range && ['/range', '/bad-range', '/pause-range'].includes(route)) {
     const [, lo, hi] = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range)
     const start = Number(lo), end = Number(hi)
     const bytes = source.subarray(start, end + 1)
     res.writeHead(206, { 'Accept-Ranges': 'bytes', 'ETag': '"sample-v1"',
       'Content-Length': bytes.length,
-      'Content-Range': 'bytes ' + (route === '/range' ? lo : Number(lo) + 1) + '-' + hi + '/' + source.length })
+      'Content-Range': 'bytes ' + (route === '/bad-range' ? Number(lo) + 1 : lo) + '-' + hi + '/' + source.length })
+    if (route === '/pause-range') { res.write(bytes.subarray(0, 4096)); return }
     res.end(bytes)
     return
   }
@@ -99,6 +100,7 @@ async function main() {
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
   const app = await _electron.launch({ args: ['--user-data-dir=' + profile, process.env.ZHI_QA_MAIN || '.'], env, cwd: root })
+  let closed = false
   try {
     const page = await app.firstWindow()
     await page.waitForFunction(() => !!window.api?.builtinDownloadStart)
@@ -243,9 +245,40 @@ async function main() {
         d.url.endsWith('/ok?fallback') && d.state === 'completed'), 'native fallback')
       assert.ok(fs.readFileSync(fallback.savePath).equals(source))
     })
+    await test('normal quit removes only paused, non-resumable private chunks', async () => {
+      const createPartial = async (name, pause = true) => {
+        fs.writeFileSync(path.join(dest, name), oldBytes)
+        const id = await start('/pause-range', name, 2)
+        const dir = path.join(profile, 'download_temp', id)
+        const chunks = [0, 1].map(i => path.join(dir, 'chunk_' + i + '.tmp'))
+        await until(() => chunks.every(file => fs.statSync(file, { throwIfNoEntry: false })?.size === 4096),
+          'two partial chunks for ' + name)
+        if (pause) assert.ok((await api('builtinDownloadPause', id)).success)
+        return { id, dir, chunks }
+      }
+      await api('updateSettings', { saveDownloadsHistory: true })
+      const kept = await createPartial('resumable.bin')
+      await api('updateSettings', { saveDownloadsHistory: false })
+      const paused = await createPartial('private-paused.bin')
+      const extra = await createPartial('private-extra.bin')
+      const marker = path.join(extra.dir, 'keep.txt')
+      fs.writeFileSync(marker, oldBytes)
+      const live = await createPartial('private-active.bin', false)
+      await app.close()
+      closed = true
+      const ids = JSON.parse(fs.readFileSync(path.join(profile, 'downloads.json'), 'utf8')).map(t => t.id)
+      assert.ok(ids.includes(kept.id) && !ids.includes(paused.id) && !ids.includes(live.id))
+      for (const file of [...kept.chunks, ...live.chunks]) assert.equal(fs.statSync(file).size, 4096)
+      for (const name of ['resumable.bin', 'private-paused.bin', 'private-extra.bin', 'private-active.bin']) {
+        assert.ok(fs.readFileSync(path.join(dest, name)).equals(oldBytes))
+      }
+      assert.ok(fs.readFileSync(marker).equals(oldBytes))
+      assert.ok(!fs.existsSync(paused.dir), 'paused private chunks survived a normal quit')
+      assert.ok(extra.chunks.every(file => !fs.existsSync(file)))
+    })
   } finally {
     for (const response of responses) response.destroy()
-    await app.close()
+    if (!closed) await app.close()
   }
 }
 main().catch(error => { results.push({ name: 'test setup', ok: false, error: String(error) }); process.exitCode = 1 }).finally(() => {

@@ -1,18 +1,24 @@
-import { ipcMain, session, Session } from 'electron'
+import { session, Session } from 'electron'
+import { registerUIHandler } from '../trusted-renderer'
 
 let incognitoSession: Session | null = null
 let incognitoTabCount = 0
 let sessionNumber = 0
 let currentProxyRules: string | null = null
+let bypassRules = ''
+let sessionReady: Promise<void> = Promise.resolve()
 
-export function getIncognitoSession(): Session {
+export async function getIncognitoSession(): Promise<Session> {
   if (!incognitoSession) {
     incognitoSession = session.fromPartition(`incognito-${++sessionNumber}`, { cache: false })
-    if (currentProxyRules) {
-      incognitoSession.setProxy({ proxyRules: currentProxyRules }).catch(() => {})
-    }
+    sessionReady = currentProxyRules
+      ? incognitoSession.setProxy({ proxyRules: currentProxyRules, proxyBypassRules: bypassRules })
+      : Promise.resolve()
   }
-  return incognitoSession
+  const target = incognitoSession
+  await sessionReady
+  if (target !== incognitoSession) throw new Error('无痕会话已结束')
+  return target
 }
 
 export function noteIncognitoTabCreated(): void {
@@ -31,25 +37,37 @@ export function noteIncognitoTabClosed(): void {
 
 async function clearSessionData(target: Session): Promise<void> {
   const results = await Promise.allSettled([
-    target.clearStorageData(), target.clearCache(), target.clearAuthCache()
+    target.clearStorageData(),
+    target.clearCache(),
+    target.clearAuthCache()
   ])
-  if (results.some(result => result.status === 'rejected')) throw new Error('无痕数据清理失败')
+  if (results.some((result) => result.status === 'rejected')) throw new Error('无痕数据清理失败')
 }
 
-export function setIncognitoProxy(proxyRules: string | null): void {
+export async function setIncognitoProxy(
+  proxyRules: string | null,
+  proxyBypassRules = ''
+): Promise<void> {
+  bypassRules = proxyBypassRules
   currentProxyRules = proxyRules
   if (!incognitoSession) return
-  const options = proxyRules ? { proxyRules } : { mode: 'direct' as const }
-  incognitoSession.setProxy(options).catch(() => {})
+  const options = proxyRules ? { proxyRules, proxyBypassRules } : { mode: 'direct' as const }
+  sessionReady = incognitoSession.setProxy(options)
+  await sessionReady
 }
 
 export function registerIncognitoHandlers(callbacks: {
   createTab: (url: string, options: { session: Session; incognito: boolean }) => void
   getActiveTabWebContents: () => Electron.WebContents | null
 }): void {
-  ipcMain.handle('incognito:newTab', (_event, url?: string) => {
+  registerUIHandler('incognito:newTab', async (url?: string) => {
     try {
-      const ses = getIncognitoSession()
+      if (
+        url &&
+        (typeof url !== 'string' || !/^(?:https?:\/\/|zhi:\/\/newtab|about:blank)/i.test(url))
+      )
+        return { success: false }
+      const ses = await getIncognitoSession()
       callbacks.createTab(url || 'about:blank', { session: ses, incognito: true })
       return { success: true }
     } catch {
@@ -57,7 +75,7 @@ export function registerIncognitoHandlers(callbacks: {
     }
   })
 
-  ipcMain.handle('incognito:isActive', () => {
+  registerUIHandler('incognito:isActive', () => {
     try {
       const active = callbacks.getActiveTabWebContents()
       return !!active && !active.isDestroyed() && active.session === incognitoSession
@@ -66,7 +84,7 @@ export function registerIncognitoHandlers(callbacks: {
     }
   })
 
-  ipcMain.handle('incognito:clearData', async () => {
+  registerUIHandler('incognito:clearData', async () => {
     try {
       if (incognitoSession) await clearSessionData(incognitoSession)
       return { success: true }

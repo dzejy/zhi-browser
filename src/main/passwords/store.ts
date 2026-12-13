@@ -1,5 +1,8 @@
 import { app } from 'electron'
-import { protectString as encryptPassword, unprotectString as decryptPassword } from '../protected-string'
+import {
+  protectString as encryptPassword,
+  unprotectString as decryptPassword
+} from '../protected-string'
 export { encryptPassword, decryptPassword }
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -34,13 +37,20 @@ function load(): void {
 function isPasswordEntry(value: unknown): value is PasswordEntry {
   if (!value || typeof value !== 'object') return false
   const entry = value as Record<string, unknown>
-  return typeof entry.id === 'string' && typeof entry.url === 'string' &&
-    typeof entry.encryptedPassword === 'string' && typeof entry.username === 'string' &&
-    typeof entry.title === 'string' && typeof entry.createdAt === 'number' && typeof entry.updatedAt === 'number'
+  return (
+    typeof entry.id === 'string' &&
+    typeof entry.url === 'string' &&
+    typeof entry.encryptedPassword === 'string' &&
+    typeof entry.username === 'string' &&
+    typeof entry.title === 'string' &&
+    typeof entry.createdAt === 'number' &&
+    typeof entry.updatedAt === 'number'
+  )
 }
 
 function save(next: PasswordEntry[]): void {
-  if (!writeJSON(PASSWORDS_FILE, next, recoveryPath)) throw new Error('密码文件写入失败，请稍后重试')
+  if (!writeJSON(PASSWORDS_FILE, next, recoveryPath))
+    throw new Error('密码文件写入失败，请稍后重试')
   entries = next
   recoveryPath = undefined
 }
@@ -69,19 +79,19 @@ export function getAllPasswords(): PublicPasswordEntry[] {
   return entries.map(toPublicEntry)
 }
 
-export function getPassword(id: string): string | null {
+export async function getPassword(id: string): Promise<string | null> {
   load()
   const entry = entries.find((item) => item.id === id)
   if (!entry) return null
   return decryptPassword(entry.encryptedPassword)
 }
 
-export function addPassword(data: {
+export async function addPassword(data: {
   url: string
   username: string
   password: string
   title: string
-}): string {
+}): Promise<string> {
   load()
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const url = data.url.trim()
@@ -89,7 +99,7 @@ export function addPassword(data: {
     id,
     url,
     username: data.username.trim(),
-    encryptedPassword: encryptPassword(data.password),
+    encryptedPassword: await encryptPassword(data.password),
     title: data.title.trim() || getHostname(url),
     createdAt: Date.now(),
     updatedAt: Date.now()
@@ -98,10 +108,10 @@ export function addPassword(data: {
   return id
 }
 
-export function updatePassword(
+export async function updatePassword(
   id: string,
   data: Partial<{ url: string; username: string; password: string; title: string }>
-): boolean {
+): Promise<boolean> {
   load()
   const index = entries.findIndex((item) => item.id === id)
   if (index === -1) return false
@@ -111,11 +121,13 @@ export function updatePassword(
   if (typeof data.username === 'string') changed.username = data.username.trim()
   if (typeof data.title === 'string') changed.title = data.title.trim()
   if (typeof data.password === 'string' && data.password) {
-    changed.encryptedPassword = encryptPassword(data.password)
+    const before = entries[index]
+    changed.encryptedPassword = await encryptPassword(data.password)
+    if (entries[index] !== before) throw new Error('密码已变更，请刷新后重试')
   }
   changed.updatedAt = Date.now()
 
-  save(entries.map((entry, i) => i === index ? changed : entry))
+  save(entries.map((entry, i) => (i === index ? changed : entry)))
   return true
 }
 

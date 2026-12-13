@@ -1,3 +1,4 @@
+import { getRule, hostname, recordRule, enabledRules } from '../rules/store'
 import { getPreferences, updatePreferences } from '../settings'
 import { HibernatedTabState, HibernationPrefs } from './types'
 
@@ -9,6 +10,10 @@ interface TabAdapter {
         favicon: string
         view: Electron.WebContentsView
         isAudible: boolean
+        isIncognito?: boolean
+        isPinned?: boolean
+        materialized?: boolean
+        error?: unknown
       }
     | undefined
   getTabOrder(): string[]
@@ -92,10 +97,14 @@ async function inspectPage(contents: Electron.WebContents): Promise<number | nul
     if (!frames.length || frames.length > 64) return null
     const mainIndex = frames.indexOf(contents.mainFrame)
     const result = await Promise.race([
-      Promise.all(frames.map(frame => frame.executeJavaScript(inspectDocument))) as Promise<Array<{ edited: boolean; y: number }>>,
-      new Promise<null>(resolve => { timeout = setTimeout(() => resolve(null), 2000) })
+      Promise.all(frames.map((frame) => frame.executeJavaScript(inspectDocument))) as Promise<
+        Array<{ edited: boolean; y: number }>
+      >,
+      new Promise<null>((resolve) => {
+        timeout = setTimeout(() => resolve(null), 2000)
+      })
     ])
-    if (!result || result.some(frame => frame?.edited !== false)) return null
+    if (!result || result.some((frame) => frame?.edited !== false)) return null
     const y = result[mainIndex]?.y
     return Number.isFinite(y) ? y : null
   } catch {
@@ -110,20 +119,36 @@ export async function hibernateTab(tabId: string, allowActive = true): Promise<b
   if (!source || (!allowActive && source.getActiveTabId() === tabId)) return false
   if (hibernatedTabs.has(tabId)) return true
   const tab = source.getTab(tabId)
-  if (!tab) return false
-  if (!/^(https?:|file:)/i.test(tab.url) || tab.view.webContents.isDestroyed() ||
-    tab.view.webContents.isLoadingMainFrame()) return false
+  if (!tab || tab.materialized === false || tab.error) return false
+  if (
+    !/^(https?:|file:)/i.test(tab.url) ||
+    tab.view.webContents.isDestroyed() ||
+    tab.view.webContents.isLoadingMainFrame()
+  )
+    return false
   if (tab.isAudible) return false
   if (isWhitelisted(tab.url)) return false
 
   const url = tab.url
   const lastAccess = lastActive.get(tabId)
+  const frame = tab.view.webContents.mainFrame
   const scrollY = await inspectPage(tab.view.webContents)
   if (scrollY === null) return false
 
-  if (source !== adapter || source.getTab(tabId) !== tab || tab.url !== url || lastActive.get(tabId) !== lastAccess ||
+  if (hibernatedTabs.has(tabId)) return true
+  if (
+    source !== adapter ||
+    source.getTab(tabId) !== tab ||
+    tab.url !== url ||
+    lastActive.get(tabId) !== lastAccess ||
     (!allowActive && source.getActiveTabId() === tabId) ||
-    tab.view.webContents.isDestroyed() || tab.view.webContents.isLoadingMainFrame()) return false
+    tab.view.webContents.isDestroyed() ||
+    tab.view.webContents.mainFrame !== frame ||
+    tab.isAudible ||
+    tab.view.webContents.isCurrentlyAudible() ||
+    tab.view.webContents.isLoadingMainFrame()
+  )
+    return false
   if (hibernatedTabs.has(tabId)) return true
   const snapshot: HibernatedTabState = {
     tabId,
@@ -143,6 +168,10 @@ export async function hibernateTab(tabId: string, allowActive = true): Promise<b
   }
 }
 
+export function parkTab(snapshot: HibernatedTabState): void {
+  hibernatedTabs.set(snapshot.tabId, snapshot)
+}
+
 export function wakeTab(tabId: string): boolean {
   if (!adapter) return false
   const state = hibernatedTabs.get(tabId)
@@ -159,25 +188,31 @@ export async function hibernateOthers(): Promise<number> {
   const order = adapter.getTabOrder()
   let count = 0
   for (const id of order) {
-    if (id === active) continue
+    if (id === active || hibernatedTabs.has(id)) continue
     const ok = await hibernateTab(id, false)
     if (ok) count++
   }
   return count
 }
 
-async function checkHibernation(): Promise<void> {
+export async function checkHibernation(): Promise<void> {
   const prefs = getHibernationPrefs()
-  if (!adapter || !prefs.enabled) return
+  if (!adapter || (!prefs.enabled && !enabledRules('idle').length)) return
   const now = Date.now()
-  const threshold = prefs.timeoutMinutes * 60 * 1000
   const active = adapter.getActiveTabId()
   for (const id of adapter.getTabOrder()) {
     if (id === active) continue
     if (hibernatedTabs.has(id)) continue
+    const tab = adapter?.getTab(id)
+    if (!tab || tab.isPinned || tab.isIncognito) continue
+    const host = hostname(tab.url)
+    const rule = host ? getRule('idle', host) : undefined
+    if (!rule && !prefs.enabled) continue
     const last = lastActive.get(id) ?? now
+    const threshold = (rule ? Number(rule.value) : prefs.timeoutMinutes) * 60_000
     if (now - last >= threshold) {
-      await hibernateTab(id, false).catch(() => {})
+      const ok = await hibernateTab(id, false).catch(() => false)
+      if (rule && ok) recordRule(rule)
     }
   }
 }

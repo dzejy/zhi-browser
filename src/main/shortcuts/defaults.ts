@@ -14,6 +14,7 @@ export const DEFAULT_SHORTCUTS: ShortcutItem[] = [
   // 标签页
   entry('tab:new', '新建标签页', '标签页', 'Ctrl+T'),
   entry('tab:close', '关闭标签页', '标签页', 'Ctrl+W'),
+  entry('tab:search', '搜索标签页', '标签页', 'Ctrl+Shift+A'),
   entry('tab:restore', '恢复关闭的标签页', '标签页', 'Ctrl+Shift+T'),
   entry('tab:next', '切换到下一标签页', '标签页', 'Ctrl+Tab'),
   entry('tab:prev', '切换到上一标签页', '标签页', 'Ctrl+Shift+Tab'),

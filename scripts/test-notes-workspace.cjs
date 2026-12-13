@@ -17,12 +17,12 @@ Module._load = function (id, ...args) {
   if (id === 'electron') return {
     app: { getPath: key => key === 'downloads' ? path.join(dir, 'downloads') : dir },
     safeStorage: {
-      isEncryptionAvailable: () => encryptionAvailable,
+      isAsyncEncryptionAvailable: async () => encryptionAvailable,
       getSelectedStorageBackend: () => 'test-keyring',
-      encryptString: value => Buffer.from('fixture:' + value),
-      decryptString: bytes => {
+      encryptStringAsync: async value => Buffer.from('fixture:' + value),
+      decryptStringAsync: async bytes => {
         if (!bytes.toString().startsWith('fixture:')) throw new Error('fixture key unavailable')
-        return bytes.toString().slice(8)
+        return {result:bytes.toString().slice(8)}
       }
     }
   }
@@ -45,12 +45,12 @@ function restart() {
 function load(moduleName) {
   return require(path.join(source, 'main', moduleName))
 }
-function test(name, fn) {
+async function test(name, fn) {
   encryptionAvailable = true
   dir = fs.mkdtempSync(path.join(temp, 'profile-'))
   restart()
   try {
-    fn()
+    await fn()
     results.push({ name, ok: true })
   } catch (error) {
     results.push({ name, ok: false, error: String(error) })
@@ -62,12 +62,12 @@ function write(file, value) {
 function read(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'))
 }
-function withBlockedTarget(file, action) {
+async function withBlockedTarget(file, action) {
   const original = file + '.fixture'
   fs.renameSync(file, original)
   fs.mkdirSync(file)
   try {
-    action()
+    await action()
   } finally {
     fs.rmdirSync(file)
     fs.renameSync(original, file)
@@ -85,27 +85,31 @@ function workspace(id) {
     pinnedTabIds: []
   }
 }
+async function run() {
 try {
-  test('AI key migrates from legacy preferences and survives locked-keyring nonsecret edits', () => {
+  await test('AI key migrates from legacy preferences and survives locked-keyring nonsecret edits', async () => {
     const s=load('settings')
-    s.getPreferences()
+    await s.initializeSettings()
     const file=path.join(dir,'browser-data','preferences.json')
     const raw=read(file)
     raw.ai.apiKey='fictional-api-key';raw.ai.baseUrl='https://one.test/v1'
     write(file,raw);restart()
     const migrated=load('settings')
+    await migrated.initializeSettings()
     assert.equal(migrated.getPreferences().ai.apiKey,raw.ai.apiKey)
     assert.equal(read(file).ai.apiKey,'')
     const protectedKey=read(file)._encryptedAiKey
     assert.ok(protectedKey)
     encryptionAvailable=false;restart()
     const locked=load('settings')
+    await locked.initializeSettings()
     assert.equal(locked.getPreferences().ai.apiKey,'')
     locked.updatePreferences({showBookmarkBar:false})
     assert.equal(read(file)._encryptedAiKey,protectedKey)
-    assert.throws(()=>locked.updatePreferences({ai:{apiKey:'another-fictional-key'}}))
+    await assert.rejects(()=>locked.updateSettings({ai:{apiKey:'another-fictional-key'}}))
     encryptionAvailable=true;restart()
     const recovered=load('settings')
+    await recovered.initializeSettings()
     assert.equal(recovered.getPreferences().ai.apiKey,raw.ai.apiKey)
     assert.throws(()=>recovered.updatePreferences({ai:{baseUrl:'h'}}))
     assert.equal(read(file)._encryptedAiKey,protectedKey)
@@ -115,7 +119,7 @@ try {
     assert.equal(recovered.getPreferences().ai.apiKey,'')
     assert.ok(!read(file)._encryptedAiKey)
   })
-  test('a temporary obstruction creating the data directory can recover without a restart', () => {
+  await test('a temporary obstruction creating the data directory can recover without a restart', async () => {
     const directory = path.join(dir, 'browser-data')
     fs.writeFileSync(directory, 'fixture blocking directory creation')
     const storage = load('storage')
@@ -124,13 +128,13 @@ try {
     assert.equal(storage.writeJSON('test.json', { value: 2 }), true)
     assert.equal(read(path.join(directory, 'test.json')).value, 2)
   })
-  test('failed note save does not affect cache or file; retry survives restart', () => {
+  await test('failed note save does not affect cache or file; retry survives restart', async () => {
     const file = path.join(dir, 'quick-notes.json')
     const notes = load('quick-note/storage')
     const initial = { id: 'n1', title: 'A', content: 'initial', updatedAt: 1 }
     write(file, [initial])
     assert.equal(notes.getAllNotes()[0].content, 'initial')
-    withBlockedTarget(file, () => {
+    await withBlockedTarget(file, async () => {
       assert.throws(() => notes.upsertNote({ ...initial, content: 'changed' }))
       assert.equal(notes.getAllNotes()[0].content, 'initial')
     })
@@ -139,7 +143,7 @@ try {
     restart()
     assert.equal(load('quick-note/storage').getAllNotes()[0].content, 'changed')
   })
-  test('notes salvage valid rows from a mixed document without rewriting during read', () => {
+  await test('notes salvage valid rows from a mixed document without rewriting during read', async () => {
     const file = path.join(dir, 'quick-notes.json')
     write(file, [null, { id: 'keep', title: 'Keep', content: 'contents', updatedAt: 5 }, 7])
     const bytes = fs.readFileSync(file, 'utf8')
@@ -155,7 +159,7 @@ try {
     assert.ok(backup)
     assert.equal(fs.readFileSync(path.join(dir, backup), 'utf8'), bytes)
   })
-  test('deleting the last persisted note does not resurrect it after restart', () => {
+  await test('deleting the last persisted note does not resurrect it after restart', async () => {
     const file = path.join(dir, 'quick-notes.json')
     write(file, [{ id: 'remove', title: 'A', content: 'remove me', updatedAt: 3 }])
     assert.equal(load('quick-note/storage').deleteNote('remove'), true)
@@ -167,12 +171,12 @@ try {
       false
     )
   })
-  test('workspace disk error preserves old active workspace and tab membership', () => {
+  await test('workspace disk error preserves old active workspace and tab membership', async () => {
     const file = path.join(dir, 'workspaces.json')
     const store = load('workspace/store')
     store.loadWorkspaceState()
     store.addWorkspace(workspace('test'))
-    withBlockedTarget(file, () => {
+    await withBlockedTarget(file, async () => {
       assert.throws(() => store.switchWorkspace('test'))
       assert.equal(store.getState().activeWorkspaceId, 'default')
       assert.throws(() => store.addTabToWorkspace('test', 'tab1'))
@@ -185,7 +189,7 @@ try {
     assert.equal(state.activeWorkspaceId, 'test')
     assert.deepEqual(state.workspaces.find((w) => w.id === 'test').tabIds, ['tab1'])
   })
-  test('damaged workspace document retains valid entries, recovers default and layout', () => {
+  await test('damaged workspace document retains valid entries, recovers default and layout', async () => {
     const file = path.join(dir, 'workspaces.json')
     write(file, {
       workspaces: [
@@ -206,7 +210,7 @@ try {
     store.switchWorkspace('keep')
     assert.ok(fs.readdirSync(dir).some((name) => name.startsWith('workspaces.json.recovery-')))
   })
-  test('unreadable preference JSON is not overwritten by normal startup', () => {
+  await test('unreadable preference JSON is not overwritten by normal startup', async () => {
     const file = path.join(dir, 'browser-data', 'preferences.json')
     fs.mkdirSync(path.dirname(file))
     fs.writeFileSync(file, '{"partial')
@@ -222,16 +226,16 @@ try {
     restart()
     assert.equal(load('settings').getPreferences().showBookmarkBar, !initial.showBookmarkBar)
   })
-  test('preference edits, imports and resets report failed persistence and retain old state', () => {
+  await test('preference edits, imports and resets report failed persistence and retain old state', async () => {
     const file = path.join(dir, 'browser-data', 'preferences.json')
     fs.mkdirSync(path.dirname(file))
     write(file, { _schemaVersion: 1, showBookmarkBar: false })
     const settings = load('settings')
     const prefs = settings.getPreferences()
-    withBlockedTarget(file, () => {
+    await withBlockedTarget(file, async () => {
       assert.throws(() => settings.updatePreferences({ showBookmarkBar: true }))
       assert.equal(settings.getPreferences().showBookmarkBar, false)
-      const result = settings.importPreferences(JSON.stringify({ ...prefs, showBookmarkBar: true }))
+      const result = await settings.importPreferences(JSON.stringify({ ...prefs, showBookmarkBar: true }))
       assert.equal(result.success, false)
       assert.throws(() => settings.resetPreferences())
       assert.equal(settings.getPreferences().showBookmarkBar, false)
@@ -241,9 +245,10 @@ try {
     restart()
     assert.equal(load('settings').getPreferences().showBookmarkBar, true)
   })
-  test('portable exports omit AI and proxy credentials; imports retain only matching local credentials', () => {
+  await test('portable exports omit AI and proxy credentials; imports retain only matching local credentials', async () => {
     const settings = load('settings')
-    const local = settings.updatePreferences({
+    await settings.initializeSettings()
+    const visible = await settings.updateSettings({
       ai: { baseUrl: 'https://ai.fixture.test/v1', apiKey: 'TEST-LOCAL-AI', model: 'demo' },
       proxy: {
         apiPort: 19090,
@@ -264,6 +269,12 @@ try {
         ]
       }
     })
+    assert.equal(visible.ai.apiKey,'')
+    assert.equal(visible.proxy.secret,'')
+    assert.equal(visible.proxy.subscriptionUrl,'')
+    const local=settings.getPreferences()
+    const disk=fs.readFileSync(path.join(dir,'browser-data','preferences.json'),'utf8')
+    assert.ok(!/TEST-LOCAL|TEST-SUBSCRIPTION/.test(disk))
     const exported = settings.exportPreferences().data
     for (const secret of [
       'TEST-LOCAL-AI',
@@ -273,7 +284,7 @@ try {
     ]) {
       assert.equal(exported.includes(secret), false, 'portable export contains private test data')
     }
-    assert.equal(settings.importPreferences(exported).success, true)
+    assert.equal((await settings.importPreferences(exported)).success, true)
     assert.equal(settings.getPreferences().ai.apiKey, local.ai.apiKey)
     assert.equal(settings.getPreferences().proxy.secret, local.proxy.secret)
     assert.equal(settings.getPreferences().proxy.subscriptionUrl, local.proxy.subscriptionUrl)
@@ -281,11 +292,11 @@ try {
     const changed = JSON.parse(exported)
     changed.ai.baseUrl = 'https://other.fixture.test/'
     changed.proxy.apiPort = 19123
-    assert.equal(settings.importPreferences(JSON.stringify(changed)).success, true)
+    assert.equal((await settings.importPreferences(JSON.stringify(changed))).success, true)
     assert.equal(settings.getPreferences().ai.apiKey, '')
     assert.equal(settings.getPreferences().proxy.secret, '')
     assert.equal(settings.getPreferences().proxy.subscriptionUrl, '')
-    assert.equal(settings.importPreferences(JSON.stringify(local)).success, true)
+    assert.equal((await settings.importPreferences(JSON.stringify(local))).success, true)
     assert.equal(settings.getPreferences().ai.apiKey, local.ai.apiKey)
   })
 } finally {
@@ -314,3 +325,6 @@ try {
   console.log(JSON.stringify(report, null, 2))
   if (report.failed) process.exitCode = 1
 }
+
+}
+run().catch(error=>{console.error(error);process.exitCode=1})

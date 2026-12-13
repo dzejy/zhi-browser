@@ -86,26 +86,18 @@ export function registerDownloaderHandlers(): void {
 // 获取 preferences 的函数（由外部传入）
 let getPrefs: () => Preferences
 let mainWindowGetter: () => BaseWindow | null
-let getWebContents: () => Electron.WebContents | null
 
 export function registerBuiltinDownloaderHandlers(
   getPreferences: typeof getPrefs,
   getMainWindow: typeof mainWindowGetter,
-  getWebContentsFn: typeof getWebContents
+  onListChanged: () => void,
+  onProgress: Parameters<typeof setProgressCallback>[0],
+  onStartResult: (started: boolean) => void
 ): void {
   getPrefs = getPreferences
   mainWindowGetter = getMainWindow
-  getWebContents = getWebContentsFn
-
-  initDownloadManager()
-
-  // 设置进度回调 → 发送到渲染进程
-  setProgressCallback((progress) => {
-    const wc = getWebContents()
-    if (wc && !wc.isDestroyed()) {
-      wc.send('download:progress', progress)
-    }
-  })
+  initDownloadManager(() => getPrefs().advanced.saveDownloadsHistory)
+  setProgressCallback(onProgress)
 
   // 拦截浏览器默认下载
   session.defaultSession.on('will-download', (event, item, webContents) => {
@@ -133,8 +125,8 @@ export function registerBuiltinDownloaderHandlers(
         referer
       },
       mainWindowGetter()
-    ).catch((err) => {
-      console.error('内置下载器错误:', err)
+    ).then(() => onStartResult(true)).catch((err) => {
+      if (!(err instanceof Error && err.message === '用户取消下载')) onStartResult(false)
     })
   })
 
@@ -161,7 +153,9 @@ export function registerBuiltinDownloaderHandlers(
   })
 
   registerUIHandler('builtin-download:remove', async (id: string) => {
-    return { success: await removeTask(id) }
+    const success = await removeTask(id)
+    if (success) onListChanged()
+    return { success }
   })
 
   registerUIHandler('builtin-download:getList', () => {
@@ -174,11 +168,12 @@ export function registerBuiltinDownloaderHandlers(
 
   registerUIHandler('builtin-download:clearCompleted', () => {
     clearCompleted()
+    onListChanged()
     return { success: true }
   })
 
-  registerUIHandler('builtin-download:openFile', (id: string) => {
-    return { success: openFile(id) }
+  registerUIHandler('builtin-download:openFile', async (id: string) => {
+    return { success: await openFile(id) }
   })
 
   registerUIHandler('builtin-download:openFolder', (id: string) => {

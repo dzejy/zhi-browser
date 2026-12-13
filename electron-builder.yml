@@ -38,6 +38,7 @@ directories:
 files:
   - out/**
   - resources/**
+  - "!resources/mihomo.exe"
   - package.json
 
 asarUnpack:

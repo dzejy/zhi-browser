@@ -3,7 +3,17 @@ import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 
 export default defineConfig({
-  main: {},
+  main: {
+    build: {
+      rollupOptions: {
+        output: { chunkFileNames: '[name]-[hash].js' },
+        input: {
+          index: resolve('src/main/index.ts'),
+          'history-worker': resolve('src/main/history/worker.ts')
+        }
+      }
+    }
+  },
   preload: {},
   renderer: {
     resolve: {

@@ -1,241 +1,93 @@
-/* Generated from codex/ui-v3-polish:src/renderer/src/screenshot/styles.css. Keep scoped to the in-app 雅 mode. */
+/* The common stylesheet defines layout and interaction. These overrides are unique to 雅. */
 @scope (:root[data-ui-variant='elegant']) {
-.shot-root {
-  position: fixed;
-  inset: 0;
-  user-select: none;
-  cursor: crosshair;
-  background: transparent;
-  overflow: hidden;
-  -webkit-app-region: no-drag;
-}
+  .shot-mask {
+    background: rgba(0, 0, 0, 0.32);
+  }
 
-.shot-bg {
-  position: absolute;
-  inset: 0;
-  background-position: center;
-  background-size: cover;
-  background-repeat: no-repeat;
-}
+  .shot-selection {
+    border-color: #8ab4f8;
+    box-shadow:
+      0 0 0 9999px rgba(0, 0, 0, 0.32),
+      0 0 0 1px rgba(255, 255, 255, 0.18);
+  }
 
-.shot-mask {
-  position: absolute;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
-  pointer-events: none;
-}
+  .shot-toolbar {
+    gap: 5px;
+    padding: 6px;
+    border-radius: 9px;
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.035);
+  }
 
-.shot-selection {
-  position: absolute;
-  border: 1px solid #6366f1;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
-  pointer-events: none;
-}
+  .shot-tool-btn {
+    width: 30px;
+    height: 30px;
+  }
 
-.shot-canvas {
-  position: absolute;
-  pointer-events: none;
-}
+  .shot-action-btn {
+    height: 30px;
+    border-radius: 7px;
+  }
 
-.shot-toolbar {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  background: rgba(20, 20, 26, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-  z-index: 99999;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-}
+  .shot-text-input {
+    border-color: #8ab4f8;
+    border-radius: 6px;
+  }
 
-.shot-tool-btn {
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: #ccc;
-  cursor: pointer;
-  font-size: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  -webkit-app-region: no-drag;
-}
+  .shot-selection {
+    border-color: var(--accent, #6c9bd2);
+  }
 
-.shot-tool-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #fff;
-}
+  .shot-toolbar {
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: var(--radius-3, 10px);
+    background: rgba(18, 20, 24, 0.94);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
+  }
 
-.shot-tool-btn.active {
-  background: rgba(99, 102, 241, 0.25);
-  color: #fff;
-}
+  .shot-tool-btn {
+    width: var(--ctrl-sm, 28px);
+    height: var(--ctrl-sm, 28px);
+    border-radius: var(--radius-2, 6px);
+    color: rgba(232, 234, 239, 0.84);
+    transition:
+      background 120ms ease,
+      color 120ms ease;
+  }
 
-.shot-action-btn {
-  height: 28px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 6px;
-  background: rgba(99, 102, 241, 0.85);
-  color: #fff;
-  cursor: pointer;
-  font-size: 12px;
-  -webkit-app-region: no-drag;
-}
+  .shot-tool-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
 
-.shot-action-btn.cancel {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ccc;
-}
+  .shot-tool-btn.active {
+    background: var(--accent-soft, rgba(108, 155, 210, 0.22));
+    color: #fff;
+  }
 
-.shot-action-btn:hover {
-  filter: brightness(1.1);
-}
+  .shot-action-btn {
+    height: var(--ctrl-sm, 28px);
+    border-radius: var(--radius-2, 6px);
+    background: var(--accent, #6c9bd2);
+    color: #fff;
+    transition:
+      background 120ms ease,
+      color 120ms ease;
+  }
 
-.shot-color-row {
-  display: flex;
-  gap: 4px;
-  padding: 0 4px;
-}
+  .shot-action-btn:hover {
+    background: var(--accent-hover, #7eaadb);
+    filter: none;
+  }
 
-.shot-color {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 2px solid transparent;
-  cursor: pointer;
-  -webkit-app-region: no-drag;
-}
+  .shot-action-btn.cancel {
+    background: rgba(255, 255, 255, 0.1);
+    color: rgba(232, 234, 239, 0.84);
+  }
 
-.shot-color.active {
-  border-color: #fff;
-}
-
-.shot-text-input {
-  position: absolute;
-  background: rgba(0, 0, 0, 0.5);
-  border: 1px dashed #6366f1;
-  color: #fff;
-  padding: 4px 6px;
-  outline: none;
-  font-size: 18px;
-  z-index: 100000;
-  -webkit-app-region: no-drag;
-}
-
-.pin-image-root {
-  position: fixed;
-  inset: 0;
-  background: transparent;
-  cursor: move;
-  -webkit-app-region: drag;
-}
-
-.pin-image-root img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  pointer-events: none;
-  -webkit-app-region: drag;
-}
-
-/* ===== Small Polish Pass ===== */
-.shot-mask {
-  background: rgba(0, 0, 0, 0.32);
-}
-
-.shot-selection {
-  border-color: #8ab4f8;
-  box-shadow:
-    0 0 0 9999px rgba(0, 0, 0, 0.32),
-    0 0 0 1px rgba(255, 255, 255, 0.18);
-}
-
-.shot-toolbar {
-  gap: 5px;
-  padding: 6px;
-  border-radius: 9px;
-  box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.42),
-    inset 0 1px 0 rgba(255, 255, 255, 0.035);
-}
-
-.shot-tool-btn {
-  width: 30px;
-  height: 30px;
-}
-
-.shot-action-btn {
-  height: 30px;
-  border-radius: 7px;
-}
-
-.shot-text-input {
-  border-color: #8ab4f8;
-  border-radius: 6px;
-}
-
-/* ===== Third UI Pass: Pragmatic Quiet Screenshot Tools ===== */
-.shot-selection {
-  border-color: var(--accent, #6c9bd2);
-}
-
-.shot-toolbar {
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: var(--radius-3, 10px);
-  background: rgba(18, 20, 24, 0.94);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.48);
-}
-
-.shot-tool-btn {
-  width: var(--ctrl-sm, 28px);
-  height: var(--ctrl-sm, 28px);
-  border-radius: var(--radius-2, 6px);
-  color: rgba(232, 234, 239, 0.84);
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.shot-tool-btn:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #fff;
-}
-
-.shot-tool-btn.active {
-  background: var(--accent-soft, rgba(108, 155, 210, 0.22));
-  color: #fff;
-}
-
-.shot-action-btn {
-  height: var(--ctrl-sm, 28px);
-  border-radius: var(--radius-2, 6px);
-  background: var(--accent, #6c9bd2);
-  color: #fff;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.shot-action-btn:hover {
-  background: var(--accent-hover, #7eaadb);
-  filter: none;
-}
-
-.shot-action-btn.cancel {
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(232, 234, 239, 0.84);
-}
-
-.shot-text-input {
-  border-color: var(--accent, #6c9bd2);
-  border-radius: var(--radius-2, 6px);
-}
-
+  .shot-text-input {
+    border-color: var(--accent, #6c9bd2);
+    border-radius: var(--radius-2, 6px);
+  }
 }

@@ -12,6 +12,7 @@ import type {
 } from './preferences'
 
 export interface TabState {
+  workspaceId?: string
   id: string
   webContentsId: number
   url: string
@@ -28,6 +29,7 @@ export interface TabState {
   isMuted: boolean
   isIncognito: boolean
   isHibernated?: boolean
+  lifecycle?: 'deferred' | 'sleeping' | 'waking' | 'loading' | 'active' | 'background' | 'failed'
 }
 
 export interface LoadError {
@@ -45,6 +47,7 @@ export interface RecentlyClosedTab {
 }
 
 export interface BrowserState {
+  revision?: number
   tabs: TabState[]
   activeTabId: string
   findState: FindState | null
@@ -84,11 +87,16 @@ export interface DownloadItem {
   totalBytes: number
   receivedBytes: number
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted'
+  phase?: 'pending' | 'downloading' | 'paused' | 'merging' | 'interrupted'
+  speed?: number
+  error?: string
   savePath: string
   startedAt: number
 }
 
 export interface BrowserSettings extends Preferences {
+  publicProfile: boolean
+  credentials: { ai: boolean; proxy: boolean; subscription: boolean; locked: boolean }
   searchEngine: SearchEngineId
   homepage: string
   newTabBehavior: 'homepage' | 'blank'
@@ -156,7 +164,16 @@ export interface ToastMessage {
 }
 
 export interface PersistedSession {
-  tabs: { id?: string; url: string; title: string; isPinned: boolean }[]
+  version?: number
+  activeWorkspaceId?: string
+  tabs: {
+    workspaceId?: string
+    scrollY?: number
+    id?: string
+    url: string
+    title: string
+    isPinned: boolean
+  }[]
   activeIndex: number
 }
 
@@ -178,4 +195,5 @@ export interface BrowserLayout {
   uiViewHeight: number
   pageTop: number
   uiViewWidth?: number | null
+  sidebarCollapsed?: boolean
 }
