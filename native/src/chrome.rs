@@ -1,3 +1,4 @@
+mod light;
 use crate::{
     geometry::{Grid, Rect, rect},
     model::*,
@@ -27,6 +28,7 @@ pub struct Chrome {
     pub web_full: bool,
     pub top: bool,
     pub t0: Option<Instant>,
+    pub flowing: bool,
     pub full: bool,
 }
 impl Chrome {
@@ -64,6 +66,7 @@ impl Chrome {
             self.active = t.id;
             self.changed = Some(Instant::now())
         }
+        self.flowing = false;
         if !g.title.visible() {
             self.space_box = Rect::default();
             self.tab_box = Rect::default();
@@ -454,35 +457,23 @@ impl Chrome {
             };
             let active = w.active == t.id;
             let hot = l.hot(&Intent::Choose(t.id));
-            let sw = solid(w.color);
             if active {
                 if p.lumen {
                     let c1 = if p.dark {
-                        mix(p.base, WHITE, 0.075)
+                        mix(p.base, WHITE, 0.065)
                     } else {
                         WHITE
                     };
                     l.art
-                        .sheen(face, 8., c1, mix(p.base, p.focus, 0.036), 175., 0xffffff0c);
-                    let track = face.last(2.).inset(3., 0.);
-                    l.art.sheen(track, 0.8, 0xf23852ff, 0xffda2bff, 90., CLEAR);
-                    let k = self
-                        .switch
-                        .map_or(1., |t| (t.elapsed().as_secs_f32() * 1.85).min(1.));
-                    if k < 1. && !p.reduced {
-                        l.art
-                            .box_(track.left(track.w * (1. - k)), 1., mix(sw, WHITE, 0.40))
-                    }
-                    if !p.reduced && (t.act.loading || self.animating()) {
-                        let start = self.t0.unwrap().elapsed().as_secs_f32() * 1.24;
-                        l.art.box_(
-                            track
-                                .skip((track.w - 29.).max(0.) * start.fract())
-                                .left(28.),
-                            1.,
-                            0xfff9d9fe,
-                        )
-                    }
+                        .sheen(face, 8., c1, mix(p.base, p.focus, 0.078), 175., 0xffffff0c);
+                    let now = Instant::now();
+                    let age = self
+                        .changed
+                        .map_or(1., |then| now.duration_since(then).as_secs_f32());
+                    let elapsed = now
+                        .duration_since(*self.t0.get_or_insert(now))
+                        .as_secs_f64();
+                    self.flowing = light::active(&mut l.art, face, p, elapsed, age, t.act.loading);
                 } else {
                     l.art.edge(face.inset(0., 2.), 6., p.raised, p.line, 1.);
                     l.art.box_(face.left(3.).inset(0., 6.), 1.5, p.focus)
@@ -659,11 +650,8 @@ impl Chrome {
         let rad = if p.lumen { 8. } else { 5. };
         if active && p.lumen {
             l.art.shade(face, rad, opacity(p.focus, 32), 14., 1.);
-            let (a, b) = if p.dark {
-                (0x445471ff, 0x4b3d57ff)
-            } else {
-                (0xd2e0ffff, 0xf1d7f8ff)
-            };
+            let a = mix(p.raised, p.focus, if p.dark { 0.26 } else { 0.12 });
+            let b = mix(p.panel, p.selected, if p.dark { 0.69 } else { 0.16 });
             l.art.sheen(
                 face,
                 rad,
@@ -823,8 +811,8 @@ impl Chrome {
         } else {
             l.art.edge(address, rad, fill, line, 1.)
         }
-        let mut start = 13.;
-        if !t.internal() && address.w >= 235. {
+        let has_identity = !t.internal() && address.w >= 235.;
+        if has_identity {
             let info = address.left(36.);
             let color = if t.act.controlled {
                 p.warn
@@ -844,10 +832,18 @@ impl Chrome {
                     "站点、身份与线路",
                 )
             }
-            start = 36.;
         }
-        l.field(
-            address.skip(start).trim(9.).inset(0., 3.),
+        let input = if has_identity {
+            address.skip(36.)
+        } else {
+            address
+        };
+        l.padded_field(
+            input,
+            input
+                .skip(if has_identity { 0. } else { 13. })
+                .trim(9.)
+                .inset(0., 3.),
             Field::Address,
             15.,
             p.text,
@@ -907,7 +903,8 @@ impl Chrome {
                 .left(choose.skip(34.).trim(19.), name, 13., 600., p.text);
             l.art.icon(choose.tail(21.), "▾", 13., p.muted);
             l.hit(choose, id, "选择独立搜索引擎");
-            l.field(
+            l.padded_field(
+                a.skip(choose.w),
                 a.skip(choose.w + 10.).trim(6.).inset(0., 3.),
                 Field::Search,
                 14.5,
@@ -919,8 +916,15 @@ impl Chrome {
         let band = g.bookmarks;
         let home = t.internal();
         let color = if home { WHITE } else { p.muted };
-        l.art
-            .box_(band, 0., if home { 0x12283eaf } else { p.panel });
+        l.art.box_(
+            band,
+            0.,
+            if home {
+                opacity(if p.dark { p.base } else { 0x242328ff }, 202)
+            } else {
+                p.panel
+            },
+        );
         l.art.box_(band.top(0.7), 0., opacity(p.line, 120));
         let empty = Vec::new();
         let rows = c.bookmarks.get(&t.scope()).unwrap_or(&empty);

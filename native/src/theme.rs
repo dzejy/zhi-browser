@@ -114,7 +114,7 @@ pub fn hint(index: u8) -> &'static str {
     match index {
         0 => "布局名称",
         1 => "底色，例如 #122137",
-        2 => "强调色，例如 #84CEFF",
+        2 => "强调色，例如 #DC2626",
         3 => "本机 PNG、JPG 或 WebP 文档",
         4 => "本机 .zhilayout 文件",
         5 => "筛选工具名称",

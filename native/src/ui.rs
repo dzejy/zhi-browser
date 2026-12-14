@@ -22,6 +22,7 @@ pub enum Field {
     Search,
     Home,
     Lookup,
+    Flash,
     Lens,
     Name,
     Line,
@@ -96,6 +97,7 @@ impl Field {
             KeyQuery => "查找命令或按键",
             Lens => "查阅网址或搜索",
             Lookup => "输入网址、搜索词或快捷词",
+            Flash => "输入要查的内容",
             Address => "输入网址或搜索内容",
             Search => "独立搜索",
             Home => "搜索你想要的内容…",
@@ -561,11 +563,14 @@ impl Plane {
         self.targeted(&self.pressed, i)
     }
     pub fn field(&mut self, r: Rect, id: Field, pt: f32, color: Ink) {
+        self.padded_field(r, r, id, pt, color)
+    }
+    pub fn padded_field(&mut self, hit: Rect, r: Rect, id: Field, pt: f32, color: Ink) {
         if r.w < 8. || r.h < 8. {
             return;
         }
         self.inputs.push(EditSlot { id, r, pt, color });
-        self.hit(r, Intent::Focus(id), id.hint())
+        self.hit(hit, Intent::Focus(id), id.hint())
     }
     pub fn key(&mut self, p: Palette, r: Rect, action: Intent, label: &str, sel: bool) {
         let hot = self.hot(&action);
@@ -713,7 +718,14 @@ pub fn current_hit(hits: &[Hit], point: (f32, f32), popup: Option<&Layer>) -> Op
     if let Some(layer) = popup
         && h.depth < 2
         && !layer.internal
-        && (layer.what.modal() || !h.action.primary())
+        && (layer.what.modal()
+            || !h.action.primary()
+                && !(h.depth == 0
+                    && !layer.bounds.contains(x, y)
+                    && matches!(
+                        h.action,
+                        Intent::Focus(Field::Address | Field::Search | Field::Home)
+                    )))
     {
         return None;
     }
@@ -763,6 +775,40 @@ mod tests {
         hover.zone = Zone::Toolbar;
         assert!(hover.hot(&action));
     }
+    #[test]
+    fn padded_fields_accept_one_click_without_clicking_through_popups() {
+        let target = Target {
+            workspace: 1,
+            environment: 2,
+            tab: 3,
+            document: 4,
+        };
+        let area = rect(200., 50., 330., 46.);
+        let mut layer = Layer::new(
+            Sheet::Tool(Tool::Quick),
+            Intent::Tool(Tool::Quick),
+            rect(110., 50., 44., 46.),
+            target,
+            None,
+        );
+        for id in [Field::Address, Field::Search, Field::Home] {
+            let mut p = Plane::default();
+            p.padded_field(area, area.inset(12., 4.), id, 15., 0xffffffff);
+            let edge = (202., 51.);
+            layer.bounds = rect(110., 98., 375., 200.);
+            layer.what = Sheet::Tool(Tool::Quick);
+            assert_eq!(
+                current_hit(&p.hits, edge, Some(&layer)).unwrap().action,
+                Intent::Focus(id)
+            );
+            layer.what = Sheet::Confirm(Confirm::Exit);
+            assert!(current_hit(&p.hits, edge, Some(&layer)).is_none());
+            layer.what = Sheet::Tool(Tool::Quick);
+            layer.bounds = area;
+            assert!(current_hit(&p.hits, edge, Some(&layer)).is_none());
+        }
+    }
+
     #[test]
     fn upper_engine_and_home_capsule_are_independent() {
         let mut p = Plane::default();

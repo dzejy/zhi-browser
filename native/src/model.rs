@@ -1133,6 +1133,7 @@ impl Browser {
     }
     pub fn parse(s: &str) -> Fallible<Self> {
         let mut b: Self = serde_json::from_str(s).map_err(|_| "会话资料格式异常，已保护原件")?;
+        b.prefs.upgrade_palette();
         let envs = b.environments.iter().map(|v| v.id).collect::<HashSet<_>>();
         let spaces = b.workspaces.iter().map(|v| v.id).collect::<HashSet<_>>();
         let tabs = b.tabs.iter().map(|v| v.id).collect::<HashSet<_>>();

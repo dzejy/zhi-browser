@@ -103,6 +103,7 @@ pub fn field_id(f: Field) -> String {
         Endpoint => "endpoint",
         Model => "model",
         Lookup => "search-lookup",
+        Flash => "search-flash",
         Tag => "tag",
         Subscription => "subscription",
     };

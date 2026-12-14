@@ -1,8 +1,8 @@
 # 智浏览器 5.0 官网
 
-[线上页面](https://browser.zzhi.tech/) · [预览版说明](../RELEASE-5.0.0-beta.4.md) · [4.0 官网存档](https://browser.zzhi.tech/4.0.html)
+[线上页面](https://browser.zzhi.tech/) · [预览版说明](../RELEASE-5.0.0-beta.5.md) · [4.0 官网存档](https://browser.zzhi.tech/4.0.html)
 
-本目录的 index.html 与 v5 目录组成静态站点，根目录的 index.html 引用同一份资源。安装包、校验清单、公钥和签名指向固定版本的 GitHub Release。炫与雅使用两张实际截图，下面的交互示意展示工作区、四页对照和摘录。历史导航页的设计说明保留如下。
+官网沿用原版双侧栏、导航、26 项工具预览、粒子和互动脚本。页面使用 icon.png、classic-home.mp4、classic-home.webp，以及 v5/home-beta5.webp 中的原生窗口实拍。根目录 index.html 通过 zhi-web 引用同一份资源。下载区链接到同一版本的安装包、校验清单、公钥和分离签名。
 
 ## 历史版本 · Zhi 导航 ❄️
 

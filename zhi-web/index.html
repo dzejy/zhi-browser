@@ -1,124 +1,3225 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>智浏览器 5.0 Beta 4 · Zhi Browser for Windows</title>
-<meta name="description" content="智浏览器 5.0 公开预览。探索雪山首页、炫与雅双风格、独立工作区、四页对照与本地研究。下载 Windows x64 统一安装包，查看签名与兼容范围。">
-<meta name="theme-color" content="#102339">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zhi Browser · 智浏览器 | Windows 浏览器</title>
+<meta name="description" content="从雪山首页出发，用彩色工作区分开账号和线路，最多四页并排对照。把网页摘录、AI 回答与引用整理成笔记，随时回到原文。">
 <link rel="canonical" href="https://browser.zzhi.tech/">
+<link rel="icon" type="image/png" href="./icon.png">
 <meta property="og:type" content="website">
+<meta property="og:title" content="Zhi Browser · 智浏览器 | Windows 浏览器">
+<meta property="og:description" content="从雪山首页出发，用彩色工作区分开账号和线路，最多四页并排对照。把网页摘录、AI 回答与引用整理成笔记，随时回到原文。">
 <meta property="og:url" content="https://browser.zzhi.tech/">
-<meta property="og:title" content="智浏览器 5.0 Beta 4 · Zhi Browser">
-<meta property="og:description" content="工作区各自独立，阅读和研究可以接着昨天继续。">
-<meta property="og:image" content="https://browser.zzhi.tech/v5/lumen.webp">
-<meta property="og:image:alt" content="智浏览器 5.0 炫风格雪山首页实拍">
-<link rel="icon" type="image/png" href="./v5/zhi.png">
-<link rel="stylesheet" href="./v5/site.css">
-<script defer src="./v5/site.js"></script>
+<meta property="og:image" content="https://browser.zzhi.tech/v5/home-beta5.webp">
+<meta property="og:image:alt" content="智浏览器 · 炫风格雪山首页">
+<style>
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg-deep: #0a0a0f;
+  --bg-primary: #10101a;
+  --bg-card: rgba(20, 15, 25, 0.85);
+  --bg-card-hover: rgba(30, 20, 40, 0.95);
+  --glass: rgba(255,255,255,0.03);
+  --glass-border: rgba(220, 50, 70, 0.25);
+  --text-primary: #f0f0f5;
+  --text-secondary: #b0b0c0;
+  --text-dim: #606070;
+  --accent: #ff3a5a;
+  --accent-secondary: #cc2a4a;
+  --accent-tertiary: #881a3a;
+  --gradient-accent: linear-gradient(135deg, #ff4a6a 0%, #cc2a4a 50%, #aa1a3a 100%);
+  --shadow-glow: 0 0 40px rgba(255,58,90,0.15), 0 0 80px rgba(255,58,90,0.08);
+  --font-main: 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Sarasa Mono SC', 'Consolas', monospace;
+  --font-display: 'HarmonyOS Sans SC', 'Microsoft YaHei', sans-serif;
+
+  --grad-basics: radial-gradient(ellipse at 20% 30%, rgba(255,58,90,0.18) 0%, rgba(180,30,60,0.08) 30%, transparent 60%);
+  --grad-ai: radial-gradient(ellipse at 80% 40%, rgba(255,100,140,0.18) 0%, rgba(200,50,90,0.08) 30%, transparent 60%);
+  --grad-tools: radial-gradient(ellipse at 30% 70%, rgba(255,80,80,0.16) 0%, rgba(180,40,40,0.08) 30%, transparent 60%);
+  --grad-resource: radial-gradient(ellipse at 70% 30%, rgba(255,60,110,0.16) 0%, rgba(170,30,80,0.08) 30%, transparent 60%);
+  --grad-data: radial-gradient(ellipse at 50% 60%, rgba(220,50,90,0.18) 0%, rgba(140,30,70,0.08) 30%, transparent 60%);
+}
+
+html { scroll-behavior: smooth; scroll-padding-top: 88px; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+}
+body {
+  font-family: var(--font-main);
+  background: var(--bg-deep);
+  color: var(--text-primary);
+  overflow-x: hidden;
+  cursor: default;
+}
+a { color: var(--accent); text-decoration: none; transition: all 0.3s; }
+a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
+
+/* ===== 鼠标彩虹轨迹 ===== */
+.mouse-trail {
+  position: fixed;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 99999;
+  mix-blend-mode: screen;
+  transition: opacity 0.5s, transform 0.5s;
+}
+
+#particles-canvas {
+  position: fixed;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.bg-gradient {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 15% 10%, rgba(255,58,90,0.12) 0%, transparent 40%),
+    radial-gradient(ellipse at 85% 25%, rgba(200,40,80,0.10) 0%, transparent 45%),
+    radial-gradient(ellipse at 50% 50%, rgba(170,30,70,0.08) 0%, transparent 50%),
+    radial-gradient(ellipse at 20% 80%, rgba(255,80,110,0.10) 0%, transparent 45%),
+    radial-gradient(ellipse at 80% 90%, rgba(140,20,60,0.10) 0%, transparent 45%),
+    linear-gradient(180deg, #0a0a12 0%, #12101a 25%, #0e0a16 50%, #14101c 75%, #0a0a12 100%);
+}
+
+.region-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.9;
+}
+.region-bg.basics    { background: var(--grad-basics); }
+.region-bg.ai        { background: var(--grad-ai); }
+.region-bg.tools     { background: var(--grad-tools); }
+.region-bg.resource  { background: var(--grad-resource); }
+.region-bg.data      { background: var(--grad-data); }
+
+.bg-glow {
+  position: fixed;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.bg-glow .orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(120px);
+  opacity: 0.22;
+  animation: orbFloat 20s ease-in-out infinite;
+}
+.bg-glow .orb1 { width: 600px; height: 600px; background: rgba(255,58,90,0.25); top: -200px; left: -100px; animation-delay: 0s; }
+.bg-glow .orb2 { width: 500px; height: 500px; background: rgba(204,42,74,0.18); top: 40%; right: -150px; animation-delay: -7s; }
+.bg-glow .orb3 { width: 400px; height: 400px; background: rgba(136,26,58,0.12); bottom: -100px; left: 30%; animation-delay: -14s; }
+@keyframes orbFloat {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  25% { transform: translate(60px, -40px) scale(1.1); }
+  50% { transform: translate(-30px, 50px) scale(0.95); }
+  75% { transform: translate(40px, 20px) scale(1.05); }
+}
+
+/* ===== 导航栏 ===== */
+.navbar {
+  position: fixed;
+  top: 0; left: 0; right: 0;
+  z-index: 1000;
+  padding: 14px 60px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  backdrop-filter: blur(30px);
+  background: rgba(10, 10, 20, 0.85);
+  border-bottom: 1px solid var(--glass-border);
+  transition: all 0.3s ease;
+}
+.navbar.scrolled {
+  padding: 10px 60px;
+  background: rgba(10, 10, 20, 0.95);
+}
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+.logo-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: linear-gradient(135deg, #1a1a2a, #10101a);
+  border: 2px solid var(--glass-border);
+  box-shadow: 0 0 30px rgba(255,58,90,0.12);
+  animation: glowPulse 3s ease-in-out infinite;
+}
+.logo-icon img { width: 100%; height: 100%; object-fit: cover; }
+.logo-placeholder {
+  font-size: 22px;
+  font-weight: 900;
+  background: var(--gradient-accent);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+@keyframes glowPulse {
+  0%, 100% { box-shadow: 0 0 20px rgba(255,58,90,0.12); }
+  50% { box-shadow: 0 0 40px rgba(255,58,90,0.25); }
+}
+.logo span {
+  background: linear-gradient(90deg, var(--accent), #ff6a8a, var(--accent));
+  background-size: 200% 200%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: gradientShift 4s ease infinite;
+}
+@keyframes gradientShift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+.nav-links {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.nav-links a {
+  position: relative;
+  color: var(--text-secondary);
+  font-size: 16px;
+  font-weight: 700;
+  padding: 12px 20px;
+  border-radius: 12px;
+  transition: all 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+  letter-spacing: 0.5px;
+}
+.nav-links a:hover {
+  color: #ff8a9a;
+  background: rgba(255,58,90,0.12);
+  text-shadow: 0 0 20px rgba(255,138,154,0.6);
+  transform: translateY(-2px);
+}
+.nav-links a.active {
+  color: var(--accent);
+  background: linear-gradient(135deg, rgba(255,58,90,0.18), rgba(255,58,90,0.08));
+  text-shadow: 0 0 25px rgba(255,58,90,0.7);
+}
+.nav-links a.active::after {
+  content: '';
+  position: absolute;
+  bottom: -6px;
+  left: 20px;
+  right: 20px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, var(--accent), #ff6a8a, var(--accent), transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 15px rgba(255,58,90,0.5);
+  animation: navLinePulse 2s ease-in-out infinite;
+}
+@keyframes navLinePulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.6; }
+}
+.nav-cta {
+  white-space: nowrap;
+  flex-shrink: 0;
+  padding: 12px 28px;
+  background: var(--gradient-accent);
+  color: white;
+  font-weight: 700;
+  font-size: 14px;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.3s;
+  box-shadow: 0 4px 20px rgba(255,58,90,0.35);
+  margin-left: 16px;
+}
+.nav-cta:hover { transform: translateY(-2px); box-shadow: 0 8px 40px rgba(255,58,90,0.5); }
+
+/* =========================================================
+   ===== 左侧导航：动态弧形导引条 + 流动 hover + 实时追踪 =====
+   ========================================================= */
+.toc {
+  position: fixed;
+  left: 24px;
+  top: 100px;
+  z-index: 900;
+  width: 290px;
+  background: transparent;
+  padding: 0;
+  max-height: calc(100vh - 130px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--glass-border) transparent;
+}
+.toc-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 100%;
+}
+.toc h3 {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 900;
+  color: var(--accent);
+  margin-bottom: 14px;
+  padding: 0 0 10px 14px;
+  text-transform: uppercase;
+  letter-spacing: 4px;
+  flex-shrink: 0;
+  text-shadow: 0 0 20px rgba(255,58,90,0.5);
+  position: relative;
+}
+.toc h3::after {
+  content: '';
+  position: absolute;
+  left: 14px; bottom: 0;
+  width: 32px; height: 2px;
+  background: linear-gradient(90deg, var(--accent), transparent);
+  box-shadow: 0 0 8px rgba(255,58,90,0.6);
+}
+
+/* === SVG 弧形指示条容器 === */
+.toc-rail {
+  position: absolute;
+  left: 0; top: 0;
+  width: 14px;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+  overflow: visible;
+}
+.toc-rail svg {
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+/* 背景轨道（柔和的微弧线） */
+.rail-track {
+  fill: none;
+  stroke: rgba(255,58,90,0.12);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+/* 当前激活段（明亮带光） */
+.rail-active {
+  fill: none;
+  stroke: url(#railGradient);
+  stroke-width: 3;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 6px rgba(255,58,90,0.85)) drop-shadow(0 0 14px rgba(255,58,90,0.5));
+  transition: stroke-dashoffset 0.55s cubic-bezier(0.4, 0, 0.2, 1),
+              stroke-dasharray 0.55s cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* 激活节点小圆点 */
+.rail-dot {
+  fill: #ff8aa0;
+  filter: drop-shadow(0 0 6px rgba(255,138,160,1)) drop-shadow(0 0 14px rgba(255,58,90,0.8));
+  transition: cy 0.55s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.rail-dot-pulse {
+  fill: rgba(255,138,160,0.45);
+  transition: cy 0.55s cubic-bezier(0.4, 0, 0.2, 1);
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: railDotPulse 2s ease-in-out infinite;
+}
+@keyframes railDotPulse {
+  0%, 100% { transform: scale(1); opacity: 0.5; }
+  50% { transform: scale(2.2); opacity: 0; }
+}
+
+/* === 分组 === */
+.toc-group {
+  margin-bottom: 6px;
+  position: relative;
+}
+.toc-group-title {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 3px;
+  padding: 12px 0 6px 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: relative;
+  transition: color 0.4s ease;
+}
+.toc-group-title::before {
+  content: '';
+  position: absolute;
+  left: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0.5;
+  box-shadow: 0 0 6px rgba(255,58,90,0.5);
+}
+.toc-group.has-active .toc-group-title {
+  color: #ff8a9a;
+  text-shadow: 0 0 10px rgba(255,138,154,0.4);
+}
+
+.toc ul { list-style: none; position: relative; z-index: 2; }
+.toc li {
+  margin: 0;
+  position: relative;
+}
+
+/* 菜单项基础 */
+.toc a {
+  position: relative;
+  display: block;
+  padding: 9px 14px 9px 28px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+  transition:
+    color 0.4s ease,
+    transform 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    padding-left 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    font-size 0.5s cubic-bezier(0.22, 1, 0.36, 1),
+    text-shadow 0.4s ease,
+    opacity 0.4s ease;
+  /* 流动 hover 用：默认无位移，由 JS 写入 CSS 变量 */
+  --flow-x: 0px;
+  --flow-scale: 1;
+  transform: translateX(var(--flow-x)) scale(var(--flow-scale));
+  will-change: transform, color, font-size;
+}
+
+/* hover：仅"可交互感"，不要喧宾夺主 */
+.toc li:not(.is-active) a:hover {
+  color: #ffb0bd;
+  text-shadow: 0 0 12px rgba(255,138,154,0.45);
+}
+
+/* === 当前激活项：放大约 2x + 霓虹文字，无背景块 === */
+.toc li.is-active a {
+  color: #ffffff;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  padding: 14px 14px 14px 32px;
+  background: transparent;
+  /* 渐变霓虹文字 */
+  background-image: linear-gradient(95deg, #ffd1da 0%, #ff8aa0 25%, #ff3a5a 55%, #ff6a8a 80%, #ffd1da 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 14px rgba(255,58,90,0.55)) drop-shadow(0 0 28px rgba(255,58,90,0.3));
+  animation: tocActiveShine 5s ease infinite;
+}
+@keyframes tocActiveShine {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+/* 激活项的副标光晕条（在文字下方浅浅扫一下） */
+.toc li.is-active a::after {
+  content: '';
+  position: absolute;
+  left: 32px;
+  bottom: 6px;
+  height: 2px;
+  width: 38%;
+  background: linear-gradient(90deg, rgba(255,58,90,0.9), rgba(255,138,154,0.4), transparent);
+  border-radius: 2px;
+  box-shadow: 0 0 12px rgba(255,58,90,0.7);
+  opacity: 0.85;
+}
+
+/* 激活项 hover 时不被覆盖 */
+.toc li.is-active a:hover {
+  color: #ffffff;
+  -webkit-text-fill-color: transparent;
+}
+
+/* ===== 右侧：开发路线图 Roadmap Sidebar ===== */
+.roadmap-sidebar {
+  position: fixed;
+  right: 24px;
+  top: 100px;
+  z-index: 900;
+  width: 320px;
+  height: calc(100vh - 110px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.rm-header {
+  flex-shrink: 0;
+  padding: 0 6px 14px;
+  position: relative;
+}
+.rm-eyebrow {
+  font-family: var(--font-display);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 4px;
+  color: var(--accent);
+  text-transform: uppercase;
+  text-shadow: 0 0 12px rgba(255,58,90,0.6);
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rm-eyebrow::before {
+  content: '';
+  width: 18px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--accent), transparent);
+  box-shadow: 0 0 8px rgba(255,58,90,0.7);
+}
+.rm-title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  background: linear-gradient(95deg, #ffd1da, #ff6a8a, #ff3a5a, #ff8aa0, #ffd1da);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 14px rgba(255,58,90,0.45));
+  animation: tocActiveShine 6s ease infinite;
+  line-height: 1.2;
+}
+.rm-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 4px;
+  letter-spacing: 1px;
+}
+
+.rm-body {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px 4px 0 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,58,90,0.4) transparent;
+}
+
+.rm-track {
+  position: absolute;
+  left: 22px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: linear-gradient(180deg,
+    transparent 0%,
+    rgba(255,58,90,0.15) 5%,
+    rgba(255,58,90,0.55) 30%,
+    rgba(255,58,90,0.85) 50%,
+    rgba(255,58,90,0.55) 70%,
+    rgba(255,58,90,0.15) 95%,
+    transparent 100%);
+  box-shadow: 0 0 12px rgba(255,58,90,0.35);
+  border-radius: 2px;
+}
+.rm-track::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 0;
+  width: 4px;
+  height: 80px;
+  background: linear-gradient(180deg, transparent, rgba(255,180,200,0.9), transparent);
+  border-radius: 4px;
+  filter: blur(1px);
+  animation: rmTrackFlow 4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes rmTrackFlow {
+  0% { top: -80px; opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { top: 100%; opacity: 0; }
+}
+
+.rm-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rm-item {
+  position: relative;
+  padding: 6px 6px 6px 50px;
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 节点 */
+.rm-node {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  width: 18px;
+  height: 18px;
+}
+.rm-node::before {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--bg-deep);
+  border: 2px solid rgba(255,58,90,0.55);
+  box-shadow: 0 0 8px rgba(255,58,90,0.3);
+  transition: all 0.4s ease;
+}
+.rm-node::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255,58,90,0.5), transparent 70%);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+/* 节点连接小臂 */
+.rm-arm {
+  position: absolute;
+  left: 22px;
+  top: 22px;
+  width: 22px;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(255,58,90,0.7), rgba(255,58,90,0.15));
+  box-shadow: 0 0 6px rgba(255,58,90,0.35);
+  border-radius: 2px;
+}
+
+/* 已完成 */
+.rm-item.done .rm-node::before {
+  background: linear-gradient(135deg, #ff6a8a, #cc2a4a);
+  border-color: #ff8aa0;
+  box-shadow: 0 0 12px rgba(255,138,160,0.7), 0 0 24px rgba(255,58,90,0.4);
+}
+/* 当前 */
+.rm-item.current .rm-node::before {
+  background: linear-gradient(135deg, #ffd1da, #ff3a5a);
+  border-color: #ffffff;
+  box-shadow: 0 0 16px rgba(255,255,255,0.9), 0 0 32px rgba(255,58,90,0.7);
+  animation: rmNodeBeat 1.6s ease-in-out infinite;
+}
+.rm-item.current .rm-node::after {
+  opacity: 1;
+  animation: rmNodeRipple 2s ease-out infinite;
+}
+@keyframes rmNodeBeat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.18); }
+}
+@keyframes rmNodeRipple {
+  0% { transform: scale(0.8); opacity: 0.7; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+/* 未来 */
+.rm-item.future .rm-node::before {
+  background: var(--bg-deep);
+  border-color: rgba(255,58,90,0.35);
+  border-style: dashed;
+}
+.rm-item.future .rm-arm {
+  background: linear-gradient(90deg, rgba(255,58,90,0.4), rgba(255,58,90,0.08));
+  opacity: 0.8;
+}
+
+/* 卡片 */
+.rm-card {
+  position: relative;
+  padding: 8px 12px 10px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(30,18,30,0.55), rgba(18,12,20,0.35));
+  border: 1px solid rgba(255,58,90,0.18);
+  backdrop-filter: blur(10px);
+  transition: all 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+  overflow: hidden;
+}
+.rm-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  padding: 1px;
+  background: linear-gradient(135deg, rgba(255,138,154,0.4), transparent 40%, transparent 60%, rgba(255,58,90,0.3));
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  opacity: 0.6;
+  pointer-events: none;
+}
+.rm-item:hover .rm-card {
+  transform: translateX(3px);
+  border-color: rgba(255,58,90,0.45);
+  box-shadow: 0 8px 26px rgba(255,58,90,0.18), 0 0 0 1px rgba(255,58,90,0.15) inset;
+}
+.rm-item.current .rm-card {
+  background: linear-gradient(135deg, rgba(60,20,40,0.7), rgba(30,12,24,0.5));
+  border-color: rgba(255,138,160,0.5);
+  box-shadow: 0 0 24px rgba(255,58,90,0.3), 0 0 0 1px rgba(255,138,160,0.2) inset;
+}
+
+.rm-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.rm-version {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  background: linear-gradient(95deg, #ffd1da, #ff6a8a, #ff3a5a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 8px rgba(255,58,90,0.4));
+}
+.rm-item.current .rm-version {
+  font-size: 18px;
+  background: linear-gradient(95deg, #ffffff, #ffd1da, #ff8aa0, #ff3a5a, #ffd1da);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: tocActiveShine 4s ease infinite;
+  filter: drop-shadow(0 0 12px rgba(255,138,160,0.7));
+}
+.rm-item.future .rm-version {
+  background: linear-gradient(95deg, #b0b0c0, #8a8aa0);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: none;
+}
+
+.rm-tag {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 50px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+}
+.rm-item.done .rm-tag {
+  background: rgba(80, 200, 120, 0.12);
+  color: #6ed99a;
+  border: 1px solid rgba(110, 217, 154, 0.35);
+}
+.rm-item.current .rm-tag {
+  background: rgba(255, 58, 90, 0.18);
+  color: #ff8aa0;
+  border: 1px solid rgba(255, 138, 160, 0.5);
+  box-shadow: 0 0 10px rgba(255,58,90,0.4);
+  animation: rmTagPulse 2s ease-in-out infinite;
+}
+@keyframes rmTagPulse {
+  0%, 100% { box-shadow: 0 0 10px rgba(255,58,90,0.4); }
+  50% { box-shadow: 0 0 20px rgba(255,58,90,0.7); }
+}
+.rm-item.future .rm-tag {
+  background: rgba(255,255,255,0.04);
+  color: var(--text-dim);
+  border: 1px solid rgba(255,255,255,0.1);
+}
+
+.rm-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin-bottom: 4px;
+  letter-spacing: 0.3px;
+  line-height: 1.35;
+}
+.rm-item.current .rm-name {
+  color: #ffffff;
+  text-shadow: 0 0 14px rgba(255,138,160,0.55);
+  font-size: 14px;
+}
+.rm-item.future .rm-name { color: var(--text-secondary); }
+
+.rm-desc {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  letter-spacing: 0.2px;
+}
+.rm-item.current .rm-desc { color: #d8d8e8; }
+.rm-item.future .rm-desc { color: var(--text-dim); }
+
+/* 路线图底部装饰 */
+.rm-footer-glow {
+  flex-shrink: 0;
+  margin-top: 4px;
+  height: 28px;
+  background: radial-gradient(ellipse at 50% 0%, rgba(255,58,90,0.18), transparent 70%);
+  pointer-events: none;
+}
+
+/* ===== Hero ===== */
+.hero {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 160px 60px 120px;
+  z-index: 1;
+}
+.hero-content {
+  text-align: center;
+  max-width: 950px;
+  z-index: 2;
+}
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 24px;
+  background: rgba(255,58,90,0.08);
+  border: 1px solid var(--glass-border);
+  border-radius: 50px;
+  font-size: 14px;
+  color: var(--accent);
+  font-weight: 700;
+  margin-bottom: 40px;
+  animation: fadeInUp 0.8s ease;
+}
+.hero-badge .dot {
+  width: 10px;
+  height: 10px;
+  background: var(--accent);
+  border-radius: 50%;
+  animation: dotPulse 2s ease-in-out infinite;
+}
+@keyframes dotPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.7); }
+}
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(40px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.hero h1 {
+  font-size: clamp(48px, 9vw, 100px);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -2px;
+  margin-bottom: 24px;
+  animation: fadeInUp 0.8s ease 0.15s both;
+}
+.hero h1 .grad {
+  background: linear-gradient(90deg, var(--accent), #ff6a8a, #ff8a9a, var(--accent));
+  background-size: 200% 200%;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: gradientShift 5s ease infinite;
+}
+.hero-sub {
+  font-size: clamp(16px, 2.3vw, 20px);
+  color: #d6cbd4;
+  line-height: 1.9;
+  max-width: 750px;
+  margin: 0 auto 48px;
+  text-shadow: 0 1px 18px rgba(0, 0, 0, 0.35);
+  animation: fadeInUp 0.8s ease 0.3s both;
+}
+.hero-actions {
+  display: flex;
+  gap: 16px;
+  justify-content: center;
+  flex-wrap: wrap;
+  animation: fadeInUp 0.8s ease 0.45s both;
+}
+.btn-primary {
+  padding: 16px 40px;
+  background: var(--gradient-accent);
+  color: white;
+  font-weight: 700;
+  font-size: 16px;
+  border: none;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.3s;
+  box-shadow: 0 8px 30px rgba(255,58,90,0.4);
+}
+.btn-primary:hover { transform: translateY(-3px); box-shadow: 0 12px 50px rgba(255,58,90,0.55); }
+.btn-secondary {
+  padding: 16px 40px;
+  background: transparent;
+  color: var(--text-primary);
+  font-weight: 700;
+  font-size: 16px;
+  border: 2px solid var(--glass-border);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.3s;
+}
+.btn-secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translateY(-3px);
+  background: rgba(255,58,90,0.05);
+}
+
+/* ===== Stats ===== */
+.stats {
+  position: relative;
+  z-index: 1;
+  padding: 80px 60px;
+}
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 24px;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+.stat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 36px 30px;
+  text-align: center;
+  transition: all 0.4s;
+  position: relative;
+  overflow: hidden;
+  backdrop-filter: blur(10px);
+}
+.stat-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-secondary), transparent);
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.stat-card:hover {
+  transform: translateY(-8px);
+  border-color: rgba(255,58,90,0.4);
+  box-shadow: var(--shadow-glow);
+}
+.stat-card:hover::before { opacity: 1; }
+.stat-num {
+  font-size: 52px;
+  font-weight: 900;
+  background: var(--gradient-accent);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  line-height: 1;
+  margin-bottom: 12px;
+}
+.stat-label { font-size: 15px; color: var(--text-secondary); font-weight: 600; margin-bottom: 6px; }
+.stat-desc { font-size: 13px; color: var(--text-dim); }
+
+/* ===== Region ===== */
+.region { position: relative; padding: 100px 0 60px; }
+.region-anchor { position: absolute; top: -90px; left: 0; }
+
+.section {
+  position: relative;
+  z-index: 1;
+  padding: 60px 60px 80px;
+  max-width: 1300px;
+  margin: 0 auto;
+}
+.section-header { text-align: center; margin-bottom: 80px; }
+.section-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 20px;
+  background: rgba(255,58,90,0.08);
+  border: 1px solid var(--glass-border);
+  border-radius: 50px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin-bottom: 20px;
+}
+.section-title {
+  font-size: clamp(36px, 5vw, 56px);
+  font-weight: 900;
+  letter-spacing: -1px;
+  margin-bottom: 20px;
+  line-height: 1.1;
+}
+.section-title .grad {
+  background: linear-gradient(135deg, var(--accent), #ff6a8a, var(--accent));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.section-desc {
+  font-size: 17px;
+  color: var(--text-secondary);
+  max-width: 700px;
+  margin: 0 auto;
+  line-height: 1.8;
+}
+
+.divider {
+  width: 100%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--glass-border), rgba(255,58,90,0.35), var(--glass-border), transparent);
+  margin: 0 auto;
+  position: relative;
+  z-index: 1;
+}
+
+.feature-detail { margin-bottom: 100px; }
+.feature-detail:last-child { margin-bottom: 0; }
+.feature-header {
+  display: flex;
+  gap: 28px;
+  margin-bottom: 50px;
+  align-items: flex-start;
+}
+.feature-icon-box {
+  width: 88px;
+  height: 88px;
+  border-radius: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 44px;
+  background: linear-gradient(135deg, rgba(255,58,90,0.18), rgba(255,58,90,0.05));
+  border: 2px solid var(--glass-border);
+  box-shadow: 0 0 40px rgba(255,58,90,0.15);
+  flex-shrink: 0;
+}
+.feature-info h2 { font-size: 38px; font-weight: 900; margin-bottom: 10px; }
+.feature-info .feature-cat {
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 800;
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+}
+.feature-info .feature-desc {
+  font-size: 17px;
+  color: var(--text-secondary);
+  line-height: 1.8;
+}
+.feature-content {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 40px;
+  align-items: start;
+}
+.feature-text {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: 24px;
+  padding: 40px;
+  backdrop-filter: blur(10px);
+}
+.feature-text h3 {
+  font-size: 20px;
+  font-weight: 800;
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.feature-text h3::before {
+  content: '';
+  width: 5px;
+  height: 24px;
+  background: linear-gradient(180deg, var(--accent), var(--accent-secondary));
+  border-radius: 3px;
+}
+.feature-text p { color: var(--text-secondary); margin-bottom: 20px; line-height: 1.8; }
+.feature-text ul { list-style: none; margin-bottom: 20px; }
+.feature-text li {
+  padding: 10px 0;
+  padding-left: 32px;
+  position: relative;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.feature-text li::before {
+  content: '→';
+  position: absolute;
+  left: 0;
+  color: var(--accent);
+  font-weight: 900;
+  font-size: 16px;
+}
+.feature-text .highlight {
+  background: rgba(255,58,90,0.06);
+  border: 1px solid rgba(255,58,90,0.18);
+  border-radius: 16px;
+  padding: 22px;
+  margin-bottom: 22px;
+}
+.feature-text .highlight strong { color: var(--accent); }
+.feature-preview {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: 24px;
+  padding: 36px;
+  position: sticky;
+  top: 110px;
+  backdrop-filter: blur(10px);
+}
+.preview-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.preview-demo {
+  background: linear-gradient(180deg, #151525, #0a0a12);
+  border: 1px solid rgba(255,58,90,0.15);
+  border-radius: 20px;
+  padding: 36px;
+  min-height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+.preview-demo::before {
+  content: '';
+  position: absolute;
+  width: min(100%, 250px);
+  height: 250px;
+  background: radial-gradient(circle, rgba(255,58,90,0.12), transparent 70%);
+  animation: orbFloat 6s ease-in-out infinite;
+}
+.preview-inner { text-align: center; z-index: 2; position: relative; }
+.preview-inner .icon-large {
+  font-size: 72px;
+  margin-bottom: 18px;
+  display: block;
+  filter: drop-shadow(0 0 20px rgba(255,58,90,0.4));
+}
+.preview-inner h4 { font-size: 22px; font-weight: 800; margin-bottom: 14px; }
+.preview-inner p { font-size: 14px; color: var(--text-secondary); }
+.preview-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 24px;
+  justify-content: center;
+}
+.preview-tags span {
+  font-size: 13px;
+  padding: 7px 16px;
+  background: rgba(255,58,90,0.08);
+  border: 1px solid rgba(255,58,90,0.18);
+  border-radius: 50px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.features-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 24px;
+}
+.feat-card {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 36px 30px;
+  transition: all 0.4s;
+  position: relative;
+  overflow: hidden;
+  backdrop-filter: blur(10px);
+}
+.feat-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-secondary), transparent);
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.feat-card:hover {
+  transform: translateY(-8px);
+  border-color: rgba(255,58,90,0.4);
+  box-shadow: var(--shadow-glow);
+}
+.feat-card:hover::before { opacity: 1; }
+.feat-icon { font-size: 40px; margin-bottom: 18px; }
+.feat-card h4 { font-size: 20px; font-weight: 800; margin-bottom: 12px; }
+.feat-card p { font-size: 14px; color: var(--text-secondary); line-height: 1.7; }
+
+.tech-list {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  margin-top: 60px;
+}
+.tech-card {
+  background: var(--bg-card);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  padding: 36px;
+  transition: all 0.4s;
+  backdrop-filter: blur(10px);
+}
+.tech-card:hover {
+  transform: translateY(-6px);
+  border-color: rgba(255,58,90,0.4);
+  box-shadow: var(--shadow-glow);
+}
+.tech-card h4 { font-size: 22px; font-weight: 800; margin-bottom: 16px; color: var(--accent); }
+.tech-card p { font-size: 15px; color: var(--text-secondary); line-height: 1.7; margin-bottom: 16px; }
+.tech-items { display: flex; flex-wrap: wrap; gap: 8px; }
+.tech-items span {
+  padding: 6px 14px;
+  background: rgba(255,58,90,0.08);
+  border: 1px solid rgba(255,58,90,0.18);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.roadmap { max-width: 800px; margin: 0 auto; position: relative; }
+.roadmap::before {
+  content: '';
+  position: absolute;
+  left: 28px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: linear-gradient(180deg, var(--accent), var(--accent-secondary), var(--accent-tertiary), transparent);
+}
+.roadmap-item { position: relative; padding-left: 80px; margin-bottom: 60px; }
+.roadmap-dot {
+  position: absolute;
+  left: 18px;
+  top: 4px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bg-deep);
+  border: 3px solid var(--accent);
+  box-shadow: 0 0 20px rgba(255,58,90,0.3);
+}
+.roadmap-item.done .roadmap-dot { background: var(--accent); }
+.roadmap-item.current .roadmap-dot {
+  animation: dotPulse 2s ease-in-out infinite;
+  border-color: #ffaa00;
+  background: #ffaa00;
+  box-shadow: 0 0 20px rgba(255,170,0,0.4);
+}
+.roadmap-date { font-size: 14px; color: var(--accent); font-weight: 700; margin-bottom: 8px; }
+.roadmap-title { font-size: 24px; font-weight: 800; margin-bottom: 12px; }
+.roadmap-desc { font-size: 15px; color: var(--text-secondary); line-height: 1.8; }
+
+.footer {
+  position: relative;
+  z-index: 1;
+  padding: 80px 60px 60px;
+  border-top: 1px solid var(--glass-border);
+  text-align: center;
+}
+.footer-links {
+  display: flex;
+  justify-content: center;
+  gap: 36px;
+  margin-bottom: 28px;
+  flex-wrap: wrap;
+}
+.footer-links a { color: var(--text-secondary); font-size: 14px; font-weight: 600; transition: all 0.3s; }
+.footer-links a:hover { color: var(--accent); }
+.footer-copy { font-size: 14px; color: var(--text-dim); }
+.footer-copy .heart {
+  color: var(--accent);
+  animation: heartbeat 1.5s ease-in-out infinite;
+  display: inline-block;
+}
+@keyframes heartbeat {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.2); }
+}
+
+/* Responsive */
+@media (min-width: 1600px) {
+  /* Leave a 16px gap beside the wider 320px rail and its 24px edge inset. */
+  .section { max-width: min(1300px, calc(100% - 600px)); }
+  .hero-content, .stats-grid { width: min(100%, calc(100vw - 720px)); }
+}
+@media (max-width: 1599px) {
+  .toc, .roadmap-sidebar { display: none; }
+}
+@media (max-width: 1400px) {
+  .nav-links { gap: 2px; }
+  .nav-links a { padding-inline: 12px; }
+}
+@media (max-width: 1280px) {
+  .feature-content { grid-template-columns: 1fr; }
+  .feature-preview { position: relative; top: 0; }
+  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+  .features-grid-4 { grid-template-columns: repeat(2, 1fr); }
+  .tech-list { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 1150px) {
+  html { scroll-padding-top: 114px; }
+  .navbar, .navbar.scrolled {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    padding: 8px 16px;
+  }
+  .logo { white-space: nowrap; gap: 10px; }
+  .logo-icon { width: 36px; height: 36px; }
+  .nav-cta { grid-column: 2; grid-row: 1; margin: 0; padding: 8px 18px; }
+  .nav-links {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--glass-border) transparent;
+  }
+  .nav-links a { flex: 0 0 auto; white-space: nowrap; padding: 8px 12px; font-size: 14px; }
+  .nav-links a.active::after { bottom: 1px; }
+}
+@media (max-width: 768px) {
+  .hero { padding: 120px 24px 80px; }
+  .section { padding: 50px 24px 60px; }
+  .stats-grid { grid-template-columns: 1fr; }
+  .features-grid-4 { grid-template-columns: 1fr; }
+  .tech-list { grid-template-columns: 1fr; }
+}
+/* 4.0 版本展示 */
+:root { --text-dim: #a19aab; }
+.rm-card { display: block; color: inherit; }
+.roadmap-title a { color: inherit; }
+.roadmap-title a:hover, .release-links a:hover, figcaption a:hover, .verification a:hover { text-decoration: underline; }
+.roadmap-title a:hover, .release-links a, .product-view figcaption a, .verification a { color: #ff93a6; }
+.logo, .nav-links a { white-space: nowrap; }
+.hero { min-height: auto; padding: clamp(145px, 19vh, 218px) 36px clamp(60px, 9vh, 130px); }
+.hero-content {
+  display: grid;
+  grid-template-columns: 0.87fr 1.25fr;
+  align-items: center;
+  gap: clamp(36px, 4vw, 72px);
+  text-align: left;
+  width: min(100%, 1230px);
+  max-width: none;
+}
+.hero-content > * { min-width: 0; }
+.hero-badge { margin-bottom: 22px; padding: 8px 16px; color: #ff91a5; }
+.hero h1 { font-size: clamp(50px, 5.8vw, 74px); line-height: 1.16; letter-spacing: -0.04em; }
+.hero-sub { font-size: 18px; margin: 0 0 28px; line-height: 1.85; }
+.hero-actions { justify-content: flex-start; gap: 12px; }
+.hero-actions a { padding: 14px 23px; display: inline-flex; align-items: center; }
+.release-info, .product-view figcaption { font-size: 14px; color: #c1baca; margin-top: 20px; }
+.release-links, .product-view figcaption { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.release-links { font-size: 14px; margin-top: 10px; }
+.product-view figcaption { justify-content: space-between; margin-top: 15px; }
+.product-view img, .classic video {
+  width: 100%; height: auto; display: block;
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 14px;
+  box-shadow: 0 22px 65px rgba(0,0,0,.4);
+}
+.product-view img { cursor: zoom-in; }
+.stats { padding: 12px 36px 72px; }
+.stats-grid { max-width: 1230px; gap: 16px; }
+.stat-card { padding: 30px 14px; }
+.stat-num { font-size: 25px; line-height: 1.4; color: #ff829a; background: none; -webkit-text-fill-color: currentColor; }
+.stat-label { color: var(--text-primary); font-size: 16px; }
+.stat-desc, .preview-inner p { line-height: 1.8; text-wrap: balance; }
+.section-header, .feature-header { margin-bottom: 36px; }
+.classic .section-tag { line-height: 1.6; }
+.classic .section-desc { max-width: 760px; text-wrap: balance; }
+.verification { max-width: 800px; margin: 32px auto 0; overflow-wrap: anywhere; }
+.verification code { display: block; margin: 10px 0 22px; font: 15px/1.7 var(--font-mono); color: #e0d9e9; user-select: all; }
+.verification p:last-child { margin: 0; }
+.footer-links { flex-wrap: wrap; }
+@media (min-width: 1600px) {
+  .hero-content { width: min(1230px, calc(100vw - 720px)); gap: 40px; grid-template-columns: 1fr 1.3fr; }
+  .hero h1 { font-size: clamp(52px, calc(7vw - 60px), 74px); }
+  .hero-actions a { padding: 14px 16px; }
+}
+@media (min-width: 1151px) and (max-width: 1460px) {
+  .navbar, .navbar.scrolled { padding-inline: 28px; }
+  .nav-links a { padding-inline: 10px; font-size: 15px; }
+}
+@media (max-width: 1280px) {
+  .hero-actions a { padding: 14px 16px; font-size: 15px; }
+  .feature-content { gap: 18px; }
+  .feature-preview, .feature-text { padding: 26px; }
+  .preview-demo { padding: 24px; min-height: 0; }
+}
+@media (max-width: 1020px) {
+  .hero { padding: 144px 24px 44px; }
+  .hero-content { grid-template-columns: minmax(0,1fr); text-align: center; max-width: 720px; gap: 34px; }
+  .hero-actions, .release-links { justify-content: center; }
+  .hero-sub { max-width: 536px; margin-inline: auto; }
+  .stats { padding: 24px 24px 46px; }
+  .stats-grid { max-width: 720px; }
+}
+@media (max-width: 768px) {
+  .hero-badge { font-size: 12px; }
+  .hero h1 { font-size: clamp(38px, 11.8vw, 58px); margin-bottom: 16px; }
+  .hero-sub { font-size: 16px; margin-bottom: 22px; }
+  .release-links, .product-view figcaption, .release-info { font-size: 13px; }
+  .hero-actions { gap: 8px; }
+  .hero-actions a { font-size: 14px; padding: 13px 12px; }
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .stat-card { padding: 18px 9px; border-radius: 14px; }
+  .stat-num { font-size: 19px; }
+  .stat-label { font-size: 14px; }
+  .stat-desc { font-size: 12px; }
+  .region { padding: 24px 0; }
+  .section { padding: 44px 20px; }
+  .section-title { font-size: 30px; line-height: 1.45; }
+  .section-desc { font-size: 16px; }
+  .feature-detail { margin-bottom: 54px; }
+  .feature-header { gap: 14px; margin-bottom: 20px; }
+  .feature-info h2 { font-size: 24px; }
+  .feature-info .feature-desc { font-size: 15px; }
+  .feature-icon-box { width: 48px; height: 48px; border-radius: 14px; font-size: 25px; }
+  .feature-preview, .feature-text { padding: 20px; overflow-wrap: anywhere; min-width: 0; }
+  .feature-text h3, .feature-text ul { margin-bottom: 12px; }
+  .preview-demo { padding: 16px; }
+  .preview-inner .icon-large { font-size: 36px; }
+  .roadmap-item { padding-left: 58px; margin-bottom: 34px; }
+  .roadmap-title { font-size: 21px; }
+  .footer { padding-inline: 16px; }
+  .footer-links { gap: 16px; }
+  .logo { font-size: 18px; }
+  .nav-cta { padding-inline: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+</style>
 </head>
 <body>
-<a class="skip" href="#main">跳至正文</a>
-<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="defs"><defs>
- <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
- <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
- <symbol id="zoom" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
- <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M4 16V5a2 2 0 0 1 2-2h10"/></symbol>
-</defs></svg>
-<header class="mast" id="top">
- <div class="wrap bar">
-  <a href="#top" class="brand"><img src="./v5/zhi.png" width="36" height="36" alt="">Zhi Browser</a>
-  <button class="menu" type="button" aria-label="打开主菜单" aria-expanded="false" aria-controls="main-nav"><svg viewBox="0 0 24 24"><path d="M3 7h18M3 12h18M3 17h18"/></svg></button>
-  <nav id="main-nav" aria-label="主菜单">
-   <a href="#classic-home">双风格</a><a href="#features">新功能</a><a href="#compatibility">兼容性</a>
-   <a href="https://github.com/dzejy/zhi-browser">GitHub<svg><use href="#external"/></svg></a>
-  </nav>
-  <a class="nav-download" href="#download">下载与校验<svg><use href="#download-icon"/></svg></a>
- </div>
-</header>
-<main id="main">
- <section class="hero" id="classic-home" aria-labelledby="title">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="wrap showcase">
-   <div class="intro">
-    <div class="eyebrow"><span></span>公开预览 <i></i> BETA 4</div>
-    <h1 id="title">智浏览器 <em>5.0</em></h1>
-    <p class="lead">把工作、阅读和娱乐分到不同工作区。切换时，标签、登录状态和网络线路各留在原处。</p>
-    <a class="cta" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.4/Zhi-Browser-Setup-5.0.0-beta.4.exe"><svg><use href="#download-icon"/></svg>下载 Windows 版</a>
-    <p class="meta">x64 <b>·</b> 212.7 MiB <b>·</b> <a href="#download">签名与校验</a></p>
-    <a class="quiet" href="https://github.com/dzejy/zhi-browser/releases/tag/v5.0.0-beta.4">看本次更新 <svg><use href="#external"/></svg></a>
-   </div>
-   <figure class="preview" aria-label="两种外观的实际截图">
-    <div class="frame">
-     <a href="./v5/lumen.webp" id="enlarge" aria-label="放大查看首页截图">
-      <img id="screen" class="shot" src="./v5/lumen.webp" width="2164" height="1292" fetchpriority="high" alt="炫风格，雪山背景上的独立磨砂卡片和彩色工作区">
-      <span class="zoom"><svg><use href="#zoom"/></svg></span>
-     </a>
+
+<div class="bg-gradient"></div>
+<canvas id="particles-canvas"></canvas>
+<div class="bg-glow">
+  <div class="orb orb1"></div>
+  <div class="orb orb2"></div>
+  <div class="orb orb3"></div>
+</div>
+
+<!-- 导航栏 -->
+<nav class="navbar" id="navbar">
+  <div class="logo">
+    <div class="logo-icon">
+      <img src="./icon.png" alt="Zhi Browser Logo" onerror="this.style.display='none'; this.parentElement.innerHTML='<span class=\'logo-placeholder\'>Z</span>';">
     </div>
-    <figcaption>
-     <div class="switcher" role="group" aria-label="切换实拍风格">
-      <button type="button" data-theme="lumen" aria-pressed="true">炫 <small>Lumen</small></button>
-      <button type="button" data-theme="elegant" aria-pressed="false">雅 <small>Elegant</small></button>
-     </div>
-     <span class="caption" aria-live="polite">炫 · 彩色工作区与六块磨砂导航</span>
-    </figcaption>
-   </figure>
+    <span>Zhi Browser</span>
   </div>
-  <div class="wrap ridge"><a href="#features"><span>探索 5.0</span><span aria-hidden="true">↓</span></a><span>孤舟蓑笠翁，独钓寒江雪。</span></div>
- </section>
- <section class="features wrap" id="features">
-  <div class="chapter">01 / 浏览与研究</div>
-  <h2>从昨天的那句话，<wbr>继续读。</h2>
-  <div class="spread">
-   <div class="choices" aria-label="浏览场景">
-    <button type="button" aria-pressed="true" data-view="spaces"><span>独立工作区</span><span>在左上角一击切换，或在工作区图标上滚动。给不同项目设置自己的身份和固定线路。</span></button>
-    <button type="button" aria-pressed="false" data-view="compare"><span>四页对照</span><span>把几篇文章排在同一扇窗口里。窗口变窄时收起，拉宽后再恢复原来的对照。</span></button>
-    <button type="button" aria-pressed="false" data-view="research"><span>摘录与回访</span><span>带着出处保存摘录，从笔记跳回原文。整理好的研究可导出为 PDF、Excel、Markdown 或 HTML。</span></button>
-   </div>
-   <div class="stage" aria-label="功能示意图">
-    <div class="stage-name"><span id="stage-name">独立工作区</span><span>交互示意</span></div>
-    <div class="scene" data-scene="spaces">
-     <div class="stack"><div><i></i>娱乐 <small>03</small></div><div><i></i>工作 <small>02</small></div><div><i></i>阅读 <small>01</small><strong>雪山手记</strong><span>阅读进度　 64%</span><progress max="100" value="64">64%</progress></div></div>
+  <div class="nav-links" id="nav-links">
+    <a href="#hero" data-target="hero">首页</a>
+    <a href="#region-basics" data-target="region-basics">浏览基础</a>
+    <a href="#region-ai" data-target="region-ai">AI · 阅读</a>
+    <a href="#region-tools" data-target="region-tools">效率工具</a>
+    <a href="#region-resource" data-target="region-resource">资源 · 下载</a>
+    <a href="#region-data" data-target="region-data">数据 · 隐私</a>
+    <a href="#tech" data-target="tech">智能协作</a>
+    <a href="#roadmap" data-target="roadmap">使用场景</a>
+  </div>
+  <a class="nav-cta" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/Zhi-Browser-Setup-5.0.0-beta.5.exe" aria-label="下载 Zhi Browser 5.0.0-beta.5 Windows x64 版">下载预览版</a>
+</nav>
+
+<!-- ============== 左侧动态导航 ============== -->
+<aside class="toc" id="toc">
+  <h3>功能导航</h3>
+  <div class="toc-inner" id="tocInner">
+    <!-- 弧形指示条 SVG -->
+    <div class="toc-rail" id="tocRail">
+      <svg id="tocRailSvg" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="railGradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%"  stop-color="#ffd1da"/>
+            <stop offset="50%" stop-color="#ff3a5a"/>
+            <stop offset="100%" stop-color="#cc2a4a"/>
+          </linearGradient>
+        </defs>
+        <path id="railTrack" class="rail-track" d=""/>
+        <path id="railActive" class="rail-active" d="" stroke-dasharray="0 1" stroke-dashoffset="0"/>
+        <circle id="railDotPulse" class="rail-dot-pulse" r="6" cx="7" cy="0"/>
+        <circle id="railDot" class="rail-dot" r="3.5" cx="7" cy="0"/>
+      </svg>
     </div>
-    <div class="scene" data-scene="compare" hidden><div class="panes">
-     <div>01　山脉与冰川<span></span></div><div>02　雪线高度<span></span></div>
-     <div>03　季节性积雪<span></span></div><div>04　观测笔记<span></span></div>
-    </div></div>
-    <div class="scene" data-scene="research" hidden><div class="paper"><small>摘录　/　江雪</small><blockquote>“孤舟蓑笠翁，<br>独钓寒江雪。”</blockquote><p>柳宗元　·　回到原文 ↗</p></div></div>
-   </div>
+
+    <div class="toc-group" data-group="basics">
+      <div class="toc-group-title">浏览基础</div>
+      <ul>
+        <li><a href="#tabs"><span>标签系统</span></a></li>
+        <li><a href="#splitview"><span>分屏浏览</span></a></li>
+        <li><a href="#workspaces"><span>工作区</span></a></li>
+        <li><a href="#fullscreen"><span>全屏模式</span></a></li>
+        <li><a href="#dark"><span>主题与布局</span></a></li>
+      </ul>
+    </div>
+
+    <div class="toc-group" data-group="ai">
+      <div class="toc-group-title">AI · 阅读</div>
+      <ul>
+        <li><a href="#ai-sidebar"><span>AI 侧边栏</span></a></li>
+        <li><a href="#reading"><span>阅读模式</span></a></li>
+        <li><a href="#translate"><span>翻译功能</span></a></li>
+        <li><a href="#notes"><span>快捷笔记</span></a></li>
+      </ul>
+    </div>
+
+    <div class="toc-group" data-group="tools">
+      <div class="toc-group-title">效率工具</div>
+      <ul>
+        <li><a href="#rules"><span>个人规则</span></a></li>
+        <li><a href="#gestures"><span>鼠标手势</span></a></li>
+        <li><a href="#shortcuts"><span>快捷键系统</span></a></li>
+        <li><a href="#webpanel"><span>侧边栏网页</span></a></li>
+        <li><a href="#screenshot"><span>截图工具</span></a></li>
+        <li><a href="#hibernate"><span>标签休眠</span></a></li>
+      </ul>
+    </div>
+
+    <div class="toc-group" data-group="resource">
+      <div class="toc-group-title">资源 · 下载</div>
+      <ul>
+        <li><a href="#sniffing"><span>资源嗅探</span></a></li>
+        <li><a href="#downloader"><span>外部下载器</span></a></li>
+        <li><a href="#download"><span>下载管理</span></a></li>
+        <li><a href="#scripts"><span>用户脚本</span></a></li>
+      </ul>
+    </div>
+
+    <div class="toc-group" data-group="data">
+      <div class="toc-group-title">数据 · 隐私</div>
+      <ul>
+        <li><a href="#bookmarks"><span>书签管理</span></a></li>
+        <li><a href="#history"><span>历史记录</span></a></li>
+        <li><a href="#passwords"><span>密码管理</span></a></li>
+        <li><a href="#proxy"><span>代理与订阅</span></a></li>
+        <li><a href="#incognito"><span>无痕模式</span></a></li>
+        <li><a href="#adblock"><span>广告拦截</span></a></li>
+        <li><a href="#extensions"><span>扩展管理</span></a></li>
+      </ul>
+    </div>
   </div>
- </section>
- <section class="compat" id="compatibility">
-  <div class="wrap details">
-   <div><div class="chapter">02 / 使用范围</div><h2>先了解预览版。</h2>
-    <p>5.0 采用 Rust、GPUI 与 CEF 原生架构。日常浏览、查阅和本机整理无需连接模型。</p>
-    <a class="textlink" href="https://github.com/dzejy/zhi-browser/releases/tag/v5.0.0-beta.4">完整发布说明 <svg><use href="#external"/></svg></a>
-   </div>
-   <div class="faq">
-    <details open><summary>Bitwarden 和 Meta Muse 在哪里用？</summary><p>从扩展、密码或 Agent 面板打开各自的独立直连窗口。首次使用需同意从商店获取扩展。普通标签不会共享登录和密码。已验证离线加载，尚未验证真实保险库填充和 Muse 实际接管。</p></details>
-    <details><summary>可以让 Agent 在后台做什么？</summary><p>核准的只读队列可依次阅读最多八页。批量整理和下载需要核对，控制权可以随时取回。协作测试曾有额外点击及退出超时，暂不建议交接敏感页面或无人值守操作。AI 个人套餐的真实授权与推理仍待验证。</p></details>
-    <details><summary>从 4.0 升级，原来的资料怎么办？</summary><p>所有用户安装同一个 5.0。它使用独立的资料目录，4.0 与历史测试版的资料不会自动混合。建议先用新档案体验，迁移时保留原资料的独立备份，部分凭据可能需要重新授权。</p></details>
-    <details><summary>怎样换回熟悉的首页？</summary><p>默认炫和雅都保留雪山、六组共 54 个网站与原作署名。首页设置里的「整理导航」可预览并恢复出厂导航。点击搜索框边的 Z 即可清雪。</p></details>
-   </div>
+</aside>
+
+<!-- 右侧使用场景 -->
+<aside class="roadmap-sidebar" id="roadmapSide">
+  <div class="rm-header">
+    <div class="rm-eyebrow">Zhi Browser</div>
+    <div class="rm-title">使用场景</div>
+    <a class="rm-sub" href="#roadmap">查看场景指南 ↓</a>
   </div>
- </section>
- <section class="download" id="download">
-  <div class="wrap lower">
-   <div><div class="chapter">03 / Windows x64</div><h2>智浏览器 5.0 <em>Beta 4</em></h2>
-    <a class="cta" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.4/Zhi-Browser-Setup-5.0.0-beta.4.exe"><svg><use href="#download-icon"/></svg>下载统一安装包</a>
-    <p class="meta">5.0.0-beta.4　·　212.7 MiB</p>
-    <a class="quiet" href="https://browser.zzhi.tech/4.0.html">查看 4.0 稳定版 <svg><use href="#external"/></svg></a>
-   </div>
-   <div class="integrity">
-    <h3>文件校验</h3>
-    <p>安装包与清单均附 Ed25519 独立签名。安装程序未嵌入 Windows 代码签名，系统可能显示未知发布者。</p>
-    <div class="digest"><span>SHA-256</span><button type="button" id="copy-btn"><svg><use href="#copy"/></svg><span aria-live="polite">复制</span></button></div>
-    <code id="hash">8c2063ce0d705b2cb2e4699b9eaf035716bc538ad771ad6a91f557e3d1cf03d8</code>
-    <div class="checks"><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.4/SHA256SUMS.txt">校验清单</a><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.4/SHA256SUMS.txt.sig">清单签名</a><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.4/Zhi-Browser-Setup-5.0.0-beta.4.exe.sig">安装包签名</a><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.4/zhi-browser-signing.pub">公钥</a></div>
-   </div>
+  <div class="rm-body">
+    <div class="rm-track"></div>
+    <div class="rm-list">
+
+      <div class="rm-item current">
+        <div class="rm-node"></div>
+        <div class="rm-arm"></div>
+        <a class="rm-card" href="#workspaces">
+          <div class="rm-meta">
+            <div class="rm-version">日常</div>
+            <div class="rm-tag">账号</div>
+          </div>
+          <div class="rm-name">分开工作和生活 ↓</div>
+          <div class="rm-desc">给公司和个人账号分配不同环境，点彩色按钮就能切换。</div>
+        </a>
+      </div>
+
+      <div class="rm-item done">
+        <div class="rm-node"></div>
+        <div class="rm-arm"></div>
+        <a class="rm-card" href="#splitview">
+          <div class="rm-meta">
+            <div class="rm-version">查阅</div>
+            <div class="rm-tag">分屏</div>
+          </div>
+          <div class="rm-name">比对几份报价 ↓</div>
+          <div class="rm-desc">把规格、价格和售后条款摆在一起，最多同时看四页。</div>
+        </a>
+      </div>
+
+      <div class="rm-item done">
+        <div class="rm-node"></div>
+        <div class="rm-arm"></div>
+        <a class="rm-card" href="#notes">
+          <div class="rm-meta">
+            <div class="rm-version">研究</div>
+            <div class="rm-tag">摘录</div>
+          </div>
+          <div class="rm-name">写有出处的笔记 ↓</div>
+          <div class="rm-desc">选中原句存入资料库，结论按编号跳回出处。</div>
+        </a>
+      </div>
+
+      <div class="rm-item done">
+        <div class="rm-node"></div>
+        <div class="rm-arm"></div>
+        <a class="rm-card" href="#tech">
+          <div class="rm-meta">
+            <div class="rm-version">协作</div>
+            <div class="rm-tag">Agent</div>
+          </div>
+          <div class="rm-name">让助手读指定页 ↓</div>
+          <div class="rm-desc">核对阅读清单，授予限时只读权限，随时取回。</div>
+        </a>
+      </div>
+
+      <div class="rm-item done">
+        <div class="rm-node"></div>
+        <div class="rm-arm"></div>
+        <a class="rm-card" href="#download">
+          <div class="rm-meta">
+            <div class="rm-version">资料</div>
+            <div class="rm-tag">下载</div>
+          </div>
+          <div class="rm-name">收好课程文件 ↓</div>
+          <div class="rm-desc">按来源整理讲义、图片和文档，在下载中心查看进度。</div>
+        </a>
+      </div>
+    </div>
   </div>
- </section>
-</main>
-<footer><div class="wrap bar"><span>© 2026　@Dzejy · Zhi Browser</span><a href="https://github.com/dzejy/zhi-browser/issues">反馈问题</a><a href="https://github.com/dzejy/zhi-browser/releases">历史版本</a><a href="#top">返回顶部 ↑</a></div></footer>
-<dialog aria-label="首页大图"><form method="dialog"><button aria-label="关闭大图">×</button></form><img alt="" id="full"></dialog>
-</body></html>
+  <div class="rm-footer-glow"></div>
+</aside>
+
+<!-- Hero -->
+<section class="hero" id="hero">
+  <div class="hero-content">
+    <div class="release-copy">
+      <div class="hero-badge"><span class="dot"></span>Windows 桌面浏览器 · 公开预览</div>
+      <h1>Zhi Browser<br><span class="grad">智浏览器</span></h1>
+      <p class="hero-sub">雪落在六张磨砂卡片上。用彩色工作区切换账号，把几页资料并排打开，和 AI 一起读，随手记下出处。</p>
+      <div class="hero-actions">
+        <a class="btn-primary" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/Zhi-Browser-Setup-5.0.0-beta.5.exe">下载 Windows x64 版</a>
+        <a class="btn-secondary" href="#highlights">浏览功能 ↓</a>
+      </div>
+      <div class="release-info">5.0.0-beta.5 · 212.7 MiB · 未做 Windows 代码签名</div>
+      <div class="release-links">
+        <a href="#region-basics">探索工作区 ↓</a>
+        <a href="#verification">查看 SHA-256 校验值</a>
+      </div>
+    </div>
+    <figure class="product-view">
+      <a href="./v5/home-beta5.webp" aria-label="放大查看雪山首页"><img src="./v5/home-beta5.webp" alt="炫风格雪山首页，彩色工作区按钮和六张磨砂导航卡片" width="2884" height="1859" fetchpriority="high"></a>
+      <figcaption>炫 · 雪山首页 <a href="#classic-home">观看清雪演示 ↓</a></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="stats" id="highlights" aria-label="主要功能">
+  <div class="stats-grid">
+    <a class="stat-card" href="#workspaces"><div class="stat-num">独立工作区</div><div class="stat-label">一个账号，一套环境</div><div class="stat-desc">按身份保存会话和常用线路</div></a>
+    <a class="stat-card" href="#tabs"><div class="stat-num">动态标签</div><div class="stat-label">把搜索存成文件夹</div><div class="stat-desc">按标题、网址和路径自动归类</div></a>
+    <a class="stat-card" href="#splitview"><div class="stat-num">多页对照</div><div class="stat-label">最多四页同屏</div><div class="stat-desc">读原文、查资料、核对数据</div></a>
+    <a class="stat-card" href="#ai-sidebar"><div class="stat-num">AI 研究</div><div class="stat-label">多个模型一起读</div><div class="stat-desc">对照不同回答，回到原文核实</div></a>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<!-- 区域 1：浏览基础 -->
+<div class="region" id="region-basics">
+  <div class="region-bg basics"></div>
+  <section class="section">
+    <div class="section-header">
+      <div class="section-tag">🧭 浏览基础</div>
+      <h2 class="section-title">把相关网页<span class="grad">放在一起</span></h2>
+      <p class="section-desc">用工作区收好同一主题的标签。需要比对两份资料时，打开分屏，两页就能并排读。</p>
+    </div>
+
+    <div class="feature-detail" id="tabs">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">📑</div>
+        <div class="feature-info">
+          <div class="feature-cat">标签与会话</div>
+          <h2>动态标签与会话恢复</h2>
+          <p class="feature-desc">把常用的搜索存成动态文件夹。每次打开，都能看到当前符合条件的网页。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>一次整理一组标签</h3>
+          <ul>
+            <li>按标题、网址或路径查找标签，也能集中查看打开的 GitHub PR、网站变化和进行中的协作。</li>
+            <li>固定标签可收进最多六层文件夹。把常用网站设为常驻应用，悬停就能预览最近打开的页面。</li>
+            <li>标签可横排或竖排，支持分组、归位、批量处理和归档。关闭的标签用 Ctrl + Shift + T 找回。</li>
+            <li>按 Alt + S 记录出发页。临时插入另一件事时点「暂放并返回」，下次从「继续」恢复现场。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">找回刚才的网页</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>Ctrl + Shift + A</h4>
+              <p>输入标题或网址的一部分，在打开的标签中找到目标。多次用到同一组结果时，可以在标签管理里保存搜索。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="splitview">
+      <div class="feature-header">
+        <div class="feature-icon-box">🪟</div>
+        <div class="feature-info">
+          <div class="feature-cat">多窗口</div>
+          <h2>分屏浏览与多页对照</h2>
+          <p class="feature-desc">从左右两页开始，最多把四个网页放在同一个窗口。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">按 <strong>Ctrl + 反斜线</strong> 进入分屏对照。先配对两页，再打开分屏添加其他资料。</div>
+          <h3>适用场景</h3>
+          <ul>
+            <li><strong>一边看资料一边看 AI</strong>：左侧看网页资料，右侧与 AI 对话</li>
+            <li><strong>一边读网页一边查文档</strong>：对照阅读文档和教程</li>
+            <li><strong>比较商品</strong>　把几家店的价格、尺寸和保修条款放在一起看</li>
+            <li><strong>核对出处</strong>　并排阅读报告、引文和原始数据</li>
+          </ul>
+          <h3>功能特点</h3>
+          <ul>
+            <li>分别操作各格里的网页，保留其他页面作参考。</li>
+            <li>窗口收窄后用切换条选页，拉宽后恢复并排显示。</li>
+            <li>临时查阅的页面也可以转成标签或加入对照。</li>
+            <li>对照结束后退出分屏，继续浏览。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🪟</span>
+              <h4>分屏浏览</h4>
+              <p>左右并排 · 四格对照 · 窄窗切换</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>左右分屏</span><span>对比阅读</span><span>最多四页</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="workspaces">
+      <div class="feature-header">
+        <div class="feature-icon-box">🗂️</div>
+        <div class="feature-info">
+          <div class="feature-cat">空间管理</div>
+          <h2>独立工作区</h2>
+          <p class="feature-desc">用颜色区分项目，用不同环境分开账号、网站会话和线路。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">为每个项目建一个<strong>工作区</strong>。要让两个账号分别保持登录，就给它们分配不同环境。复用同一个环境时，两个工作区会共享网站会话。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li>工作区旁的加号用来新建工作区。标签旁的加号只在当前组里开一页。</li>
+            <li>点击彩色按钮、在按钮上滚动或水平滑动，都能换到另一组网页。</li>
+            <li>悬停打开工作区小地图，先看身份、线路、标签、下载、媒体和任务。</li>
+            <li>Alt + 数字键直达常用工作区，Ctrl + Alt + W 打开一览，Alt + Shift + 左方向键回到上一区。</li>
+          </ul>
+          <h3>适用场景</h3>
+          <ul>
+            <li>把项目的文档、看板和参考资料放在一起。</li>
+            <li>给课程单开一个工作区，下次接着看上次的讲义。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🗂️</span>
+              <h4>一键切换</h4>
+              <p>工作账号 · 个人账号 · 各自的固定线路</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>工作区</span><span>图标</span><span>分组</span><span>切换</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="fullscreen">
+      <div class="feature-header">
+        <div class="feature-icon-box">⛶</div>
+        <div class="feature-info">
+          <div class="feature-cat">显示模式</div>
+          <h2>全屏模式</h2>
+          <p class="feature-desc">按 F11 收起浏览器工具栏，把更多屏幕空间留给网页。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight"><strong>全屏模式</strong>用于沉浸式浏览：观看视频、阅读长文、做演示时，让屏幕只剩下内容。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li><strong>F11 快捷键</strong>：一键进入/退出全屏</li>
+            <li>阅读长文章时可以同时开启阅读模式。</li>
+            <li>演示结束后再按 F11，回到原标签继续操作。</li>
+          </ul>
+          <h3>使用场景</h3>
+          <ul>
+            <li>看视频时可在支持的播放器上开启画中画，随时返回原页。</li>
+            <li>长文章沉浸阅读</li>
+            <li>开发调试时最大化网页区域</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">⛶</span>
+              <h4>全屏模式</h4>
+              <p>F11 进入，再按一次退出</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>F11</span><span>沉浸</span><span>无干扰</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="dark">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">🎨</div>
+        <div class="feature-info">
+          <div class="feature-cat">主题与布局</div>
+          <h2>炫与雅，两种浏览风格</h2>
+          <p class="feature-desc">默认的「炫」把雪山映进透亮的玻璃卡片，左上角用彩色按钮区分工作区。「雅」用清晰的分区、字重和轮廓安排同一套工具。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>首页、外观与布局</h3>
+          <ul>
+            <li>六张磨砂卡片收好 54 个常用网站。进入「整理导航」调整链接，也能预览并恢复出厂导航。</li>
+            <li>默认深空黑配绯红，选中标签下方有彩色流光。壁纸、主题色和界面密度分别设置，常用工具可以重排并保存为布局预设。</li>
+            <li>网页里可自动收起工具栏，移到顶边就能唤出。竖排时也能从工作区所在的侧边唤出。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">布局预设</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>让工具跟着手走</h4>
+              <p>左边点开的工具在左边展开，右边也一样。想一直看着笔记或 AI 回答，就把面板停靠在一侧，或单独开窗，用完再合并回来。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="divider"></div>
+
+<section class="section classic" id="classic-home">
+  <div class="section-header">
+    <div class="section-tag">雪山首页 · 清雪演示</div>
+    <h2 class="section-title">雪落下来，<span class="grad">一键清雪</span></h2>
+    <p class="section-desc">移动鼠标，细雪会沿着轨迹落下。点一下扫开局部积雪，点圆形 Z 清空积雪，放大搜索框。再点一次，六张导航卡片回到眼前。视频演示经典首页的清雪效果。</p>
+  </div>
+  <video controls playsinline preload="none" width="1600" height="870" poster="./classic-home.webp" aria-label="经典首页飘雪、积雪与背景渐进放大演示，无声">
+    <source src="./classic-home.mp4" type="video/mp4">
+    <a href="./classic-home.mp4">观看经典首页演示</a>
+  </video>
+</section>
+
+<!-- 区域 2：AI · 阅读 -->
+<div class="region" id="region-ai">
+  <div class="region-bg ai"></div>
+  <section class="section">
+    <div class="section-header">
+      <div class="section-tag">🤖 AI · 阅读</div>
+      <h2 class="section-title">读到哪里，<span class="grad">问到哪里</span></h2>
+      <p class="section-desc">在设置里接入自己的 AI 服务，就能总结当前网页、解释选中的段落，也能针对回答继续追问。</p>
+    </div>
+
+    <div class="feature-detail" id="ai-sidebar">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">💬</div>
+        <div class="feature-info">
+          <div class="feature-cat">AI 侧边栏</div>
+          <h2>让几个模型一起读</h2>
+          <p class="feature-desc">把网页、摘录和笔记放在一起提问。并排看不同模型的回答，请它们互相审阅，再循着出处核对。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>自己选择模型和发送范围</h3>
+          <ul>
+            <li>在 AI 服务里配置接口、模型、路由和超时，检查连接后再开始。回答可以边生成边读，也能停止或单独重试。</li>
+            <li>发送前核对接收方和选中的内容。修改选段要重新预览，停止生成无法撤回服务已收到的资料。</li>
+            <li>也可为本次运行开启 ChatGPT 官方订阅授权入口，登录资格和可用模型由服务方决定。</li>
+            <li>不接模型也能在本机整理摘录、写笔记、对照来源和导出研究成果。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">多页对比示例</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>“这几篇文章的结论有哪些分歧？”</h4>
+              <p>可以追问每个观点的依据，再回到对应网页核对原文。生成中可以停止，失败后可以重试。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="reading">
+      <div class="feature-header">
+        <div class="feature-icon-box">📖</div>
+        <div class="feature-info">
+          <div class="feature-cat">阅读体验</div>
+          <h2>阅读模式</h2>
+          <p class="feature-desc">清理网页中的干扰元素，让文章阅读更加纯净舒适</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">打开<strong>阅读模式</strong>，把文章正文单独展开。遇到想留存的资料，用「存入资料库」保存提取的正文。</div>
+          <h3>适用场景</h3>
+          <ul>
+            <li><strong>新闻文章</strong>：阅读新闻资讯时，过滤广告和推荐内容</li>
+            <li><strong>博客内容</strong>：专注阅读博客文章，不受页面干扰</li>
+            <li><strong>文档页面</strong>：阅读技术文档、教程等资料</li>
+            <li><strong>长文本网页</strong>：阅读小说、论文等长篇内容</li>
+          </ul>
+          <h3>功能特点</h3>
+          <ul>
+            <li>自动识别文章正文区域</li>
+            <li>需要改动原网页时，可在站点工具中调整字体和颜色。</li>
+            <li>隐藏干扰元素，预览样式，随时撤销。</li>
+            <li>对照摘录与全文时，先用预览核实同名来源。</li>
+            <li>退出阅读模式即可回到原网页</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">📖</span>
+              <h4>阅读模式</h4>
+              <p>纯净阅读 · 广告过滤 · 专注体验</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>广告过滤</span><span>排版优化</span><span>纯净阅读</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="translate">
+      <div class="feature-header">
+        <div class="feature-icon-box">🌐</div>
+        <div class="feature-info">
+          <div class="feature-cat">语言工具</div>
+          <h2>翻译功能</h2>
+          <p class="feature-desc">想弄懂一句话，可以翻译选区。想通读一篇文章，可以把中文译文放在原段落下方。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">选择<strong>翻译服务</strong>，按 Alt + T 翻译当前页。提交前核对要发送给服务的文章段落。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li>只读一句时，选中文字再翻译。</li>
+            <li>读整篇时，按段落核对原文和译文。</li>
+            <li>若页面内容发生变化，回到原文重新选择。</li>
+          </ul>
+          <h3>回到原文</h3>
+          <ul>
+            <li>可以停止后续翻译，已经提交的内容仍由所选服务处理。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🌐</span>
+              <h4>翻译功能</h4>
+              <p>划词 · 整页 · 双语对照</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>划词翻译</span><span>整页翻译</span><span>AI 翻译</span><span>双语</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="notes">
+      <div class="feature-header">
+        <div class="feature-icon-box">📝</div>
+        <div class="feature-info">
+          <div class="feature-cat">记录工具</div>
+          <h2>快捷笔记与研究资料库</h2>
+          <p class="feature-desc">选中原句按 Alt + N，把网页摘录、来源和自己的想法保存在一起。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">用「保存网页选段」留下原句。在两份资料中分别选「加入对照」，再<strong>写对照笔记</strong>，每条结论都能按编号回到出处。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li>笔记里按回车换行，Ctrl + S 保存。保存失败时保留草稿，稍后可重试。</li>
+            <li>结论有多行时，为每份出处指定对应行。正文改动后可以重新核对。</li>
+            <li>重新打开时查看来源差异，复查原句、引用和缺失的资料。</li>
+            <li>「另存研究成果」可导出 Markdown、HTML、引用清单、PDF 或 Excel。输出前预览内容和来源。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">📝</span>
+              <h4>从结论回到原文</h4>
+              <p>网页摘录 · 对照笔记 · 引用与导出</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>Alt + N</span><span>摘录</span><span>Ctrl + S</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="divider"></div>
+
+<!-- 区域 3：效率工具 -->
+<div class="region" id="region-tools">
+  <div class="region-bg tools"></div>
+  <section class="section">
+    <div class="section-header">
+      <div class="section-tag">🛠️ 效率工具</div>
+      <h2 class="section-title">给常用操作<span class="grad">配上快捷键</span></h2>
+      <p class="section-desc">为常用网站设好偏好，用手势切换标签，或截下网页里值得留下的一段。</p>
+    </div>
+
+    <div class="feature-detail" id="rules">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">⚙️</div>
+        <div class="feature-info">
+          <div class="feature-cat">效率工具</div>
+          <h2>个人规则与任务</h2>
+          <p class="feature-desc">经常重复的操作，可以为网站设规则，也可以编成命令链，先试算再执行。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>从网站偏好到定期关注</h3>
+          <ul>
+            <li>给常看的文档设好缩放比例，给视频网站指定播放速度。</li>
+            <li>为常下载资料的站点记住保存目录，按来源整理文件。</li>
+            <li>用任务模板组合多个步骤，核对每一步的对象和权限，再用快捷动作触发。</li>
+            <li>关注网站后，查看页面变化再决定是否采纳。错过计划任务时，可以决定是否补跑。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">规则管理</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>执行前先看影响范围</h4>
+              <p>在规则中心查看试算结果和冲突提示。导入外部规则后，逐条检查权限和启用状态。任务执行后可回看状态。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="gestures">
+      <div class="feature-header">
+        <div class="feature-icon-box">🖱️</div>
+        <div class="feature-info">
+          <div class="feature-cat">快捷操作</div>
+          <h2>鼠标手势</h2>
+          <p class="feature-desc">按住鼠标右键画轨迹，松开后执行一次。还可设置侧键和超级拖拽。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight"><strong>鼠标手势</strong>让你通过按住鼠标右键并移动鼠标，画出特定轨迹，即可快速执行各种浏览器操作。</div>
+          <h3>支持的手势</h3>
+          <ul>
+            <li><strong>← 向左</strong>：后退到上一页</li>
+            <li><strong>→ 向右</strong>：前进到下一页</li>
+            <li><strong>↑</strong> 回到页首，<strong>→↓</strong> 滚到页尾</li>
+            <li><strong>↓</strong> 新建标签，<strong>↓→</strong> 关闭当前标签</li>
+            <li><strong>↑↓</strong> 刷新网页，<strong>↓↑</strong> 停止加载</li>
+            <li><strong>←→</strong> 恢复上一个关闭的标签</li>
+          </ul>
+          <h3>功能特点</h3>
+          <ul>
+            <li>自定义最多四段的手势轨迹，分配给阅读、翻译、分屏等动作。</li>
+            <li>把选中文字、链接或图片拖到网页底部提示区，分别搜索、打开或预览保存。按 Esc 取消。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🖱️</span>
+              <h4>鼠标手势</h4>
+              <p>快捷操作 · 手势识别 · 效率提升</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>后退</span><span>前进</span><span>刷新</span><span>关闭</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="shortcuts">
+      <div class="feature-header">
+        <div class="feature-icon-box">⌨️</div>
+        <div class="feature-info">
+          <div class="feature-cat">键盘操作</div>
+          <h2>快捷键系统</h2>
+          <p class="feature-desc">给查找、书签和标签页操作设置顺手的按键</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">打开<strong>快捷键编辑器</strong>，按功能名称或组合键查找命令。点选当前按键，直接按下想用的新组合。</div>
+          <h3>常用默认快捷键</h3>
+          <ul>
+            <li><strong>Ctrl + Shift + A</strong> 搜索已打开或最近关闭的标签</li>
+            <li><strong>Ctrl + T</strong>：新建标签页</li>
+            <li><strong>Ctrl + W</strong>：关闭标签页</li>
+            <li><strong>Ctrl + Shift + T</strong>：恢复关闭的标签</li>
+            <li><strong>Ctrl + L</strong>：聚焦地址栏</li>
+            <li><strong>Ctrl + F</strong>：页内查找</li>
+            <li><strong>Ctrl + D</strong>：添加书签</li>
+            <li><strong>Ctrl + H</strong>：打开历史</li>
+            <li><strong>Ctrl + J</strong>：打开下载</li>
+            <li><strong>Ctrl + K</strong>　打开命令面板</li>
+            <li><strong>F11</strong>：全屏切换</li>
+          </ul>
+          <h3>自定义</h3>
+          <ul>
+            <li>可以停用单个快捷键，也可以恢复默认按键。</li>
+            <li>组合键已绑定其他命令时，编辑器会指出冲突的功能。</li>
+            <li>全局热键遇到系统占用时会有提示，可以换键或稍后重试。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">⌨️</span>
+              <h4>快捷键系统</h4>
+              <p>按键编辑 · 冲突提示 · 恢复默认</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>Ctrl+T</span><span>Ctrl+W</span><span>F11</span><span>自定义</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="webpanel">
+      <div class="feature-header">
+        <div class="feature-icon-box">📌</div>
+        <div class="feature-info">
+          <div class="feature-cat">侧边栏</div>
+          <h2>侧边栏网页面板</h2>
+          <p class="feature-desc">把常看的网页留在一侧，临时查个词也不用离开原来的文章。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight"><strong>侧边栏网页面板</strong>让你可以把常用网站固定在侧边栏，随时快速访问，不用新开标签页。</div>
+          <h3>适用场景</h3>
+          <ul>
+            <li><strong>AI 聊天页面</strong>：ChatGPT、Claude、通义千问等</li>
+            <li><strong>翻译工具</strong>：Google 翻译、DeepL、有道翻译等</li>
+            <li><strong>搜索页面</strong>：Google、百度、Bing 等</li>
+            <li><strong>文档页面</strong>：文档、笔记、知识库</li>
+            <li><strong>常用站点</strong>：常用的工具网站、论坛等</li>
+          </ul>
+          <h3>功能特点</h3>
+          <ul>
+            <li>按 Ctrl + Alt + P 临时预览，看完按 Esc 返回原处。</li>
+            <li>要留下来细读，可以转为标签或加入分屏对照。</li>
+            <li>点工具栏的闪电打开快查。输入关键词，回车在新标签搜索，Shift + Enter 用小窗查阅。</li>
+            <li>按 Ctrl + Alt + O 打开 Little Zhi。地址栏按 Shift + Enter 也能把网址送到小窗。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">📌</span>
+              <h4>Little Zhi</h4>
+              <p>临时查阅 · 小窗浏览 · 返回原页</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>AI 聊天</span><span>翻译</span><span>搜索</span><span>文档</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="screenshot">
+      <div class="feature-header">
+        <div class="feature-icon-box">📷</div>
+        <div class="feature-info">
+          <div class="feature-cat">截屏标注</div>
+          <h2>截图工具</h2>
+          <p class="feature-desc">框选网页区域，标注后可复制、保存或置顶</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">按 Alt + A 打开<strong>截图工具</strong>，拖出选区后即可标注。需要截取整篇网页时，可单独使用长截图。</div>
+          <h3>截图模式</h3>
+          <ul>
+            <li><strong>区域截图</strong>：拖动鼠标框住所需内容，按 Esc 可取消</li>
+            <li><strong>长截图</strong>　按 Alt + L 截取完整长页，拼接范围受页面大小限制。</li>
+          </ul>
+          <h3>标注工具</h3>
+          <ul>
+            <li>用方框、箭头、画笔和高亮标出重点。</li>
+            <li>添加文字或马赛克，敏感内容用实色遮挡。</li>
+            <li>可选择标注颜色，也可撤销上一步</li>
+          </ul>
+          <h3>保存与复制</h3>
+          <ul>
+            <li>点「保存」选择位置，保存为 PNG 图片</li>
+            <li>复制到剪贴板</li>
+            <li>固定到桌面作贴图，或把图片和出处一起保存为笔记。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">📷</span>
+              <h4>截图工具</h4>
+              <p>区域 · 整页 · 标注 · 贴图</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>区域</span><span>长截图</span><span>标注</span><span>贴图</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="hibernate">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">🌙</div>
+        <div class="feature-info">
+          <div class="feature-cat">标签管理</div>
+          <h2>标签休眠与自动归档</h2>
+          <p class="feature-desc">按工作区设定休眠与归档，腾出后台页面占用的资源。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>自动休眠会跳过哪些标签</h3>
+          <ul>
+            <li>当前正在查看的标签和需要保持运行的页面。</li>
+            <li>有未提交表单、正在播放媒体或执行任务的页面可能受到保护。</li>
+            <li>在性能面板查看保护原因，重要的编辑内容记得先保存。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">批量操作</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>一次休眠多个标签</h4>
+              <p>在标签管理中选中一组暂时不用的页面，批量休眠。已告一段落的项目也可以归档。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="divider"></div>
+
+<!-- 区域 4：资源 · 下载 -->
+<div class="region" id="region-resource">
+  <div class="region-bg resource"></div>
+  <section class="section">
+    <div class="section-header">
+      <div class="section-tag">📦 资源 · 下载</div>
+      <h2 class="section-title">找到网页里的<span class="grad">媒体文件</span></h2>
+      <p class="section-desc">在网页中播放音视频、查看内嵌文档时，打开资源列表。可用的文件取决于网站和资源类型。</p>
+    </div>
+
+    <div class="feature-detail" id="sniffing">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">🎞️</div>
+        <div class="feature-info">
+          <div class="feature-cat">资源管理</div>
+          <h2>资源嗅探</h2>
+          <p class="feature-desc">按标签页查看加载的视频、音频、图片和文档。嗅探和内置下载沿用来源页的环境。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>在当前页查找文件</h3>
+          <ul>
+            <li>资源列表会去重。按文件名搜索，或按大小筛选，预览需要的资源。</li>
+            <li>选中多条记录即可批量下载，也可以复制原始链接。</li>
+            <li>可以对接 IDM、FDM、NDM 或自定义下载器。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">使用示例</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>找出内嵌的 PDF</h4>
+              <p>在网页中打开文档，再查看当前标签的资源列表。找到对应文件后，复制链接或直接下载。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="downloader">
+      <div class="feature-header">
+        <div class="feature-icon-box">💾</div>
+        <div class="feature-info">
+          <div class="feature-cat">下载工具</div>
+          <h2>外部下载器对接</h2>
+          <p class="feature-desc">把文件链接发送给电脑上已安装的 IDM、FDM 或 NDM</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">检测本机的<strong>外部下载器</strong>，核对程序位置后交接链接。外部程序自行管理账号、代理与进度，实际支持取决于客户端。</div>
+          <h3>支持的下载器</h3>
+          <ul>
+            <li><strong>IDM</strong>：Internet Download Manager</li>
+            <li><strong>FDM</strong>：Free Download Manager</li>
+            <li><strong>NDM</strong>：Neat Download Manager</li>
+            <li><strong>其他本地下载工具</strong>：自定义下载器路径</li>
+          </ul>
+          <h3>功能特点</h3>
+          <ul>
+            <li>检测常见安装路径，也可手动填写程序位置。</li>
+            <li>外部程序可能保存网址。交接后到对应程序核实下载是否开始。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">💾</span>
+              <h4>外部下载器</h4>
+              <p>IDM · FDM · NDM · 更多</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>IDM</span><span>FDM</span><span>NDM</span><span>下载</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="download">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">📥</div>
+        <div class="feature-info">
+          <div class="feature-cat">资源与下载</div>
+          <h2>下载中心</h2>
+          <p class="feature-desc">按 Ctrl + J 查看正在下载、等待中和已完成的任务。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>管理下载队列</h3>
+          <ul>
+            <li>设置并发任务数、每个任务的限速和网络异常时的自动重试次数。</li>
+            <li>多线程分段下载与断点续传取决于服务器支持。</li>
+            <li>按文件类型或来源站点分类。清除下载记录后，磁盘上的文件依然保留。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">保存位置</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>不同网站，分开存放</h4>
+              <p>给常用站点记住各自的保存目录。下载前查看来源，确认文件名和同名冲突。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="scripts">
+      <div class="feature-header">
+        <div class="feature-icon-box">🎭</div>
+        <div class="feature-info">
+          <div class="feature-cat">扩展增强</div>
+          <h2>用户脚本引擎</h2>
+          <p class="feature-desc">用 .user.js 脚本为常用网站调整样式、添加操作</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">在用户脚本面板检查 <strong>.user.js</strong> 的网址匹配范围和权限，启用后只在符合条件的页面运行。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li>按需安装脚本，例如给特定网站调整样式或增加快捷操作。</li>
+            <li>在脚本列表中查看名称和版本，单独启用、停用或移除。</li>
+          </ul>
+          <h3>脚本能力</h3>
+          <ul>
+            <li>各脚本在独立环境中运行，并根据网址匹配规则决定是否加载。</li>
+            <li>支持部分 GM 接口，包括脚本数据读写和同次运行内的值变化监听。需要 Tampermonkey 时可打开专用扩展窗口。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🎭</span>
+              <h4>用户脚本</h4>
+              <p>网址匹配 · 独立启停</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>脚本管理</span><span>自动化</span><span>网站增强</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="divider"></div>
+
+<!-- 区域 5：数据 · 隐私 -->
+<div class="region" id="region-data">
+  <div class="region-bg data"></div>
+  <section class="section">
+    <div class="section-header">
+      <div class="section-tag">🔐 数据 · 隐私</div>
+      <h2 class="section-title">管理书签和<span class="grad">浏览记录</span></h2>
+      <p class="section-desc">查找收藏和浏览记录，管理密码、代理和站点规则。迁移资料时可先在副本中预览，按需导入并处理冲突。</p>
+    </div>
+
+    <div class="feature-detail" id="bookmarks">
+      <div class="feature-header">
+        <div class="feature-icon-box">📚</div>
+        <div class="feature-info">
+          <div class="feature-cat">收藏管理</div>
+          <h2>书签管理</h2>
+          <p class="feature-desc">把常用网址放进书签栏，收藏多了也能按文件夹找到</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">按 <strong>Ctrl + D</strong> 收藏当前页。在书签面板里可以编辑名称、网址和所属文件夹，也能直接打开收藏的网页。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li>按<strong>标题或网址</strong>搜索，或只查看某个文件夹。</li>
+            <li>在面板里<strong>手动添加</strong>网址，填上名称和文件夹。</li>
+            <li>在<strong>新标签页</strong>打开书签，或复制链接发给别人。</li>
+            <li>按 <strong>Ctrl + Shift + B</strong> 显示或收起书签栏。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">📚</span>
+              <h4>书签管理</h4>
+              <p>收藏 · 整理 · 快速访问</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>收藏</span><span>文件夹</span><span>编辑</span><span>搜索</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="history">
+      <div class="feature-header">
+        <div class="feature-icon-box">⏰</div>
+        <div class="feature-info">
+          <div class="feature-cat">历史管理</div>
+          <h2>历史记录</h2>
+          <p class="feature-desc">记得网页标题里的一个词，也能找回之前看过的页面</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">按 <strong>Ctrl + H</strong> 打开历史记录。知道是哪天看的就按日期找，只记得网站名称也可以搜。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li>在本地资料与历史中选择要管理的身份，查看记录和容量。</li>
+            <li>输入<strong>标题或网址的一部分</strong>即可筛选记录。</li>
+            <li>为网站设置保留期限和容量，清理前核对选中的记录。</li>
+            <li>清理历史会让对应的搜索索引和原文定位失效。独立笔记、书签、摘录与下载文件仍保留。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">⏰</span>
+              <h4>历史记录</h4>
+              <p>找回网页 · 设置保留范围</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>历史</span><span>搜索</span><span>删除</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="passwords">
+      <div class="feature-header">
+        <div class="feature-icon-box">🔑</div>
+        <div class="feature-info">
+          <div class="feature-cat">凭证管理</div>
+          <h2>密码管理</h2>
+          <p class="feature-desc">在本机保存密码，登录时点选账号填入</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">浏览器提供<strong>本机密码管理</strong>，保存和填入前核对网站与账号。需要使用 Bitwarden 时，从密码面板进入它的独立窗口。</div>
+          <h3>主要功能</h3>
+          <ul>
+            <li><strong>保存与更新</strong>　在可信的 HTTPS 登录页登记或更新账号，先核对当前身份和网站。</li>
+            <li><strong>点选填写</strong>　仅在原网站、同一环境中填写符合条件的登录表单，不自动提交。</li>
+            <li><strong>本机密码库</strong>　可以从列表中移除不用的账号。</li>
+            <li><strong>本地加密</strong>　凭据加密保存在当前 Windows 用户和环境中。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">扩展窗口</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🔑</span>
+              <h4>Bitwarden</h4>
+              <p>登录、解锁和填充由扩展处理，仅限它自己的窗口，普通标签仍用本机密码管理。</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>本地</span><span>加密</span><span>点选填充</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="proxy">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">🌐</div>
+        <div class="feature-info">
+          <div class="feature-cat">网络配置</div>
+          <h2>代理与订阅</h2>
+          <p class="feature-desc">为不同身份固定线路。切换前先看当前环境、受影响的页面和已有连接。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>管理连接</h3>
+          <ul>
+            <li>收藏常用节点，测试延迟并查看连接诊断。</li>
+            <li>用站点路由设置分流和直连例外，检查不同规则之间的冲突。</li>
+            <li>加密保存订阅，手动或定时更新。临时切换线路时可选「仅切换 30 分钟」。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">切换节点</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>新连接使用新配置</h4>
+              <p>已经建立的连接可能仍在使用原来的路径。需要核实时，可在网络代理设置中查看诊断结果。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="incognito">
+      <div class="feature-header">
+        <div class="feature-icon-box" aria-hidden="true">🕶️</div>
+        <div class="feature-info">
+          <div class="feature-cat">隐私保护</div>
+          <h2>无痕标签</h2>
+          <p class="feature-desc">以临时会话打开网页，和日常使用的登录状态分开。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>无痕页的数据范围</h3>
+          <ul>
+            <li>不写入浏览历史、最近关闭列表或重启快照，也不生成网页预览。</li>
+            <li>主动下载到磁盘上的文件仍会保留。</li>
+            <li>网站和网络服务仍可能看到访问请求。</li>
+          </ul>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">外部窗口</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <h4>临时与无痕会话</h4>
+              <p>临时、无痕和指定代理的窗口不提供扩展网站交接。需要使用扩展时，可在独立窗口中访问网站。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="adblock">
+      <div class="feature-header">
+        <div class="feature-icon-box">🛡️</div>
+        <div class="feature-info">
+          <div class="feature-cat">广告防护</div>
+          <h2>广告拦截</h2>
+          <p class="feature-desc">基于规则的广告与追踪器拦截，让网页清爽起来</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>功能介绍</h3>
+          <div class="highlight">按身份配置<strong>广告拦截</strong>，可按域名、资源类型和路径匹配，支持有限的正则表达式，还能清理部分统计参数。先离线试算，检查后再保存。</div>
+          <h3>页面显示不全时</h3>
+          <p>检查例外规则，临时暂停或恢复上一份配置。需要 uBlock Origin Lite 时，可从过滤面板打开它的独立窗口。</p>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🛡️</span>
+              <h4>广告拦截</h4>
+              <p>内置规则 · 拦截记录 · 白名单</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>规则</span><span>例外</span><span>离线试算</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-detail" id="extensions">
+      <div class="feature-header">
+        <div class="feature-icon-box">🧩</div>
+        <div class="feature-info">
+          <div class="feature-cat">生态扩展</div>
+          <h2>扩展管理</h2>
+          <p class="feature-desc">普通标签可从本机清单或 CRX 包安装受支持的扩展，按需启用或停用。另有四种独立扩展窗口，各自保存资料。</p>
+        </div>
+      </div>
+      <div class="feature-content">
+        <div class="feature-text">
+          <h3>选择扩展</h3>
+          <p>从扩展面板或对应工具打开 <strong>Bitwarden、Meta Muse、uBlock Origin Lite、Tampermonkey</strong>。首次使用前核对权限，确认后从商店获取签名包。</p>
+          <h3>交接网站</h3>
+          <p>受支持的普通 HTTPS 网页可只交接网站首页。独立窗口使用直连，不复制原标签的登录资料。扩展功能取决于账号、网站和服务授权。</p>
+        </div>
+        <div class="feature-preview">
+          <div class="preview-title">功能示意</div>
+          <div class="preview-demo">
+            <div class="preview-inner">
+              <span class="icon-large">🧩</span>
+              <h4>Meta Muse</h4>
+              <p>在自己的窗口打开面板和网站。普通浏览窗口不交给 Muse 控制。</p>
+            </div>
+          </div>
+          <div class="preview-tags"><span>扩展</span><span>权限</span><span>开发者</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="divider"></div>
+
+<section class="section">
+  <div class="section-header">
+    <div class="section-tag">🤖 AI 深度集成</div>
+    <h2 class="section-title">同一篇文章，<span class="grad">换个问法</span></h2>
+    <p class="section-desc">下面是四个可以直接问模型的问题。点开引用，核对原文再下结论。</p>
+  </div>
+
+  <div class="features-grid-4">
+    <div class="feat-card"><div class="feat-icon">🎯</div><h4>先看摘要</h4><p>“请用三句话概括这篇文章，保留关键数字和时间。”</p></div>
+    <div class="feat-card"><div class="feat-icon">🔍</div><h4>核对出处</h4><p>“哪些结论有直接证据？请逐条列出对应原句。”</p></div>
+    <div class="feat-card"><div class="feat-icon">🌐</div><h4>对照资料</h4><p>“两篇文章采用的统计口径有什么区别？”</p></div>
+    <div class="feat-card"><div class="feat-icon">💭</div><h4>换个角度</h4><p>“如果你不同意这个结论，你会质疑哪一步推理？”</p></div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<section class="section" id="tech">
+  <div class="section-header">
+    <div class="section-tag">💻 智能协作</div>
+    <h2 class="section-title">交给 Agent，<span class="grad">权限由你定</span></h2>
+    <p class="section-desc">通过 MCP 或 CLI 连接本机助手。选好工作区、身份和网页，核对允许的动作与时限，随时可以取回。</p>
+  </div>
+
+  <div class="tech-list">
+    <div class="tech-card"><h4>指定范围</h4><p>在控制面板检查站点和身份，排除不想交给助手的网站。</p><div class="tech-items"><span>站点排除</span><span>限时许可</span></div></div>
+    <div class="tech-card"><h4>后台只读</h4><p>勾选当前页和同组的其他文档，最多八页。助手按清单逐页阅读，换页时原权限失效。</p><div class="tech-items"><span>逐页授权</span><span>停止阅读</span></div></div>
+    <div class="tech-card"><h4>整理标签</h4><p>核对选中的标签后，允许助手成批前移或后移。申请关闭仍需你确认。</p><div class="tech-items"><span>批量排序</span><span>关闭确认</span></div></div>
+    <div class="tech-card"><h4>查找资料</h4><p>按工作区和身份查找笔记、摘录、历史与书签。选定一条，再决定是否交给助手。</p><div class="tech-items"><span>本机检索</span><span>单条核准</span></div></div>
+    <div class="tech-card"><h4>下载与另存</h4><p>下载可先存草稿，或核对已记住的目录后入队。另存 Markdown 前可查看全文和文件名。</p><div class="tech-items"><span>下载队列</span><span>文件预览</span></div></div>
+    <div class="tech-card"><h4>交接与取回</h4><p>可为 Hermes 准备本机任务包，手动交接。需要亲自接手时取回当前许可，再核对已执行的操作。</p><div class="tech-items"><span>任务回执</span><span>立即取回</span></div></div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<section class="section" id="roadmap">
+  <div class="section-header">
+    <div class="section-tag">Zhi Browser</div>
+    <h2 class="section-title">从早到晚，<span class="grad">怎么用智浏览器</span></h2>
+    <p class="section-desc">从切换账号到收好资料，点选一个场景，看看用得上的工具。</p>
+  </div>
+  <div class="roadmap">
+    <div class="roadmap-item current">
+      <div class="roadmap-dot"></div>
+      <div class="roadmap-date">日常 · 账号</div>
+      <div class="roadmap-title"><a href="#workspaces">分开工作和生活 ↑</a></div>
+      <div class="roadmap-desc">同一个网站要用两个账号？分别建好工作区，给各自的环境指定线路。悬停先看身份和正在运行的任务，再点进需要的一组。</div>
+    </div>
+    <div class="roadmap-item done">
+      <div class="roadmap-dot"></div>
+      <div class="roadmap-date">查阅 · 分屏</div>
+      <div class="roadmap-title"><a href="#splitview">比对几份报价 ↑</a></div>
+      <div class="roadmap-desc">先配对两个标签，再把另外两家店的页面加入分屏。窗口窄时通过切换条查看，拉宽后继续并排比对。</div>
+    </div>
+    <div class="roadmap-item done">
+      <div class="roadmap-dot"></div>
+      <div class="roadmap-date">研究 · 摘录</div>
+      <div class="roadmap-title"><a href="#notes">写有出处的笔记 ↑</a></div>
+      <div class="roadmap-desc">读论文时保存关键段落，把两份来源加入对照，逐行关联结论。下次打开笔记，点编号复查原句，再导出 PDF 或 Excel。</div>
+    </div>
+    <div class="roadmap-item done">
+      <div class="roadmap-dot"></div>
+      <div class="roadmap-date">协作 · Agent</div>
+      <div class="roadmap-title"><a href="#tech">让助手读指定页 ↑</a></div>
+      <div class="roadmap-desc">收集多篇报道后，先选定允许本机助手阅读的标签。核准的文档可以依次读取，换页后原操作权限失效。需要自己处理时点「取回」。</div>
+    </div>
+    <div class="roadmap-item done">
+      <div class="roadmap-dot"></div>
+      <div class="roadmap-date">资料 · 下载</div>
+      <div class="roadmap-title"><a href="#download">收好课程文件 ↑</a></div>
+      <div class="roadmap-desc">从课程网页的资源列表选取有权下载的讲义。确认文件名、保存目录和同名冲突后加入队列，下一次可沿用这个网站的目录。</div>
+    </div>
+  </div>
+  <div class="feature-text verification" id="verification">
+    <h3>5.0.0-beta.5 安装包校验</h3>
+    <p>Windows x64 · 212.7 MiB · 公开预览版</p>
+    <p><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/Zhi-Browser-Setup-5.0.0-beta.5.exe">Zhi-Browser-Setup-5.0.0-beta.5.exe</a></p>
+    <p>安装程序未嵌入 Windows 代码签名，系统可能提示未知发布者。安装包与校验清单另附 Ed25519 签名。</p>
+    <strong>SHA-256</strong>
+    <code>48e96ea4aecb844c506c601e3eb6d27f99147e46a120ad6c138e6a0d8f6d70ab</code>
+    <p><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/SHA256SUMS.txt">校验清单</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/SHA256SUMS.txt.sig">清单签名</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/Zhi-Browser-Setup-5.0.0-beta.5.exe.sig">安装包签名</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/zhi-browser-signing.pub">公钥</a></p>
+  </div>
+</section>
+
+<footer class="footer">
+  <div class="footer-links">
+    <a href="https://github.com/dzejy/zhi-browser">GitHub</a>
+    <a href="https://github.com/dzejy/zhi-browser/issues">反馈问题</a>
+    <a href="#verification">下载与校验</a>
+    <a href="#hero">回到顶部 ↑</a>
+  </div>
+  <div class="footer-copy">© 2026 Dzejy · Zhi Browser</div>
+</footer>
+
+<script>
+/* ============= 粒子背景 ============= */
+const canvas = document.getElementById('particles-canvas');
+const ctx = canvas.getContext('2d');
+let particles = [];
+let width, height;
+let rafId = null;
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+let running = !document.hidden && !reduceMotion.matches;
+function resize() {
+  width = window.innerWidth; height = window.innerHeight;
+  canvas.width = width; canvas.height = height;
+}
+window.addEventListener('resize', resize); resize();
+class Particle {
+  constructor() { this.reset(); }
+  reset() {
+    this.x = Math.random() * width; this.y = Math.random() * height;
+    this.vx = (Math.random() - 0.5) * 0.5; this.vy = (Math.random() - 0.5) * 0.5;
+    this.radius = Math.random() * 2 + 1;
+    this.opacity = Math.random() * 0.5 + 0.2;
+  }
+  update() {
+    this.x += this.vx; this.y += this.vy;
+    if (this.x < 0 || this.x > width) this.vx *= -1;
+    if (this.y < 0 || this.y > height) this.vy *= -1;
+  }
+  draw() {
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 58, 90, ${this.opacity})`;
+    ctx.fill();
+  }
+}
+for (let i = 0; i < 70; i++) particles.push(new Particle());
+function drawConnections() {
+  for (let i = 0; i < particles.length; i++) {
+    for (let j = i + 1; j < particles.length; j++) {
+      const dx = particles[i].x - particles[j].x;
+      const dy = particles[i].y - particles[j].y;
+      const distance = Math.sqrt(dx * dx + dy * dy);
+      if (distance < 120) {
+        ctx.beginPath();
+        ctx.strokeStyle = `rgba(255, 58, 90, ${0.1 * (1 - distance / 120)})`;
+        ctx.lineWidth = 1;
+        ctx.moveTo(particles[i].x, particles[i].y);
+        ctx.lineTo(particles[j].x, particles[j].y);
+        ctx.stroke();
+      }
+    }
+  }
+}
+function animate() {
+  if (!running) return;
+  ctx.clearRect(0, 0, width, height);
+  particles.forEach(p => { p.update(); p.draw(); });
+  drawConnections();
+  rafId = requestAnimationFrame(animate);
+}
+animate();
+function syncMotion() {
+  running = !document.hidden && !reduceMotion.matches;
+  if (running && !rafId) animate();
+  else if (!running && rafId) { cancelAnimationFrame(rafId); rafId = null; ctx.clearRect(0, 0, width, height); }
+}
+document.addEventListener('visibilitychange', syncMotion);
+reduceMotion.addEventListener('change', syncMotion);
+
+/* ============= 导航栏滚动效果 ============= */
+const navbar = document.getElementById('navbar');
+window.addEventListener('scroll', () => {
+  if (window.scrollY > 50) navbar.classList.add('scrolled');
+  else navbar.classList.remove('scrolled');
+}, { passive: true });
+
+/* =========================================================
+   ============= 统一 Active 状态机（核心修复） =============
+   ========================================================= */
+/**
+ * 设计：
+ * - 单一数据源 currentActiveId
+ * - 用 IntersectionObserver + 滚动校准 共同决定当前 active
+ * - 点击导航时立即高亮目标，跳转交给浏览器的锚点导航
+ * - active 切换 → 同步 toc / 顶部 nav / 弧形指示条 / 高亮分组
+ * - hover 永远不参与 active 计算（只通过 CSS 视觉反馈）
+ */
+
+const tocFeatureIds = [
+  'tabs','splitview','workspaces','fullscreen','dark',
+  'ai-sidebar','reading','translate','notes',
+  'rules','gestures','shortcuts','webpanel','screenshot','hibernate',
+  'sniffing','downloader','download','scripts',
+  'bookmarks','history','passwords','proxy','incognito','adblock','extensions'
+];
+
+const topRegionIds = ['hero','region-basics','region-ai','region-tools','region-resource','region-data','tech','roadmap'];
+
+const tocLinks = Array.from(document.querySelectorAll('.toc a'));
+const tocItems = tocLinks.map(a => {
+  const id = a.getAttribute('href').slice(1);
+  return { id, link: a, li: a.parentElement, group: a.closest('.toc-group'), el: document.getElementById(id) };
+}).filter(t => t.el);
+
+const topLinks = Array.from(document.querySelectorAll('.nav-links a'));
+
+let currentActiveId = null;
+let lockUntil = 0;          // 程序化滚动时锁定一段时间
+
+function setActive(id, { fromClick = false } = {}) {
+  if (!id || id === currentActiveId) {
+    if (fromClick) updateRail(); // 点击同 id 时也刷新一次
+    return;
+  }
+  currentActiveId = id;
+
+  // toc
+  tocItems.forEach(t => {
+    if (t.id === id) t.li.classList.add('is-active');
+    else t.li.classList.remove('is-active');
+  });
+  // 高亮所属分组
+  document.querySelectorAll('.toc-group').forEach(g => g.classList.remove('has-active'));
+  const activeItem = tocItems.find(t => t.id === id);
+  if (activeItem && activeItem.group) activeItem.group.classList.add('has-active');
+
+  // 顶部 nav：根据 region 或区段确定
+  const topId = mapToTopRegion(id);
+  topLinks.forEach(a => a.classList.toggle('active', a.dataset.target === topId));
+
+  // 弧形指示条
+  updateRail();
+}
+
+function mapToTopRegion(id) {
+  // feature id -> region id
+  const inRegion = (rid) => {
+    const rEl = document.getElementById(rid);
+    const fEl = document.getElementById(id);
+    if (!rEl || !fEl) return false;
+    return rEl.contains(fEl);
+  };
+  for (const rid of topRegionIds) {
+    if (rid === id) return rid;
+    if (inRegion(rid)) return rid;
+  }
+  return id;
+}
+
+/* 计算"当前正在浏览"的 feature id —— 用于滚动同步 */
+function computeCurrentFeatureId() {
+  const probe = window.scrollY + window.innerHeight * 0.32;
+  let best = null;
+  let bestTop = -Infinity;
+  for (const id of tocFeatureIds) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const top = el.getBoundingClientRect().top + window.scrollY;
+    if (top <= probe && top > bestTop) {
+      bestTop = top;
+      best = id;
+    }
+  }
+  return best;
+}
+
+/* 计算"当前 region/区段"——用于顶部 nav（在没有具体 feature 时使用，比如 hero / tech / roadmap） */
+function computeCurrentTopId() {
+  const probe = window.scrollY + 160;
+  let cur = topRegionIds[0];
+  for (const rid of topRegionIds) {
+    const el = document.getElementById(rid);
+    if (el && el.offsetTop <= probe) cur = rid;
+  }
+  return cur;
+}
+
+let scrollTicking = false;
+function onScroll() {
+  if (scrollTicking) return;
+  scrollTicking = true;
+  requestAnimationFrame(() => {
+    scrollTicking = false;
+    if (Date.now() < lockUntil) {
+      // 程序化滚动锁定期，不抢 active
+      return;
+    }
+    const fid = computeCurrentFeatureId();
+    const topId = computeCurrentTopId();
+
+    // 如果当前在功能区域内（有匹配的 feature），用 feature 决定 toc
+    if (fid && isFeatureVisible(fid)) {
+      setActive(fid);
+    } else {
+      // 不在功能区，比如 hero / stats / tech / roadmap：清掉 toc 高亮，只更新顶部 nav
+      if (currentActiveId !== null) {
+        currentActiveId = null;
+        tocItems.forEach(t => t.li.classList.remove('is-active'));
+        document.querySelectorAll('.toc-group').forEach(g => g.classList.remove('has-active'));
+        updateRail();
+      }
+      topLinks.forEach(a => a.classList.toggle('active', a.dataset.target === topId));
+    }
+  });
+}
+window.addEventListener('scroll', onScroll, { passive: true });
+
+function isFeatureVisible(id) {
+  const el = document.getElementById(id);
+  if (!el) return false;
+  const rect = el.getBoundingClientRect();
+  // 只要 feature 块的顶部已经过了视口 30% 以上、底部还没完全过去
+  return rect.top < window.innerHeight * 0.55 && rect.bottom > 80;
+}
+
+/* ============= 点击跳转：统一锁定 active ============= */
+tocLinks.forEach(link => {
+  link.addEventListener('click', () => {
+    const id = link.getAttribute('href').slice(1);
+    const el = document.getElementById(id);
+    if (!el) return;
+
+    lockUntil = reduceMotion.matches ? 0 : Date.now() + 900;
+    if (lockUntil) setTimeout(onScroll, 910);
+    setActive(id, { fromClick: true });
+
+  });
+});
+
+topLinks.forEach(link => {
+  link.addEventListener('click', () => {
+    const id = link.dataset.target;
+    if (!id) return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    lockUntil = reduceMotion.matches ? 0 : Date.now() + 900;
+    if (lockUntil) setTimeout(onScroll, 910);
+    topLinks.forEach(a => a.classList.toggle('active', a === link));
+  });
+});
+
+/* =========================================================
+   ============= 弧形指示条（SVG 动态绘制） =============
+   ========================================================= */
+const tocInner = document.getElementById('tocInner');
+const railSvg = document.getElementById('tocRailSvg');
+const railTrack = document.getElementById('railTrack');
+const railActive = document.getElementById('railActive');
+const railDot = document.getElementById('railDot');
+const railDotPulse = document.getElementById('railDotPulse');
+
+function buildRailPath() {
+  if (!tocInner) return null;
+  const innerRect = tocInner.getBoundingClientRect();
+  const W = 14;
+  const H = innerRect.height;
+  // 弧形主路径：从顶到底，带轻微 S 形偏移（克制的弧度）
+  // 用三段贝塞尔曲线，让左侧有一点流动感
+  const x = 7;
+  const amp = 4; // 弧度幅度（很克制）
+  const seg = H / 4;
+  const d =
+    `M ${x} 0 ` +
+    `C ${x + amp} ${seg * 0.6}, ${x - amp} ${seg * 1.3}, ${x} ${seg * 2} ` +
+    `S ${x + amp} ${seg * 3.3}, ${x} ${H}`;
+  return { d, H };
+}
+
+let cachedRail = null;
+function refreshRailGeometry() {
+  if (!railSvg) return;
+  cachedRail = buildRailPath();
+  if (!cachedRail) return;
+  railSvg.setAttribute('viewBox', `0 0 14 ${cachedRail.H}`);
+  railSvg.style.height = cachedRail.H + 'px';
+  railTrack.setAttribute('d', cachedRail.d);
+  railActive.setAttribute('d', cachedRail.d);
+  // 设置 pathLength 便于按比例 dasharray
+  const pathLen = railActive.getTotalLength ? railActive.getTotalLength() : 1;
+  railActive.dataset.len = pathLen;
+  railActive.setAttribute('stroke-dasharray', `0 ${pathLen}`);
+}
+
+function updateRail() {
+  if (!cachedRail) refreshRailGeometry();
+  if (!cachedRail || !railActive) return;
+  const pathLen = parseFloat(railActive.dataset.len || railActive.getTotalLength());
+
+  if (!currentActiveId) {
+    railActive.setAttribute('stroke-dasharray', `0 ${pathLen}`);
+    railDot.style.opacity = '0';
+    railDotPulse.style.opacity = '0';
+    return;
+  }
+
+  const activeItem = tocItems.find(t => t.id === currentActiveId);
+  if (!activeItem) return;
+
+  const linkRect = activeItem.link.getBoundingClientRect();
+  const innerRect = tocInner.getBoundingClientRect();
+  const yCenter = (linkRect.top + linkRect.height / 2) - innerRect.top;
+  // 找到路径上 y ≈ yCenter 的长度
+  const len = findLengthAtY(railActive, yCenter, pathLen);
+  // 激活段：从顶部到该长度（绘制为可见，剩余隐藏）
+  railActive.setAttribute('stroke-dasharray', `${len} ${pathLen}`);
+
+  // 圆点位置
+  const pt = railActive.getPointAtLength(len);
+  railDot.setAttribute('cx', pt.x);
+  railDot.setAttribute('cy', pt.y);
+  railDotPulse.setAttribute('cx', pt.x);
+  railDotPulse.setAttribute('cy', pt.y);
+  railDot.style.opacity = '1';
+  railDotPulse.style.opacity = '1';
+}
+
+function findLengthAtY(pathEl, targetY, totalLen) {
+  // 二分查找：路径总长度上找到 y ≈ targetY 的点
+  let lo = 0, hi = totalLen, mid, pt;
+  for (let i = 0; i < 18; i++) {
+    mid = (lo + hi) / 2;
+    pt = pathEl.getPointAtLength(mid);
+    if (pt.y < targetY) lo = mid;
+    else hi = mid;
+  }
+  return mid;
+}
+
+window.addEventListener('resize', () => {
+  refreshRailGeometry();
+  updateRail();
+});
+
+/* =========================================================
+   ============= 流动 hover：弧形跟随鼠标的张力反馈 =============
+   ========================================================= */
+(function flowHover() {
+  if (!tocInner) return;
+  let mouseY = null;
+  let raf = null;
+
+  const refreshLinks = () => Array.from(document.querySelectorAll('.toc a'));
+
+  function tick() {
+    raf = null;
+    const links = refreshLinks();
+    if (mouseY === null) {
+      links.forEach(a => {
+        a.style.setProperty('--flow-x', '0px');
+        a.style.setProperty('--flow-scale', '1');
+      });
+      return;
+    }
+    links.forEach(a => {
+      const r = a.getBoundingClientRect();
+      const center = r.top + r.height / 2;
+      const dy = Math.abs(mouseY - center);
+      const reach = 140; // 影响范围
+      const t = Math.max(0, 1 - dy / reach);
+      // 张力曲线：越靠近鼠标，越向右"鼓"出来一点
+      const ease = t * t * (3 - 2 * t);
+      const x = ease * 10;        // 最大右移 10px
+      const scale = 1 + ease * 0.04;
+      a.style.setProperty('--flow-x', x.toFixed(2) + 'px');
+      a.style.setProperty('--flow-scale', scale.toFixed(3));
+    });
+  }
+  const schedule = () => { if (!raf) raf = requestAnimationFrame(tick); };
+
+  tocInner.addEventListener('mousemove', (e) => {
+    mouseY = e.clientY;
+    schedule();
+  });
+  tocInner.addEventListener('mouseleave', () => {
+    mouseY = null;
+    schedule();
+  });
+})();
+
+/* ============= 初始化 ============= */
+function init() {
+  refreshRailGeometry();
+  // 首屏初始 active
+  const fid = computeCurrentFeatureId();
+  if (fid && isFeatureVisible(fid)) {
+    setActive(fid);
+  } else {
+    const topId = computeCurrentTopId();
+    topLinks.forEach(a => a.classList.toggle('active', a.dataset.target === topId));
+  }
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}
+
+// 等图片/字体加载完成再校准一次（高度可能变化）
+window.addEventListener('load', () => {
+  refreshRailGeometry();
+  updateRail();
+});
+
+/* ============= 鼠标轨迹 ============= */
+(function() {
+  const trails = [];
+  const MAX_TRAILS = 25;
+  let hue = 0;
+  let lastTime = 0;
+  const THROTTLE = 16;
+
+  document.addEventListener('mousemove', e => {
+    if (reduceMotion.matches) return;
+    const now = performance.now();
+    if (now - lastTime < THROTTLE) return;
+    lastTime = now;
+
+    hue = (hue + 4) % 360;
+    const trail = document.createElement('div');
+    trail.className = 'mouse-trail';
+    trail.style.left = e.clientX - 4 + 'px';
+    trail.style.top = e.clientY - 4 + 'px';
+
+    let themeHue = (hue < 180) ? (hue * 280 / 180) : (280 + (hue - 180) * 80 / 180);
+    themeHue = themeHue % 360;
+
+    trail.style.background = `hsl(${themeHue}, 100%, 60%)`;
+    trail.style.boxShadow = `0 0 10px hsl(${themeHue}, 100%, 60%), 0 0 20px hsl(${themeHue}, 100%, 50%)`;
+    document.body.appendChild(trail);
+    trails.push(trail);
+
+    setTimeout(() => {
+      trail.style.opacity = '0';
+      trail.style.transform = 'scale(0.4)';
+    }, 60);
+    setTimeout(() => {
+      trail.remove();
+      trails.shift();
+    }, 600);
+
+    if (trails.length > MAX_TRAILS) {
+      const old = trails.shift();
+      old && old.remove();
+    }
+  });
+})();
+
+</script>
+</body>
+</html>

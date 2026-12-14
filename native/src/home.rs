@@ -10,6 +10,7 @@ use crate::{
 };
 use gpui::TextAlign::{Center, Left};
 use time::OffsetDateTime;
+mod motion;
 
 #[derive(Default)]
 pub struct Home {
@@ -17,6 +18,9 @@ pub struct Home {
     pub scroll: f32,
     pub max_scroll: f32,
     pub snow: Snow,
+    motion: motion::Motion,
+    pub pointer_area: Option<Rect>,
+    mouse: (f32, f32),
     pub focus: bool,
     pub editing: bool,
     pub scroll_view: Rect,
@@ -46,7 +50,8 @@ fn measure(
 ) -> Plan {
     let short = area.h < 636.;
     let stage = area.mid(
-        (area.w - 2. * if area.w < 800. { 12. } else { 20. }).clamp(160., 1770.),
+        (area.w - 2. * if area.w < 800. { 12. } else { 20. })
+            .clamp(160., if lumen { 1590. } else { 1770. }),
         area.h,
     );
     let columns = if stage.w >= 982. {
@@ -64,27 +69,61 @@ fn measure(
     } else {
         38.
     };
-    let footer = stage.last(footer_h);
+    let footer_h = if lumen && stage.w >= 790. {
+        (area.h * 0.055).clamp(39., 60.)
+    } else {
+        footer_h
+    };
+    let footer = if lumen && stage.w >= 790. {
+        area.inset(30., 0.).last(footer_h)
+    } else {
+        stage.last(footer_h)
+    };
     let free = stage.h - footer_h;
     let compact = short || columns < 3;
+    // The published layout has a 112px clock, 36px gap, 70px search
+    // row, 48px gutter and two 309px rows. Fit shorter browser views
+    // while keeping the footer and all six cards visible on desktop.
+    let fit = ((area.h * 0.91 - footer_h) / 914.).clamp(0.48, 1.);
     let clock_h = if layout.show_clock {
-        (free * 0.156).clamp(46., 116.)
+        if lumen {
+            (76. * fit).max(46.)
+        } else {
+            (free * 0.156).clamp(46., 116.)
+        }
     } else {
         0.
     };
     let date_h = if layout.show_clock {
-        (free * 0.051).clamp(22., 39.)
+        if lumen {
+            (36. * fit).max(22.)
+        } else {
+            (free * 0.051).clamp(22., 39.)
+        }
     } else {
         0.
     };
-    let search_h = (free * 0.102).clamp(44., 72.);
-    let top = (free * 0.030).clamp(8., 42.);
+    let search_h = if lumen {
+        (70. * fit.sqrt()).max(44.)
+    } else {
+        (free * 0.102).clamp(44., 72.)
+    };
+    let top = if lumen {
+        area.h * 0.09 * fit * fit
+    } else {
+        (free * 0.030).clamp(8., 42.)
+    };
     let gap = if lumen {
-        (stage.w * 0.019).clamp(12., 30.)
+        (stage.w * 0.023).clamp(12., 30.)
     } else {
         0.
     };
-    let block = clock_h + date_h + (free * 0.032).clamp(6., 25.) + search_h;
+    let air = if lumen {
+        36. * fit
+    } else {
+        (free * 0.032).clamp(6., 25.)
+    };
+    let block = clock_h + date_h + air + search_h;
     let block_y = if focus || !layout.show_links {
         (free - block) * 0.44
     } else {
@@ -92,7 +131,13 @@ fn measure(
     };
     let mut clock = stage.pos(0., block_y, stage.w, clock_h);
     let mut date = clock.pos(0., clock_h, stage.w, date_h);
-    let width = stage.w.min(if compact { 670. } else { 844. });
+    let width = stage.w.min(if lumen {
+        832.
+    } else if compact {
+        670.
+    } else {
+        844.
+    });
     let mut row = stage.pos(
         (stage.w - width) / 2.,
         block_y + block - search_h,
@@ -106,21 +151,35 @@ fn measure(
         row.x = x;
         row.w = row.w.min(stage.right() - x)
     }
-    let orb = row.left(search_h);
-    let search = row.skip(search_h + if compact { 9. } else { 15. });
+    let orb = if lumen {
+        row.left(search_h - 2.).inset(0., 1.)
+    } else {
+        row.left(search_h)
+    };
+    let search = row.skip(
+        search_h
+            + if lumen {
+                14.
+            } else if compact {
+                9.
+            } else {
+                15.
+            },
+    );
     let mut view = rect(
         stage.x,
-        row.bottom() + (free * if short { 0.038 } else { 0.054 }).clamp(10., 48.),
+        row.bottom()
+            + if lumen {
+                48. * fit
+            } else {
+                (free * if short { 0.038 } else { 0.054 }).clamp(10., 48.)
+            },
         stage.w,
         0.,
     );
     view.h = (footer.y - view.y - 5.).max(0.);
     let rows_n = categories.len().div_ceil(columns);
-    let row_gap = if lumen {
-        (view.h * 0.049).clamp(10., 26.)
-    } else {
-        0.
-    };
+    let row_gap = if lumen { (30. * fit).max(12.) } else { 0. };
     let padding = if lumen {
         (stage.w * 0.017).clamp(14., 31.)
     } else {
@@ -132,7 +191,11 @@ fn measure(
     } else {
         ((view.h - row_gap) / 2.).min(355.)
     };
-    target_h = target_h.max(if compact { 144. } else { 158. });
+    target_h = if lumen {
+        target_h.clamp(144., 309.)
+    } else {
+        target_h.max(if compact { 144. } else { 158. })
+    };
     let mut rows = Vec::new();
     let mut cards = Vec::new();
     let mut y = view.y;
@@ -153,7 +216,7 @@ fn measure(
     }
     let max = (y - row_gap - view.bottom()).max(0.);
     let offset = scroll.clamp(0., max);
-    let center_extra = if rows_n >= 2 {
+    let center_extra = if !lumen && rows_n >= 2 {
         ((view.bottom() - (y - row_gap)) * 0.34).max(0.)
     } else {
         0.
@@ -208,7 +271,38 @@ fn glass(
     p: Palette,
     settings: &crate::theme::Look,
     search: bool,
+    hover: f32,
 ) {
+    if p.lumen && !p.strong && !settings.solid {
+        let (fill, line) = if search {
+            (0.13 + 0.05 * hover, 0.18 + 0.17 * hover)
+        } else {
+            (0.08 + 0.05 * hover, 0.12 + 0.08 * hover)
+        };
+        if search {
+            d.shade(r, rad, 0x0000001a, 24., 4.);
+            if hover > 0. {
+                d.shade(r, rad, opacity(WHITE, (31. * hover) as u8), 40., 0.);
+            }
+        } else if hover > 0. {
+            d.shade(r, rad, opacity(BLACK, (38. * hover) as u8), 48., 12.);
+        }
+        d.photo(
+            r,
+            rad,
+            cover,
+            if search { &bg.glass22 } else { &bg.glass16 },
+        );
+        let a = (fill * 255. * settings.glass as f32 / 100.).clamp(0., 255.) as u8;
+        d.edge(
+            r,
+            rad,
+            opacity(WHITE, a),
+            opacity(WHITE, (line * 255.) as u8),
+            1.,
+        );
+        return;
+    }
     let sample = bg.sample(r, cover);
     let light = luminance(sample);
     let a = if p.strong || settings.solid {
@@ -299,27 +393,19 @@ fn clock(d: &mut Drawing, r: &Plan, p: Palette, layout: &Layout) {
         t.day(),
         ["一", "二", "三", "四", "五", "六", "日"][t.weekday().number_days_from_monday() as usize]
     );
-    let size = (clock.h * if p.lumen { 0.86 } else { 0.81 }).min(clock.w * 0.197);
+    let size = (clock.h * if p.lumen { 1. } else { 0.81 }).min(clock.w * 0.197);
     if p.lumen {
         let label = format!("{:02}:{:02}:{:02}", t.hour(), t.minute(), t.second());
-        let x = if layout.home_left {
-            clock.x + size * 1.95
-        } else {
-            clock.cx()
-        };
-        d.shade(
-            rect(
-                x - size * 1.74,
-                clock.cy() - size * 0.21,
-                3.48 * size,
-                size * 0.60,
-            ),
-            size * 0.24,
-            0x0b203952,
-            size * 0.55,
-            3.,
+        d.word(
+            clock.moved(0., 3.),
+            &label,
+            LATIN,
+            size,
+            800.,
+            0x00000023,
+            align,
         );
-        embossed(d, clock, &label, LATIN, size, 730., WHITE, align)
+        d.word(clock, &label, LATIN, size, 800., WHITE, align)
     } else {
         let w = size * 3.30;
         let row = if layout.home_left {
@@ -361,13 +447,17 @@ fn clock(d: &mut Drawing, r: &Plan, p: Palette, layout: &Layout) {
         r.date,
         &date,
         p.family,
-        (r.date.h * 0.65).clamp(13., 22.),
+        if p.lumen {
+            (r.date.h * 0.56).clamp(14., 20.)
+        } else {
+            (r.date.h * 0.65).clamp(13., 22.)
+        },
         if p.lumen { 500. } else { 400. },
         0xf9fcffff,
         align,
     );
 }
-fn footer(d: &mut Drawing, r: Rect, p: Palette) {
+fn footer(d: &mut Drawing, r: Rect, p: Palette, drift: f32) {
     {
         const LEFT: &str = "Tips：雪太多的时候点击Z清理雪吧";
         const CENTER: &str = "@Dzejy — 2026 — Zhi导航";
@@ -379,7 +469,7 @@ fn footer(d: &mut Drawing, r: Rect, p: Palette) {
         } else {
             7.
         });
-        let pt = (r.w * 0.011).clamp(11.5, 15.);
+        let pt = (r.w * 0.011).clamp(11.5, if p.lumen { 13. } else { 15. });
         let text = |d: &mut Drawing, a: Rect, s: &str, align| {
             let poem = s == RIGHT && p.lumen;
             let face = if poem { "KaiTi" } else { p.family };
@@ -389,14 +479,18 @@ fn footer(d: &mut Drawing, r: Rect, p: Palette) {
                 s,
                 face,
                 if poem { pt * 1.09 } else { pt },
-                if poem { 560. } else { 480. },
-                0xf4f8ffff,
+                400.,
+                if p.lumen && !p.strong {
+                    0xffffff80
+                } else {
+                    WHITE
+                },
                 align,
             )
         };
         if r.w >= 790. {
             text(d, r.left(r.w * 0.348), LEFT, Left);
-            text(d, r.mid(r.w * 0.302, r.h), CENTER, Center);
+            text(d, r.mid(r.w * 0.302, r.h).moved(0., drift), CENTER, Center);
             text(d, r.tail(r.w * 0.342), RIGHT, gpui::TextAlign::Right);
         } else if r.w >= 487. {
             text(d, r.top(28.).left(r.w * 0.55), LEFT, Left);
@@ -415,8 +509,25 @@ fn footer(d: &mut Drawing, r: Rect, p: Palette) {
     }
 }
 impl Home {
+    pub fn animating(&self, live: bool) -> bool {
+        self.motion.changing() || (live && self.motion.live)
+    }
+    pub fn pointer(&mut self, point: (f32, f32), click: bool) {
+        self.mouse = point;
+        if self
+            .pointer_area
+            .is_some_and(|r| r.contains(point.0, point.1))
+        {
+            if click {
+                self.snow.click(point.0, point.1);
+            } else {
+                self.snow.trail(point.0, point.1);
+            }
+        }
+    }
     pub fn draw(
         &mut self,
+        id: u64,
         l: &mut Plane,
         area: Rect,
         backdrop: Rect,
@@ -431,45 +542,61 @@ impl Home {
         if area.w < 170. || area.h < 80. {
             return;
         }
-        let plan = measure(
+        let mut plan = measure(
             area,
             layout,
             &prefs.categories,
             p.lumen,
-            self.focus,
+            self.focus && !p.lumen,
             self.scroll,
         );
+        self.motion.layout(
+            id,
+            area,
+            &mut plan,
+            p,
+            self.focus,
+            focused,
+            l.hot(&Intent::ToggleHome),
+            self.mouse,
+            layout.home_left,
+        );
+        if !p.reduced && settings.snow > 0 && !settings.paused {
+            self.pointer_area = Some(area);
+        }
+        let visible = self.motion.fade();
         self.max_scroll = plan.max;
         self.scroll = self.scroll.clamp(0., self.max_scroll);
         self.scroll_view = plan.view;
         self.orb = plan.orb;
-        let cover = bg.cover(backdrop);
+        let cover = bg.cover(if p.lumen { area } else { backdrop });
+        let cover = cover.mid(cover.w * self.motion.zoom, cover.h * self.motion.zoom);
         let old = l.art.mask(Some(backdrop));
         l.art.photo(backdrop, 0., cover, &bg.photo);
-        l.art.sheen(
-            backdrop,
-            0.,
-            if p.dark { 0x06243d25 } else { 0x1e426410 },
-            if p.lumen { 0x0e2c4357 } else { 0x03152860 },
-            175.,
-            CLEAR,
-        );
-        let mut rails = vec![plan.search.top(1.).inset(plan.search.h / 2., 0.)];
-        if layout.show_links {
-            if p.lumen {
-                for (card, _) in &plan.cards {
-                    if card.y >= plan.view.y && card.y < plan.view.bottom() {
-                        rails.push(card.top(1.).inset(22., 0.))
-                    }
+        if p.lumen {
+            l.art.box_(backdrop, 0., 0x0000002e);
+        } else {
+            l.art.sheen(
+                backdrop,
+                0.,
+                if p.dark { 0x06243d25 } else { 0x1e426410 },
+                0x03152860,
+                175.,
+                CLEAR,
+            );
+        }
+        let mut rails = vec![plan.search.top(1.)];
+        if layout.show_links && !self.focus {
+            for (card, _) in &plan.cards {
+                if card.y >= plan.view.y - 8. && card.y < plan.view.bottom() {
+                    rails.push(card.top(1.));
                 }
-            } else {
-                rails.push(plan.view.top(1.).inset(15., 0.))
             }
         }
-        self.snow.update(area, &rails, settings, self.focus);
         self.snow
             .draw(&mut l.art, false, self.focus, settings.snow > 0);
-        if layout.show_clock {
+        l.art.fade(if p.lumen { visible } else { 1. });
+        if layout.show_clock && (!p.lumen || p.strong) {
             let h = plan.clock.h + plan.date.h;
             let w = (plan.clock.h * 7.9).max(plan.date.h * 18.);
             let mut halo = rect(
@@ -484,7 +611,14 @@ impl Home {
             l.art.photo(halo, 0., halo, &bg.veil)
         }
         clock(&mut l.art, &plan, p, layout);
-        let orb = plan.orb;
+        l.art.fade(1.);
+        let z = plan.orb;
+        let factor = if self.motion.live {
+            1. + 0.05 * self.motion.orb()
+        } else {
+            1.
+        };
+        let orb = z.mid(z.w * factor, z.h * factor);
         let hot = l.hot(&Intent::ToggleHome);
         let pressed = l.down(&Intent::ToggleHome);
         let radius = if p.lumen { orb.h / 2. } else { orb.h * 0.31 };
@@ -493,8 +627,18 @@ impl Home {
         } else {
             orb
         };
-        glass(&mut l.art, bg, cover, orb_r, radius, p, settings, true);
-        if hot || self.focus {
+        glass(
+            &mut l.art,
+            bg,
+            cover,
+            orb_r,
+            radius,
+            p,
+            settings,
+            true,
+            self.motion.orb(),
+        );
+        if !p.lumen && (hot || self.focus) {
             l.art.edge(orb_r, radius, 0xffffff19, 0xf5ffffff, 1.3)
         }
         embossed(
@@ -517,13 +661,26 @@ impl Home {
             },
         );
         let search = plan.search;
-        glass(&mut l.art, bg, cover, search, radius, p, settings, true);
-        if focused {
+        let radius = if p.lumen { search.h / 2. } else { radius };
+        glass(
+            &mut l.art,
+            bg,
+            cover,
+            search,
+            radius,
+            p,
+            settings,
+            true,
+            self.motion.search(),
+        );
+        if focused && (!p.lumen || p.strong) {
             l.art.edge(search, radius, CLEAR, WHITE, 1.7)
         }
-        let lens = search.tail(search.h).pad(6.);
+        let lens = search
+            .tail(search.h)
+            .pad(if p.lumen { search.h * 9. / 70. } else { 6. });
         let find = Intent::Submit(Field::Home);
-        let go = if l.hot(&find) { 0x32547393 } else { 0x122f4960 };
+        let go = if l.hot(&find) { 0xffffff47 } else { 0xffffff1f };
         if p.lumen {
             l.art.edge(lens, lens.h / 2., go, 0xffffff1a, 0.8)
         } else {
@@ -531,7 +688,11 @@ impl Home {
         }
         l.art.magnifier(lens, WHITE);
         l.hit(lens, find, "搜索");
-        let engine_width = (search.w * 0.159).clamp(70., 109.);
+        let engine_width = if p.lumen {
+            (search.h * 1.4).min(search.w * 0.35).max(58.)
+        } else {
+            (search.w * 0.159).clamp(70., 109.)
+        };
         let menu = search
             .trim(search.h + 3.)
             .tail(engine_width)
@@ -541,22 +702,31 @@ impl Home {
         l.art.box_(
             menu,
             if p.lumen { menu.h / 2. } else { 5. },
-            if active { 0x28465c8a } else { 0x1c334942 },
+            if active { 0xffffff33 } else { 0xffffff1f },
         );
         l.art.middle(
             menu.trim(15.),
             engine,
-            (search.h * 0.245).clamp(12., 17.),
+            if p.lumen {
+                (search.h * 18. / 70.).clamp(12., 36.)
+            } else {
+                (search.h * 0.245).clamp(12., 17.)
+            },
             550.,
             WHITE,
         );
         l.art.icon(menu.tail(22.).moved(-3., 0.), "▾", 13., WHITE);
         l.hit(menu, engines, "更换首页搜索引擎");
         let entry = search.inset(search.h * 0.36, 5.);
-        l.field(
+        l.padded_field(
+            search.left(menu.x - search.x),
             entry.left(menu.x - entry.x - 6.),
             Field::Home,
-            (search.h * 0.312).clamp(14.5, 21.),
+            if p.lumen {
+                (search.h * 0.30).clamp(14.5, 42.)
+            } else {
+                (search.h * 0.312).clamp(14.5, 21.)
+            },
             WHITE,
         );
         let settings_r = area.inset(17., 15.).top(42.).tail(42.);
@@ -565,7 +735,7 @@ impl Home {
         l.art.edge(
             settings_r,
             sr,
-            if l.hot(&id) { 0x365470c0 } else { 0x223d5799 },
+            if l.hot(&id) { 0xffffff38 } else { 0xffffff1f },
             0xffffff44,
             1.,
         );
@@ -582,37 +752,46 @@ impl Home {
                 "退出直接整理",
             )
         }
-        if !self.focus && layout.show_links {
-            self.directory(l, &plan, p, prefs, settings, bg, cover);
+        if visible > 0. && layout.show_links {
+            let first = l.hits.len();
+            self.directory(l, &plan, p, prefs, settings, bg, cover, &mut rails);
+            l.art.fade(1.);
+            if self.focus {
+                l.hits.truncate(first);
+            }
         }
+        rails.push(rect(area.x, area.bottom() - 60., area.w, 1.));
+        self.snow.update(area, &rails, settings, self.focus);
         l.art.mask(Some(area));
         // The footer is never allowed to overlap cards. Bright wallpapers
         // receive a local falloff limited to the footer, preserving highlights
         // in the landscape and avoiding a solid full-width slab.
-        let bright = luminance(bg.sample(plan.footer, cover)) > 0.26;
-        l.art.sheen(
-            area.last(plan.footer.h + 22.),
-            0.,
-            0x0b253000,
-            if bright { 0x071b2dad } else { 0x071b2d91 },
-            180.,
-            CLEAR,
-        );
-        if bright || plan.footer.w < 790. {
-            let f = plan.footer;
-            for x in [f.x + f.w * 0.13, f.cx(), f.right() - f.w * 0.13] {
-                let halo = rect(x - f.w * 0.29, f.cy() - f.h * 1.42, f.w * 0.58, f.h * 2.84);
-                l.art.photo(halo, 0., halo, &bg.veil)
+        if !p.lumen || p.strong {
+            let bright = luminance(bg.sample(plan.footer, cover)) > 0.26;
+            l.art.sheen(
+                area.last(plan.footer.h + 22.),
+                0.,
+                0x0b253000,
+                if bright { 0x071b2dad } else { 0x071b2d91 },
+                180.,
+                CLEAR,
+            );
+            if bright || plan.footer.w < 790. {
+                let f = plan.footer;
+                for x in [f.x + f.w * 0.13, f.cx(), f.right() - f.w * 0.13] {
+                    let halo = rect(x - f.w * 0.29, f.cy() - f.h * 1.42, f.w * 0.58, f.h * 2.84);
+                    l.art.photo(halo, 0., halo, &bg.veil)
+                }
             }
         }
+        footer(&mut l.art, plan.footer, p, self.motion.footer);
         self.snow
             .draw(&mut l.art, true, self.focus, settings.snow > 0);
-        footer(&mut l.art, plan.footer, p);
         l.art.mask(old);
     }
 
     fn directory(
-        &self,
+        &mut self,
         l: &mut Plane,
         m: &Plan,
         p: Palette,
@@ -620,12 +799,13 @@ impl Home {
         settings: &crate::theme::Look,
         bg: &Wallpaper,
         cover: Rect,
+        rails: &mut Vec<Rect>,
     ) {
         let view = m.view;
         if !view.visible() {
             return;
         }
-        let clip = rect(view.x - 10., view.y - 5., view.w + 20., view.h + 10.);
+        let clip = rect(view.x - 10., view.y - 12., view.w + 20., view.h + 18.);
         let old = l.art.mask(Some(clip));
         if !p.lumen {
             let plate = if m.rows.len() == 1 {
@@ -633,7 +813,7 @@ impl Home {
             } else {
                 view
             };
-            glass(&mut l.art, bg, cover, plate, 15., p, settings, false);
+            glass(&mut l.art, bg, cover, plate, 15., p, settings, false, 0.);
             for col in 1..m.columns {
                 let x = plate.x + plate.w / m.columns as f32 * col as f32;
                 l.art
@@ -644,6 +824,7 @@ impl Home {
                     .box_(rect(plate.x + 14., y, plate.w - 28., 1.), 0., 0xffffff48)
             }
         }
+        let mut ordinal = 0;
         for &(r, i) in &m.cards {
             if !r.intersect(view).visible() {
                 continue;
@@ -675,16 +856,20 @@ impl Home {
             ][i % 6];
             let rad = if compact { 18. } else { 24. };
             if p.lumen {
-                glass(&mut l.art, bg, cover, r, rad, p, settings, false);
-                let bar = title_bar.left(4.5).mid(4.5, (header * 0.414).min(26.));
-                l.art.sheen(
-                    bar,
-                    2.25,
-                    if i < 3 { 0xff482fff } else { color },
-                    0xffdf31ff,
-                    178.,
-                    CLEAR,
+                l.art.fade(self.motion.arrival(i) * self.motion.fade());
+                glass(
+                    &mut l.art,
+                    bg,
+                    cover,
+                    r,
+                    rad,
+                    p,
+                    settings,
+                    false,
+                    self.motion.hover(i),
                 );
+                let bar = title_bar.left(4.5).mid(4.5, (header * 0.414).min(26.));
+                l.art.sheen(bar, 2.25, 0x8ab4f8ff, 0x669df6ff, 178., CLEAR);
                 embossed(
                     &mut l.art,
                     title_bar.skip(16.),
@@ -695,11 +880,11 @@ impl Home {
                     } else {
                         (header * 0.39).clamp(20., 23.)
                     },
-                    720.,
-                    WHITE,
+                    600.,
+                    if p.strong { WHITE } else { 0xffffffe6 },
                     Left,
                 );
-                l.art.box_(title_bar.last(0.87), 0., 0xffffff37)
+                l.art.box_(title_bar.last(1.), 0., 0xffffff14)
             } else {
                 let logo = title_bar.left(28.).mid(27., 27.);
                 l.art
@@ -742,38 +927,37 @@ impl Home {
                 let hot = l.hot(&act);
                 let down = l.down(&act);
                 let selected = self.selected == Some((i, j));
+                if !self.focus && button.y >= view.y && button.y < view.bottom() {
+                    rails.push(button.top(1.));
+                }
+                let hover = self.motion.link(ordinal, hot);
+                ordinal += 1;
                 let face = if down && !p.reduced {
                     button.pad(1.5).moved(0., 1.)
-                } else if hot && !p.reduced && p.lumen {
-                    button.moved(0., -1.2)
+                } else if !p.reduced && p.lumen {
+                    button.moved(0., -1.5 * hover)
                 } else {
                     button
                 };
                 if p.lumen {
-                    let c = if down {
-                        0x06284779
-                    } else if hot {
-                        0x243f5668
-                    } else if p.strong {
+                    let fill = if p.strong {
                         0x03132caa
+                    } else if down {
+                        0xffffff38
                     } else {
-                        0xc3e5ff12
+                        opacity(WHITE, (15. + 23. * hover) as u8)
                     };
-                    l.art.sheen(
-                        face,
-                        if compact { 10. } else { 13. },
-                        c,
-                        if hot { 0x132b4359 } else { 0x0b2a461d },
-                        155.,
-                        if hot || selected {
-                            0xffffffb0
-                        } else {
-                            0xffffff2a
-                        },
-                    );
-                    if hot {
-                        l.art.box_(face.top(1.5).inset(10., 0.), 0.7, 0xffffff96)
+                    let border = if selected {
+                        0xffffffb0
+                    } else {
+                        opacity(WHITE, (15. + 23. * hover) as u8)
+                    };
+                    let radius = if compact { 10. } else { 15. };
+                    if hover > 0. && !p.reduced {
+                        l.art
+                            .shade(face, radius, opacity(BLACK, (26. * hover) as u8), 18., 3.);
                     }
+                    l.art.edge(face, radius, fill, border, 1.);
                 } else {
                     if col > 0 {
                         l.art.box_(
@@ -826,8 +1010,12 @@ impl Home {
                     &link.name,
                     p.family,
                     pt,
-                    if p.lumen { 500. } else { 415. },
-                    WHITE,
+                    if p.lumen { 400. } else { 415. },
+                    if p.lumen && !p.strong {
+                        opacity(WHITE, (204. + 51. * hover) as u8)
+                    } else {
+                        WHITE
+                    },
                     Center,
                 );
                 let hit = button.intersect(view);
@@ -844,6 +1032,7 @@ impl Home {
                 }
             }
         }
+        l.art.fade(1.);
         if m.cards.is_empty() {
             let add = view.mid(view.w.min(230.), 50.);
             l.key(

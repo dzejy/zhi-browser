@@ -92,12 +92,34 @@ impl Shell {
             return;
         }
         if let Intent::Focus(field) = hit.action {
-            if self.web_focus {
-                self.web_focus = false;
-                self.to_page = None;
-                self.editor(field, cx)
-                    .update(cx, |i, cx| i.activate(false, w, cx));
+            if e.button != MouseButton::Left || hit.depth == 0 && self.surfaces.overlay() {
+                return;
             }
+            if hit.depth == 0 && !self.stack.is_empty() {
+                if self
+                    .stack
+                    .iter()
+                    .any(|l| l.what.modal() || l.bounds.contains(self.mouse.0, self.mouse.1))
+                {
+                    return;
+                }
+                self.dismiss(true, w, cx);
+                if !self.stack.is_empty() {
+                    return;
+                }
+            }
+            // The click wins over delayed focus restoration from a dismissed
+            // tool or navigation. Keep the caret/selection set by TextInput.
+            self.pending_focus = None;
+            self.keyboard = None;
+            // The editor itself only covers the text inset. On padding or
+            // a newly closed popover the root GPUI element otherwise takes
+            // focus back during the default bubble handler.
+            w.prevent_default();
+            self.take_keyboard(w);
+            self.editor(field, cx)
+                .update(cx, |i, cx| i.activate(false, w, cx));
+            cx.notify();
             return;
         }
         self.pressed = Some(Press {
@@ -112,6 +134,17 @@ impl Shell {
     pub fn up(&mut self, e: &g::MouseUpEvent, w: &mut Window, cx: &mut Cx) {
         self.mouse = xy(e.position);
         self.mods = e.modifiers;
+        if e.button == MouseButton::Left
+            && self.stack.is_empty()
+            && !self.studio_open()
+            && !self.surfaces.overlay()
+            && !self
+                .pressed
+                .as_ref()
+                .is_some_and(|p| p.drag || p.hit.action == Intent::ToggleHome)
+        {
+            self.home.pointer(self.mouse, true);
+        }
         if self.passage_drag(false, cx) {
             self.pressed = None;
             cx.stop_propagation();
@@ -213,7 +246,15 @@ impl Shell {
         self.mods = g::Modifiers::default()
     }
     pub fn motion(&mut self, e: &g::MouseMoveEvent, _w: &mut Window, cx: &mut Cx) {
-        self.mouse = xy(e.position);
+        let point = xy(e.position);
+        if point != self.mouse
+            && self.stack.is_empty()
+            && !self.studio_open()
+            && !self.surfaces.overlay()
+        {
+            self.home.pointer(point, false);
+        }
+        self.mouse = point;
         if self.passage_drag(e.pressed_button == Some(MouseButton::Left), cx) {
             return;
         }
@@ -1048,6 +1089,18 @@ impl Shell {
                             self.leave_map()
                         }
                         if source.is_none() || !self.stack.is_empty() {
+                            return Ok(());
+                        }
+                        // CEF notifications are delivered asynchronously. An old
+                        // focus message must not evict a newly focused editor.
+                        let host = crate::shell::hwnd(w);
+                        if host != 0
+                            && self.focused(w, cx).is_some()
+                            && unsafe {
+                                windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus()
+                            } as isize
+                                == host
+                        {
                             return Ok(());
                         }
                         let mut c = shared.borrow_mut();

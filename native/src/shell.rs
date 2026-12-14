@@ -40,6 +40,14 @@ pub fn open(shared: Shared, id: Id, ws: Id, maximized: bool, cx: &mut g::App) {
     let maximized = maximized && !passive;
     let opts = g::WindowOptions {
         focus: !passive,
+        // A passive QA window normally hits the platform's 30 Hz background
+        // cap. Measure the foreground path without taking the user's focus.
+        #[cfg(feature = "qa")]
+        inactive_frame_interval: if passive && std::env::args().any(|a| a == "--qa-quality") {
+            None
+        } else {
+            g::WindowOptions::default().inactive_frame_interval
+        },
         window_bounds: Some(if maximized {
             g::WindowBounds::Maximized(first)
         } else {
@@ -377,22 +385,34 @@ impl Shell {
             .iter()
             .find_map(|(k, v)| v.read(cx).focus_handle(cx).is_focused(w).then_some(*k))
     }
-    pub fn for_shell(&mut self, w: &mut Window, cx: &mut Cx) {
-        if self.web_focus
+    // A native CEF child can own the Windows keyboard even while GPUI has
+    // already placed the caret. Claim it only in this foreground window.
+    pub(super) fn take_keyboard(&mut self, w: &Window) {
+        use windows_sys::Win32::UI::{
+            Input::KeyboardAndMouse::{GetFocus, SetFocus},
+            WindowsAndMessaging::GetForegroundWindow,
+        };
+        let handle = hwnd(w);
+        // SAFETY: compare live HWND values on the UI thread, never activate a window.
+        let transfer = handle != 0
+            && unsafe { GetForegroundWindow() as isize == handle && GetFocus() as isize != handle };
+        if (self.web_focus || transfer)
             && let Ok(c) = self.shared.try_borrow()
             && let Some(t) = self.context_tab(&c.b)
         {
             let _ = c.act(t.id, zhi_engine::Action::Blur);
         }
-        let handle = hwnd(w);
-        if handle != 0 && w.is_window_active() {
-            // SAFETY: the GPUI window supplied this live HWND on this UI thread.
+        if transfer {
+            // SAFETY: only the foreground GPUI host on its own UI thread.
             unsafe {
-                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(handle as _);
+                SetFocus(handle as _);
             }
         }
         self.web_focus = false;
         self.to_page = None;
+    }
+    pub fn for_shell(&mut self, w: &mut Window, cx: &mut Cx) {
+        self.take_keyboard(w);
         w.focus(&self.focus, cx)
     }
     pub fn focus_field(&mut self, id: Field, select: bool, w: &mut Window, cx: &mut Cx) {
@@ -604,15 +624,20 @@ impl Shell {
         }
         let visible = w.is_visible();
         let active = w.is_window_active();
+        let live = self.frames.active(active);
         let animate = visible
             && !reduced
+            && !cx.reduce_motion()
             && !self.pinned_image()
             && !self.finder.window
-            && ((home && (snow || self.home.snow.transition()))
+            && ((home
+                && (snow || self.home.snow.transition() || self.home.animating(live && !power)))
                 || self.chrome.animating()
+                || (live && self.chrome.flowing && !power && !self.surfaces.little())
                 || loading);
-        let live = self.frames.active(active);
+        let was_synced = self.frames.display_synced();
         self.frames.drive(animate, live, self.ws, home, power);
+        let synced = self.frames.display_synced();
         let mut wait = if live {
             if animate { 15 } else { 24 }
         } else {
@@ -626,7 +651,8 @@ impl Shell {
             || self.ui_dirty
             || version != self.sync_version
             || home && self.last_clock != sec
-            || animate && elapsed >= if live { self.frames.interval() } else { 72 }
+            || synced && (!was_synced || elapsed >= 96)
+            || animate && !synced && elapsed >= if live { self.frames.interval() } else { 72 }
         {
             self.last_clock = sec;
             self.sync_version = version;
@@ -873,6 +899,7 @@ impl Shell {
         // A notification belongs to the active pane. Never cover the
         // compact split switcher, identity band or the emergency control.
         let mut notice_area = g.page;
+        self.home.pointer_area = None;
         for &(id, slot) in &slots {
             let Some(page) = b.tab(id) else { continue };
             if id == t.id {
@@ -888,6 +915,7 @@ impl Shell {
                     .snow
                     .render_budget(self.frames.light(), w.is_visible());
                 self.home.draw(
+                    id,
                     &mut base,
                     slot,
                     backdrop,
@@ -1543,12 +1571,20 @@ impl Shell {
                     );
                 }
             }
-            let d = plane.art;
-            root = root.child(
-                canvas(|_, _, _| (), move |_, _, w, cx| d.paint(family, w, cx))
-                    .absolute()
-                    .size_full(),
-            );
+            for (alpha, d) in plane.art.canvases() {
+                if alpha > 0. {
+                    let surface = canvas(|_, _, _| (), move |_, _, w, cx| d.paint(family, w, cx))
+                        .absolute()
+                        .size_full();
+                    // GPUI applies inherited opacity in Div's paint pass.
+                    // A raw canvas by itself does not push an opacity scope.
+                    root = if alpha < 1. {
+                        root.child(div().absolute().size_full().opacity(alpha).child(surface))
+                    } else {
+                        root.child(surface)
+                    };
+                }
+            }
             if !blocked && w.is_a11y_active() {
                 for report in plane.reports {
                     reports += 1;
@@ -1632,7 +1668,15 @@ impl Shell {
             }
         }
         if !self.portal.active {
-            self.frames.record(start)
+            self.frames.record(start);
+            if self.frames.display_synced()
+                && w.is_visible()
+                && self.frames.active(w.is_window_active())
+                && !self.surfaces.closing
+                && !cx.reduce_motion()
+            {
+                w.request_animation_frame();
+            }
         }
         root
     }

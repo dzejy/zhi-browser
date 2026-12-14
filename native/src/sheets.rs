@@ -627,6 +627,14 @@ impl Shell {
                     )
                 }
             }
+            Quick => {
+                m.input(Field::Flash);
+                m.action(
+                    &format!("用{}搜索 · 新标签打开", b.engine(l.target.workspace).1),
+                    Intent::Submit(Field::Flash),
+                );
+                m.explain("Shift + Enter 临时查阅，Esc 收起快查。", Tone::Subtle);
+            }
             Find => {
                 m.input(Field::Find);
                 m.toggle("区分大小写", l.mode == 1, Intent::FindCase);

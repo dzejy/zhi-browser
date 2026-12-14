@@ -2,13 +2,13 @@
 
 5.0 由 [Build-5.0.ps1](Build-5.0.ps1) 和 [native](native) 构建。仓库根目录的 Electron 项目保留给 4.0 维护使用，两者的编译入口和资料目录各自独立。
 
-## Beta 4 版本依据
+## Beta 5 版本依据
 
-- 标签 `v5.0.0-beta.4`。应用版本 5.0.0-beta.4，适用于 Windows x64 的公开预览，构建清单内通道为 `local-test`。生产自动更新关闭。
-- 发布安装包 SHA-256 为 `8c2063ce0d705b2cb2e4699b9eaf035716bc538ad771ad6a91f557e3d1cf03d8`。本地生成的中文文件名和 GitHub 附件名对应同一份字节内容。
-- 运行目录内 `build-manifest.json` 的 SHA-256 为 `efd4fe888551d04e43fdb02d041bedc629363fb61f4d7603b61244e571f148aa`。其中的 `source_sha256` 为 `b4f155c6fcaa446e0cc61e08c2fccd9c308c20ed2d0f42fac4aed1e9e4ffd315`。
+- 标签 `v5.0.0-beta.5`。应用版本 5.0.0-beta.5，适用于 Windows x64 的公开预览，构建清单内通道为 `local-test`。生产自动更新关闭。
+- 发布安装包 SHA-256 为 `48e96ea4aecb844c506c601e3eb6d27f99147e46a120ad6c138e6a0d8f6d70ab`。本地生成的中文文件名和 GitHub 附件名对应同一份字节内容。
+- 运行目录内 `build-manifest.json` 的 SHA-256 为 `00f8c54d32f5119721b7868159cd24509c8b98d4217779bc45d7606d10494ff5`。其中的 `source_sha256` 为 `ac8c01ee2c1155030451996cff89d02a2c20d5893fda420ed5299924375673b5`。
 - [清单生成器](native/pack/assemble.py)按顺序对 icon.ico、Build-5.0.ps1、雪山资源和 native 源码取散列。不同的换行符会改变结果。同一目录保留原始文件字节，构建时不要改写源码。锁文件随源码提供。
-- 发布附件提供安装文件与校验清单的 Ed25519 SSH 分离签名。公钥指纹见[更新说明](RELEASE-5.0.0-beta.4.md)。Windows Authenticode 未签名。项目提交、标签和发行文件的签名均为独立验证项。
+- 发布附件提供安装文件与校验清单的 Ed25519 SSH 分离签名。公钥指纹见[更新说明](RELEASE-5.0.0-beta.5.md)。Windows Authenticode 未签名。项目提交、标签和发行文件的签名均为独立验证项。
 
 ## 构建环境
 

@@ -161,10 +161,19 @@ impl Palette {
         let outline = safe(mix(panel, text, if strong { 0.61 } else { 0.35 }), 3.12);
         let focus = safe(solid(p.accent()), 3.20);
         let accent = ink(focus);
+        // The tint is derived from the chosen accent, never from the wallpaper.
+        // Keep the saturated pigment for fills and adapt text/rings separately.
+        let pigment = solid(p.accent());
         let selected = mix(
-            focus,
-            if dark { 0x303752ff } else { 0x132e4aff },
-            if dark { 0.65 } else { 0.6 },
+            if dark { panel } else { 0x17171aff },
+            pigment,
+            if strong {
+                0.38
+            } else if dark {
+                0.56
+            } else {
+                0.71
+            },
         );
         let on = legible(WHITE, selected, target);
         // Preserve hue while bounding the tinted selection by the card used
@@ -228,6 +237,8 @@ pub fn frost_color(c: Ink) -> Ink {
 pub struct Wallpaper {
     pub photo: Arc<g::RenderImage>,
     pub frost: Arc<g::RenderImage>,
+    pub glass16: Arc<g::RenderImage>,
+    pub glass22: Arc<g::RenderImage>,
     pub veil: Arc<g::RenderImage>,
     pub aspect: f32,
     samples: image::RgbImage,
@@ -245,6 +256,16 @@ impl Wallpaper {
         let aspect = img.width() as f32 / img.height().max(1) as f32;
         let samples = img.resize(72, 72, FilterType::Triangle).to_rgb8();
         let texture = img.resize(480, 480, FilterType::Triangle).to_rgba8();
+        // Match the original 16px / 22px backdrop filters at the reference
+        // width. Cache both once, then translate/zoom with the same UVs.
+        let mut backdrop = texture.clone();
+        for px in backdrop.pixels_mut() {
+            for c in &mut px.0[..3] {
+                *c = (*c as f32 * 0.82).round() as u8;
+            }
+        }
+        let glass16 = raster(imageops::fast_blur(&backdrop, 4.));
+        let glass22 = raster(imageops::fast_blur(&backdrop, 5.5));
         let mut frost = imageops::fast_blur(&texture, 6.3);
         for px in frost.pixels_mut() {
             let [red, green, blue, _] = px.0;
@@ -273,6 +294,8 @@ impl Wallpaper {
             aspect,
             photo: raster(imageops::fast_blur(&img, softness)),
             frost,
+            glass16,
+            glass22,
             veil,
             samples,
         }
@@ -340,8 +363,32 @@ pub enum Mark {
 pub struct Drawing {
     list: Vec<(Option<Rect>, Mark)>,
     clip: Option<Rect>,
+    alpha: Option<f32>,
+    groups: Vec<(f32, Drawing)>,
 }
 impl Drawing {
+    // Only split a canvas during an actual fade. This keeps pre-blurred
+    // images, borders and glyphs on the same opacity curve, with no uploads.
+    pub fn fade(&mut self, alpha: f32) {
+        let alpha = alpha.clamp(0., 1.);
+        let current = self.alpha.unwrap_or(1.);
+        if current != alpha {
+            if !self.list.is_empty() {
+                let group = Self {
+                    list: std::mem::take(&mut self.list),
+                    ..Default::default()
+                };
+                self.groups.push((current, group));
+            }
+            self.alpha = Some(alpha);
+        }
+    }
+    pub fn canvases(mut self) -> impl Iterator<Item = (f32, Self)> {
+        let groups = std::mem::take(&mut self.groups);
+        groups
+            .into_iter()
+            .chain(std::iter::once((self.alpha.unwrap_or(1.), self)))
+    }
     pub fn paragraph(&mut self, rect: Rect, height: f32, line: std::rc::Rc<g::WrappedLine>) {
         self.push(Mark::Paragraph(rect, height, line))
     }

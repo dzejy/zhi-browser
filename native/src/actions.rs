@@ -498,6 +498,10 @@ impl Shell {
             Sheet::Tool(Tool::Windows | Tool::WebPanel) => {
                 self.set(Field::Lookup, "", w, cx);
             }
+            Sheet::Tool(Tool::Quick) => {
+                self.set(Field::Flash, "", w, cx);
+                focus = Some(Field::Flash);
+            }
             Sheet::Tool(Tool::Find) => {
                 focus = Some(Field::Find);
                 self.draft.results = None;
@@ -629,19 +633,6 @@ impl Shell {
                 }
             }
             Private => return self.execute(c, Intent::Private, r, d, w, cx),
-            Quick => {
-                self.focus_field(
-                    if self.grid.search.visible() {
-                        Field::Search
-                    } else {
-                        Field::Address
-                    },
-                    true,
-                    w,
-                    cx,
-                );
-                self.stack.clear()
-            }
             Dark => {
                 c.site_dark(self.id, t.target(), !t.act.dark)?;
                 self.stack.clear();
@@ -674,6 +665,27 @@ impl Shell {
                 w,
                 cx,
             );
+        }
+        if f == Field::Flash {
+            let target = self
+                .visible_layer()
+                .filter(|l| l.what == Sheet::Tool(Tool::Quick))
+                .ok_or("快查已关闭")?
+                .target;
+            c.b.resolve(target)?;
+            if self.context_tab(&c.b).map(|t| t.target()) != Some(target) {
+                return Err("原标签已经变化，请重新打开快查".into());
+            }
+            let url = navigation::search(c.b.engine(target.workspace).2, &self.text(f, cx))?;
+            let way = if self.mods.shift {
+                crate::spaces::Way::Little
+            } else {
+                crate::spaces::Way::Tab
+            };
+            self.begin_reading(c, target, &url, way, r, w, cx)?;
+            self.finder.clear();
+            self.set(f, "", w, cx);
+            return Ok(());
         }
         if f == Field::Lens {
             return self.lens_input(c, w, cx);

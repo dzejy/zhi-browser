@@ -33,7 +33,7 @@ impl Default for Look {
         Self {
             style: Style::Lumen,
             base: 0,
-            accent: 6,
+            accent: prefs::DEFAULT_ACCENT,
             base_rgb: None,
             accent_rgb: None,
             dark: true,

@@ -147,13 +147,18 @@ impl Frames {
     pub(crate) fn light(&self) -> bool {
         self.power || self.load.light
     }
+    /// On a live surface the compositor supplies the cadence. Polling is only
+    /// for reduced-cost modes and as a fallback after a stalled frame source.
+    pub(super) fn display_synced(&self) -> bool {
+        self.view.is_some() && !self.light()
+    }
     pub(crate) fn interval(&self) -> u128 {
         if self.power {
             55
         } else if self.load.light {
             40
         } else {
-            27
+            0
         }
     }
     pub(crate) fn description(&self) -> &'static str {
@@ -237,14 +242,18 @@ mod tests {
         }
         assert_eq!(f.interval(), 40);
         f.drive(true, true, 13, true, false);
-        assert_eq!(f.interval(), 27);
+        assert!(f.display_synced());
+        assert_eq!(f.interval(), 0);
         f.drive(true, true, 13, true, true);
+        assert!(!f.display_synced());
         assert_eq!(f.interval(), 55);
         f.drive(true, true, 13, true, false);
-        assert_eq!(f.interval(), 27);
+        assert!(f.display_synced());
+        assert_eq!(f.interval(), 0);
         f.record(Instant::now());
         f.drive(false, true, 13, true, false);
         assert!(f.since.is_none());
+        assert!(!f.display_synced());
         f.drive(true, false, 13, true, false);
         assert!(f.view.is_none());
     }

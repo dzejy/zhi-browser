@@ -2,8 +2,9 @@ use crate::navigation::{self, Category, ENGINES, Link};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
+pub const DEFAULT_ACCENT: usize = 7;
 pub const BASES: [(&str, u32); 7] = [
-    ("深空黑", 0x202229),
+    ("深空黑", 0x14151d),
     ("深海蓝", 0x122137),
     ("星云紫", 0x271e37),
     ("墨绿森林", 0x122b26),
@@ -19,7 +20,7 @@ pub const ACCENTS: [(&str, u32); 8] = [
     ("琥珀", 0xffc45b),
     ("翡翠", 0x54dfa3),
     ("天蓝", 0x84ceff),
-    ("绯红", 0xff717d),
+    ("绯红", 0xdc2626),
 ];
 pub const CODE_FONTS: [&str; 4] = ["Consolas", "Cascadia Mono", "Courier New", "Lucida Console"];
 pub const FONTS: [&str; 6] = [
@@ -464,6 +465,10 @@ impl Layout {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Prefs {
+    // This field must deserialize as false only for snapshots written before
+    // the factory palette was corrected. Re-selecting sky is persistent.
+    #[serde(default)]
+    pub palette_updated: bool,
     pub quick_menu: Vec<crate::center::Favorite>,
     pub context_menu: Vec<u8>,
     pub hands: crate::spaces::Interaction,
@@ -524,6 +529,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            palette_updated: true,
             quick_menu: vec![],
             context_menu: crate::center::DEFAULT_MENU.to_vec(),
             hands: Default::default(),
@@ -533,7 +539,7 @@ impl Default for Prefs {
             base_rgb: None,
             accent_rgb: None,
             base: 0,
-            accent: 6,
+            accent: DEFAULT_ACCENT,
             dark: true,
             system: false,
             density: 1,
@@ -584,6 +590,22 @@ impl Default for Prefs {
     }
 }
 impl Prefs {
+    pub fn upgrade_palette(&mut self) {
+        if self.palette_updated {
+            return;
+        }
+        self.palette_updated = true;
+        if self.base == 0
+            && self.accent == 6
+            && self.dark
+            && !self.system
+            && self.base_rgb.is_none()
+            && self.accent_rgb.is_none()
+        {
+            self.accent = DEFAULT_ACCENT;
+        }
+    }
+
     pub fn engines(&self) -> impl Iterator<Item = (&str, &str)> {
         ENGINES.into_iter().chain(
             self.engines
@@ -695,6 +717,55 @@ fn merge_layout(start: &Layout, draft: &Layout, current: &Layout) -> Result<Layo
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn correct_the_legacy_palette_once_and_keep_custom_colours() {
+        let defaults = Prefs::default();
+        assert_eq!(defaults.accent, DEFAULT_ACCENT);
+        let mut old = serde_json::to_value(defaults).unwrap();
+        old.as_object_mut().unwrap().remove("palette_updated");
+        old["accent"] = 6.into();
+        let mut prefs: Prefs = serde_json::from_value(old).unwrap();
+        assert!(!prefs.palette_updated);
+        for mut custom in [
+            Prefs {
+                accent_rgb: Some(0xaabbcc),
+                ..prefs.clone()
+            },
+            Prefs {
+                base_rgb: Some(0x112233),
+                ..prefs.clone()
+            },
+            Prefs {
+                base: 1,
+                ..prefs.clone()
+            },
+            Prefs {
+                dark: false,
+                ..prefs.clone()
+            },
+            Prefs {
+                system: true,
+                ..prefs.clone()
+            },
+            Prefs {
+                accent: 3,
+                ..prefs.clone()
+            },
+        ] {
+            let mut expected = custom.clone();
+            expected.palette_updated = true;
+            custom.upgrade_palette();
+            assert_eq!(custom, expected);
+        }
+        prefs.upgrade_palette();
+        assert_eq!(prefs.accent, DEFAULT_ACCENT);
+        prefs.accent = 6;
+        let mut restored: Prefs =
+            serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        restored.upgrade_palette();
+        assert_eq!(restored.accent, 6);
+    }
+
     #[test]
     fn merge() {
         let p = Prefs::default();

@@ -110,7 +110,7 @@ impl Render for Empty {
             });
             w.request_animation_frame();
         }
-        div().size_full().bg(rgba(0x202229ff))
+        div().size_full().bg(rgba(0x14151dff))
     }
 }
 impl Shell {

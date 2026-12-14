@@ -4,7 +4,7 @@ pub(super) fn rgb(value: &str) -> Fallible<u32> {
     let raw = value.trim();
     let raw = raw.strip_prefix('#').unwrap_or(raw);
     if raw.len() != 6 || !raw.bytes().all(|v| v.is_ascii_hexdigit()) {
-        return Err("请填写六位颜色值，例如 #84CEFF".into());
+        return Err("请填写六位颜色值，例如 #DC2626".into());
     }
     u32::from_str_radix(raw, 16).map_err(|_| "颜色格式错误".into())
 }
