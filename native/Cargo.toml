@@ -1,0 +1,60 @@
+[package]
+name = "zhi-browser"
+version = "5.0.0-beta.4"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[lib]
+name = "zhi_ui"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+qa = ["windows-sys/Win32_UI_Input_Ime"]
+
+[dependencies]
+accesskit = "=0.24.1"
+zhi-engine = { path = "engine" }
+zhi-data = { path = "data" }
+zhi-intelligence = { path = "intelligence" }
+base64 = "0.22"
+flate2 = "1"
+crc32fast = "1"
+getrandom = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["blocking","native-tls","json","socks"] }
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["jpeg","png","webp"] }
+raw-window-handle = "0.6"
+unicode-segmentation = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "=0.10.0"
+zeroize = "1"
+url = { version = "2", features = ["serde"] }
+sha2 = "0.10"
+regex = "1"
+semver = "1"
+ed25519-dalek = { version = "2.2", features = ["zeroize"] }
+tokio = { version = "1", features = ["rt-multi-thread","time","sync","net","io-util","macros"] }
+socket2 = "0.6"
+time = { version = "0.3", features = ["local-offset","formatting","macros"] }
+windows = { version = "0.62.2", features = ["Win32_System_Com","Win32_Graphics_Dxgi","Win32_UI_Accessibility","Win32_System_Ole","Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Graphics_Gdi","Win32_UI_Accessibility","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Input_KeyboardAndMouse","Win32_System_LibraryLoader","Win32_System_Threading","Win32_System_JobObjects","Win32_NetworkManagement_IpHelper","Win32_Networking_WinSock","Win32_System_Diagnostics_ToolHelp","Win32_System_SystemInformation","Win32_System_Performance","Win32_System_ProcessStatus","Win32_System_RemoteDesktop","Win32_System_Power","Win32_System_Memory","Win32_System_DataExchange","Win32_Security","Win32_Security_Cryptography","Win32_UI_Controls_Dialogs","Win32_UI_Shell","Win32_Storage_FileSystem"] }
+
+# The upstream adapter panics across COM on stale HWND requests. See vendor/accesskit_windows/PATCH.md.
+[patch.crates-io]
+accesskit_windows = { path = "vendor/accesskit_windows" }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+codegen-units = 16
+strip = "debuginfo"
+incremental = false
+
+[profile.release.package."*"]
+opt-level = 2
+

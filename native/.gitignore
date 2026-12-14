@@ -1,0 +1,6 @@
+**/target/
+*.pdb
+*.ilk
+*.obj
+**/__pycache__/
+*.pyc

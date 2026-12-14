@@ -18,3 +18,8 @@ temp/
 .eslintcache
 .vite/
 pnpm-debug.log*
+
+# Local native builds and diagnostic caches
+/native/**/target/
+/native/**/__pycache__/
+/native/**/.pytest_cache/

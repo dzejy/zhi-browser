@@ -1,0 +1,248 @@
+[
+  {
+    "name": "检索·百科",
+    "links": [
+      {
+        "name": "必应",
+        "url": "https://www.bing.com/"
+      },
+      {
+        "name": "维基百科",
+        "url": "https://www.wikipedia.org/"
+      },
+      {
+        "name": "维基词典",
+        "url": "https://www.wiktionary.org/"
+      },
+      {
+        "name": "维基数据",
+        "url": "https://www.wikidata.org/"
+      },
+      {
+        "name": "古腾堡计划",
+        "url": "https://www.gutenberg.org/"
+      },
+      {
+        "name": "国会图书馆",
+        "url": "https://www.loc.gov/"
+      },
+      {
+        "name": "开放图书馆",
+        "url": "https://openlibrary.org/"
+      },
+      {
+        "name": "维基文库",
+        "url": "https://www.wikisource.org/"
+      },
+      {
+        "name": "互联网档案",
+        "url": "https://archive.org/"
+      }
+    ]
+  },
+  {
+    "name": "知识·课程",
+    "links": [
+      {
+        "name": "可汗学院",
+        "url": "https://www.khanacademy.org/"
+      },
+      {
+        "name": "开放课程",
+        "url": "https://ocw.mit.edu/"
+      },
+      {
+        "name": "公开教材",
+        "url": "https://openstax.org/"
+      },
+      {
+        "name": "数学工具",
+        "url": "https://www.geogebra.org/"
+      },
+      {
+        "name": "函数绘图",
+        "url": "https://www.desmos.com/"
+      },
+      {
+        "name": "Python 文档",
+        "url": "https://docs.python.org/"
+      },
+      {
+        "name": "SQL 入门",
+        "url": "https://sqlbolt.com/"
+      },
+      {
+        "name": "编程练习",
+        "url": "https://www.freecodecamp.org/"
+      },
+      {
+        "name": "创意编程",
+        "url": "https://scratch.mit.edu/"
+      }
+    ]
+  },
+  {
+    "name": "艺术·展览",
+    "links": [
+      {
+        "name": "故宫博物院",
+        "url": "https://www.dpm.org.cn/"
+      },
+      {
+        "name": "卢浮宫",
+        "url": "https://www.louvre.fr/"
+      },
+      {
+        "name": "大都会",
+        "url": "https://www.metmuseum.org/"
+      },
+      {
+        "name": "大英博物馆",
+        "url": "https://www.britishmuseum.org/"
+      },
+      {
+        "name": "泰特美术馆",
+        "url": "https://www.tate.org.uk/"
+      },
+      {
+        "name": "国立美术馆",
+        "url": "https://www.nga.gov/"
+      },
+      {
+        "name": "荷兰国博",
+        "url": "https://www.rijksmuseum.nl/"
+      },
+      {
+        "name": "现代艺术馆",
+        "url": "https://www.moma.org/"
+      },
+      {
+        "name": "奥赛博物馆",
+        "url": "https://www.musee-orsay.fr/"
+      }
+    ]
+  },
+  {
+    "name": "科学·数据",
+    "links": [
+      {
+        "name": "中国科学院",
+        "url": "https://www.cas.cn/"
+      },
+      {
+        "name": "NASA",
+        "url": "https://www.nasa.gov/"
+      },
+      {
+        "name": "欧空局",
+        "url": "https://www.esa.int/"
+      },
+      {
+        "name": "自然",
+        "url": "https://www.nature.com/"
+      },
+      {
+        "name": "科学",
+        "url": "https://www.science.org/"
+      },
+      {
+        "name": "arXiv",
+        "url": "https://arxiv.org/"
+      },
+      {
+        "name": "开放期刊",
+        "url": "https://doaj.org/"
+      },
+      {
+        "name": "世界银行",
+        "url": "https://data.worldbank.org/"
+      },
+      {
+        "name": "联合国数据",
+        "url": "https://data.un.org/"
+      }
+    ]
+  },
+  {
+    "name": "工具·设计",
+    "links": [
+      {
+        "name": "开放街图",
+        "url": "https://www.openstreetmap.org/"
+      },
+      {
+        "name": "白板",
+        "url": "https://excalidraw.com/"
+      },
+      {
+        "name": "流程图",
+        "url": "https://app.diagrams.net/"
+      },
+      {
+        "name": "思维导图",
+        "url": "https://markmap.js.org/"
+      },
+      {
+        "name": "数学排版",
+        "url": "https://katex.org/"
+      },
+      {
+        "name": "字体",
+        "url": "https://fonts.google.com/"
+      },
+      {
+        "name": "矢量绘图",
+        "url": "https://inkscape.org/"
+      },
+      {
+        "name": "三维设计",
+        "url": "https://www.blender.org/"
+      },
+      {
+        "name": "数字绘画",
+        "url": "https://krita.org/"
+      }
+    ]
+  },
+  {
+    "name": "编程·开源",
+    "links": [
+      {
+        "name": "MDN",
+        "url": "https://developer.mozilla.org/"
+      },
+      {
+        "name": "W3C",
+        "url": "https://www.w3.org/"
+      },
+      {
+        "name": "Rust",
+        "url": "https://www.rust-lang.org/"
+      },
+      {
+        "name": "Git",
+        "url": "https://git-scm.com/"
+      },
+      {
+        "name": "SQLite",
+        "url": "https://www.sqlite.org/"
+      },
+      {
+        "name": "Web 标准",
+        "url": "https://whatwg.org/"
+      },
+      {
+        "name": "Go",
+        "url": "https://go.dev/"
+      },
+      {
+        "name": "Linux 内核",
+        "url": "https://www.kernel.org/"
+      },
+      {
+        "name": "Unicode",
+        "url": "https://www.unicode.org/"
+      }
+    ]
+  }
+]

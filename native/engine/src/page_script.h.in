@@ -1,0 +1,9 @@
+#pragma once
+namespace zhi {
+constexpr char kPageScript[] = R"ZhiPage(@ZHI_PAGE_SCRIPT@)ZhiPage";
+constexpr char kAddonScript[] = R"ZhiAddon(@ZHI_ADDON_SCRIPT@)ZhiAddon";
+constexpr char kInteractions[] = R"ZhiInput(@ZHI_INTERACTIONS_SCRIPT@)ZhiInput";
+constexpr char kUserScript[] = R"ZhiUser(@ZHI_USER_SCRIPT@)ZhiUser";
+constexpr char kToolsScript[] = R"ZhiTools(@ZHI_TOOLS_SCRIPT@)ZhiTools";
+constexpr char kTranslateScript[] = R"ZhiTranslate(@ZHI_TRANSLATE_SCRIPT@)ZhiTranslate";
+}

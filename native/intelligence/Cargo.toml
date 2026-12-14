@@ -1,0 +1,30 @@
+[package]
+name = "zhi-intelligence"
+version = "5.0.0"
+edition = "2024"
+publish = false
+description = "Zhi Browser | explicit model requests and local capability-scoped collaboration"
+
+[workspace]
+
+[[bin]]
+name = "zhi-bridge"
+path = "src/bin/bridge.rs"
+
+[dependencies]
+base64 = "0.22"
+getrandom = "0.3"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "net", "time", "sync", "io-util", "macros", "fs"] }
+url = "2"
+zeroize = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Security_Authorization", "Win32_System_SystemInformation"] }
+
+[profile.dev]
+debug = 0

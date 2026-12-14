@@ -1,0 +1,12 @@
+[package]
+name = "zhi-engine"
+version = "5.0.0-alpha.1"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

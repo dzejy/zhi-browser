@@ -1,0 +1,9 @@
+[package]
+name = "zhi-winfiles"
+description = "Windows 在已核验句柄上移动下载文件"
+edition = "2024"
+version = "5.0.0"
+publish = false
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }

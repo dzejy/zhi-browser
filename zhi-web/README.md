@@ -1,6 +1,8 @@
-# Zhi Browser 宣传页
+# 智浏览器 5.0 官网
 
-当前目录的 `index.html` 展示浏览器的阅读、AI、分屏和笔记功能。它与仓库根目录的宣传页共享图标和本地字体。下载按钮指向 GitHub Releases。以下保留早期导航页的设计说明。
+[线上页面](https://browser.zzhi.tech/) · [预览版说明](../RELEASE-5.0.0-beta.4.md) · [4.0 官网存档](https://browser.zzhi.tech/4.0.html)
+
+本目录的 index.html 与 v5 目录组成静态站点，根目录的 index.html 引用同一份资源。安装包、校验清单、公钥和签名指向固定版本的 GitHub Release。炫与雅使用两张实际截图，下面的交互示意展示工作区、四页对照和摘录。历史导航页的设计说明保留如下。
 
 ## 历史版本 · Zhi 导航 ❄️
 

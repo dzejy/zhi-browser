@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "zhi-install-guard"
+version = "5.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+zhi-winfiles = { path = "../../data/winfiles" }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+
+[profile.release]
+strip = "symbols"

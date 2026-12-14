@@ -1,0 +1,7 @@
+# Native package manifests hash the exact bytes of the source inputs.
+native/** -text
+Build-5.0.ps1 -text
+index.html text eol=lf
+zhi-web/index.html text eol=lf
+zhi-web/v5/*.css text eol=lf
+zhi-web/v5/*.js text eol=lf

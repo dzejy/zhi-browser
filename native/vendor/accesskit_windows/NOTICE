@@ -1,0 +1,5 @@
+Copyright 2021, 2022, 2023, 2024 The AccessKit Authors. All rights reserved.
+AccessKit Windows adapter 0.34.0 under the MIT license option.
+Portions derived from the Chromium accessibility abstraction.
+Copyright 2021 The Chromium Authors. All rights reserved. See LICENSE.chromium.
+Zhi Browser local modification for UIA requests during window destruction.
