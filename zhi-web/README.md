@@ -1,6 +1,6 @@
 # 智浏览器 5.0 官网
 
-[线上页面](https://browser.zzhi.tech/) · [预览版说明](../RELEASE-5.0.0-beta.5.md) · [4.0 官网存档](https://browser.zzhi.tech/4.0.html)
+[线上页面](https://browser.zzhi.tech/) · [预览版说明](../RELEASE-5.0.0-beta.6.md) · [4.0 官网存档](https://browser.zzhi.tech/4.0.html)
 
 官网沿用原版双侧栏、导航、26 项工具预览、粒子和互动脚本。页面使用 icon.png、classic-home.mp4、classic-home.webp，以及 v5/home-beta5.webp 中的原生窗口实拍。根目录 index.html 通过 zhi-web 引用同一份资源。下载区链接到同一版本的安装包、校验清单、公钥和分离签名。
 

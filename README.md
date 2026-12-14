@@ -1,6 +1,6 @@
 # 智浏览器 5.0 · Zhi Browser
 
-[下载 Windows x64 公开预览](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/Zhi-Browser-Setup-5.0.0-beta.5.exe) · [5.0 Beta 5 发布页](https://github.com/dzejy/zhi-browser/releases/tag/v5.0.0-beta.5) · [浏览器官网](https://browser.zzhi.tech/) · [4.0 稳定版](https://github.com/dzejy/zhi-browser/releases/tag/v4.0.0)
+[下载 Windows x64 公开预览](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.6/Zhi-Browser-Setup-5.0.0-beta.6.exe) · [5.0 Beta 6 发布页](https://github.com/dzejy/zhi-browser/releases/tag/v5.0.0-beta.6) · [浏览器官网](https://browser.zzhi.tech/) · [4.0 稳定版](https://github.com/dzejy/zhi-browser/releases/tag/v4.0.0)
 
 智浏览器把日常浏览、阅读和研究放在同一扇窗口里。5.0 使用 Rust、GPUI 和 CEF 重新实现，保留雪山、六组磨砂导航和飘雪清雪。所有用户使用同一安装包，默认炫，也可在外观设置里切换到雅。
 
@@ -16,15 +16,15 @@
 
 ## 下载前请了解
 
-5.0.0-beta.5 是公开预览。4.0 的安装和资料保留在原目录。建议先使用独立档案，迁移时保留原件的备份。在线自动更新未启用。
+5.0.0-beta.6 是公开预览。4.0 的安装和资料保留在原目录。建议先使用独立档案，迁移时保留原件的备份。在线自动更新未启用。
 
-Bitwarden 和 Meta Muse 使用各自的独立直连窗口，普通标签不会共享登录状态。真实保险库填充、Muse 接管和个人套餐推理尚未验证。协作测试出现过额外点击和退出超时，暂不建议用于敏感网页及无人值守操作。详见[更新说明和已知限制](RELEASE-5.0.0-beta.5.md)。
+Bitwarden 和 Meta Muse 使用独立窗口，可跟随系统或直连，普通标签不会共享登录状态。真实保险库填充、Muse 接管和个人套餐推理尚未验证。协作测试出现过额外点击和退出超时，暂不建议用于敏感网页及无人值守操作。详见[更新说明和已知限制](RELEASE-5.0.0-beta.6.md)。
 
 | Windows x64 预览包 | 发布信息 |
 | --- | --- |
-| 文件 | `Zhi-Browser-Setup-5.0.0-beta.5.exe` · 212.7 MiB |
-| SHA-256 | `48e96ea4aecb844c506c601e3eb6d27f99147e46a120ad6c138e6a0d8f6d70ab` |
-| 分离签名 | [安装包签名](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/Zhi-Browser-Setup-5.0.0-beta.5.exe.sig) · [校验清单](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/SHA256SUMS.txt) · [清单签名](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/SHA256SUMS.txt.sig) · [公钥](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.5/zhi-browser-signing.pub) |
+| 文件 | `Zhi-Browser-Setup-5.0.0-beta.6.exe` · 212.7 MiB |
+| SHA-256 | `ff5c6715bc9a2189e5505fb54df057a1e2be9da246eeae03720ddef2d91d90e9` |
+| 分离签名 | [安装包签名](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.6/Zhi-Browser-Setup-5.0.0-beta.6.exe.sig) · [校验清单](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.6/SHA256SUMS.txt) · [清单签名](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.6/SHA256SUMS.txt.sig) · [公钥](https://github.com/dzejy/zhi-browser/releases/download/v5.0.0-beta.6/zhi-browser-signing.pub) |
 | Ed25519 公钥指纹 | `SHA256:8XhCtsPY5XaYrTrh0O4swF0cWh5rOVW8HTalhz7v1Vg` |
 | Windows Authenticode | 未嵌入代码签名 |
 
