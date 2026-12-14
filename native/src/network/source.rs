@@ -379,7 +379,7 @@ pub(super) fn http(proxy: &str, timeout: u64) -> Fallible<reqwest::blocking::Cli
     }
     builder.build().map_err(|_| "无法创建网络服务".into())
 }
-pub(super) fn fetch(proxy: &str, address: &str, max: usize) -> Fallible<Zeroizing<Vec<u8>>> {
+pub(super) fn fetch(proxy: &str, windows: Option<&system::Settings>, address: &str, max: usize) -> Fallible<Zeroizing<Vec<u8>>> {
     let u = url::Url::parse(address).map_err(|_| "地址格式无效")?;
     if address.len() > 8192
         || u.host_str().is_none()
@@ -388,6 +388,11 @@ pub(super) fn fetch(proxy: &str, address: &str, max: usize) -> Fallible<Zeroizin
     {
         return Err("请输入 HTTPS 地址，不可包含登录身份或片段".into());
     }
+    let proxy = if windows.is_some_and(|s| s.bypass(u.host_str().unwrap_or_default(), u.port_or_known_default().unwrap_or_default())) {
+        ""
+    } else {
+        proxy
+    };
     let r = http(proxy, 15)?
         .get(u)
         .header("Accept", "application/json, application/yaml, text/plain")
@@ -424,6 +429,7 @@ pub(super) fn import(
     root: &Path,
     id: Id,
     proxy: &str,
+    windows: Option<&system::Settings>,
     source: Input,
     cancel: &Cancel,
 ) -> Fallible<Edition> {
@@ -449,7 +455,7 @@ pub(super) fn import(
                 Input::FromFile(_) => unreachable!(),
             };
             cancel.check()?;
-            let bytes = fetch(proxy, &url, MAX)?;
+            let bytes = fetch(proxy, windows, &url, MAX)?;
             (url, bytes)
         }
     };

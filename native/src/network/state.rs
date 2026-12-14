@@ -9,7 +9,7 @@ impl Core {
         let Some(e) = self.b.env(page.environment) else {
             return false;
         };
-        !matches!(e.binding.choice, Choice::Direct)
+        !matches!(e.binding.choice, Choice::Direct | Choice::System)
             || e.binding.startup
             || e.binding.temporary_until != 0
             || self.b.prefs.lookup.endpoint.is_some()
@@ -56,10 +56,14 @@ impl Core {
         let revision = e.select(address.clone())?;
         let expires = e.binding.temporary_until;
         self.net.sockets.remove(&env);
+        let windows = (e.binding.choice == Choice::System && !matches!(address.as_str(), "" | "pause"))
+            .then(|| self.net.system_settings(e)
+                .cloned().ok_or("Windows 代理设置已变化，请重新核对")).transpose()?;
+        let web_bypass = windows.as_ref().map_or_else(String::new, system::Settings::web_bypass);
         let socket_port = if address == "pause" {
             0
         } else {
-            let socket = sockets::Gate::bind(&self.tasks, revision, &address, expires)
+            let socket = sockets::Gate::bind(&self.tasks, revision, &address, expires, windows)
                 .map_err(|_| "无法建立当前环境的长连接保护，保持暂停")?;
             let port = socket.port;
             self.net.sockets.insert(env, socket);
@@ -78,6 +82,7 @@ impl Core {
             private,
             revision,
             proxy: address,
+            web_bypass,
             socket_port,
         })?;
         let first = self.routes.insert(env);
@@ -164,7 +169,20 @@ impl Core {
             self.changed();
             return Ok(());
         }
-        let work = if e.binding.managed() {
+        let work = if choice == &Choice::System {
+            self.net.watch_windows()?;
+            match &self.net.windows {
+                None => {
+                    self.net.live.entry(env).or_default().mark(Phase::Starting, "正在读取 Windows 代理设置");
+                    return Ok(());
+                }
+                Some(Err(error)) => return Err(error.clone()),
+                Some(Ok(cfg)) if cfg.address.is_empty() => {
+                    return self.prepare_wire(env, String::new(), Phase::Waiting);
+                }
+                Some(Ok(cfg)) => Work::Local(cfg.address.clone()),
+            }
+        } else if e.binding.managed() {
             let src = self.b.network.source(choice).cloned();
             if src.is_none() && !matches!(choice, Choice::Local(_)) {
                 return Err("原节点已停用或消失，请选新线路或回退订阅".into());
@@ -235,6 +253,7 @@ impl Core {
                 revision,
                 proxy: "pause".into(),
                 socket_port: 0,
+                web_bypass: String::new(),
             })
         {
             self.b.env_mut(env).unwrap().status = format!("本地已阻止新操作，内核未确认停线。{e}");
@@ -328,6 +347,22 @@ impl Core {
                 break;
             };
             match event {
+                Signal::Windows(settings) => {
+                    let first = self.net.windows.replace(settings).is_none();
+                    if self.life.offline() || self.shutting_down { continue; }
+                    let ids = self.b.environments.iter()
+                        .filter(|e| e.binding.choice == Choice::System)
+                        .map(|e| (e.id, self.net.phase(e.id))).collect::<Vec<_>>();
+                    for (env, phase) in ids {
+                        let result = match phase {
+                            Phase::Starting if first => self.start_route(env),
+                            Phase::Waiting | Phase::Starting | Phase::Ready | Phase::Fault => self.rebind(env),
+                            // A quiescing route picks up the latest settings on acknowledgement.
+                            _ => continue,
+                        };
+                        if let Err(error) = result { self.route_failed(env, error); }
+                    }
+                }
                 Signal::Listener(env, key, result) => {
                     if self.expired_route(env) {
                         continue;

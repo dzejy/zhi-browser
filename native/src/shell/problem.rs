@@ -6,7 +6,7 @@ fn hint(message: &str) -> &str {
     match message {
         "ERR_NAME_NOT_RESOLVED" => "没有找到这个网站，请检查网址或当前线路。",
         "ERR_INTERNET_DISCONNECTED" => "网络已断开。连接恢复后可以重新加载。",
-        "ERR_CONNECTION_REFUSED" => "网站拒绝了连接，请检查网址和服务状态。",
+        "ERR_CONNECTION_REFUSED" => "连接被拒绝，请检查当前线路、系统代理或网站状态。",
         "ERR_CONNECTION_RESET" => "连接意外中断，网站未返回完整内容。",
         "ERR_TIMED_OUT" | "ERR_CONNECTION_TIMED_OUT" => "等待网站响应超时，请稍后重试。",
         "ERR_EMPTY_RESPONSE" => "没有收到网页内容，请检查网站或线路。",
@@ -93,6 +93,12 @@ pub(crate) fn show(
     if tall {
         let status = body.top(30.);
         let name = env.map_or("未知环境", |e| e.name.as_str());
+        let summary = match env.map(|e| &e.binding.choice) {
+            Some(Choice::Direct) => format!("{name} · 直连（不使用系统代理）"),
+            Some(Choice::System) => format!("{name} · 跟随系统"),
+            _ => name.to_owned(),
+        };
+        let name = summary.as_str();
         if p.lumen {
             base.art.sheen(
                 card.top(2.).inset(15., 0.),

@@ -154,7 +154,7 @@ impl Finder {
         let env = c.b.env(target.environment)?;
         if env.private
             || !env.ready()
-            || env.proxy.is_empty() && !matches!(env.binding.choice, crate::network::Choice::Direct)
+            || env.proxy.is_empty() && !matches!(env.binding.choice, crate::network::Choice::Direct | crate::network::Choice::System)
         {
             return None;
         }

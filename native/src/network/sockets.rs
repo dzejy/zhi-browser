@@ -330,8 +330,9 @@ async fn through_socks(socket: &mut TcpStream, target: &Destination) -> io::Resu
     socket.read_u16().await?;
     Ok(())
 }
-async fn establish(peer: &mut TcpStream, line: Line, lease: &Link) -> io::Result<TcpStream> {
+async fn establish(peer: &mut TcpStream, line: Line, lease: &Link, windows: Option<&system::Settings>) -> io::Result<TcpStream> {
     let target = destination(peer).await?;
+    let line = if windows.is_some_and(|s| s.bypass(&target.host, target.port)) { Line::Direct } else { line };
     if !lease.state.usable() {
         return Err(refused());
     }
@@ -359,6 +360,7 @@ async fn serve(
     source: SocketAddr,
     port: u16,
     line: Line,
+    windows: Option<Arc<system::Settings>>,
     state: Arc<Connections>,
 ) -> io::Result<()> {
     if !source.ip().is_loopback() {
@@ -390,7 +392,7 @@ async fn serve(
     }
     let lease = state.track(&peer)?;
     peer.set_nodelay(true)?;
-    let mut socket = timeout(Duration::from_secs(10), establish(&mut peer, line, &lease)).await??;
+    let mut socket = timeout(Duration::from_secs(10), establish(&mut peer, line, &lease, windows.as_deref())).await??;
     copy_bidirectional(&mut peer, &mut socket).await?;
     Ok(())
 }
@@ -407,7 +409,9 @@ impl Gate {
         revision: u64,
         proxy: &str,
         expires: u64,
+        windows: Option<system::Settings>,
     ) -> io::Result<Self> {
+        let windows = windows.map(Arc::new);
         let line = Line::parse(proxy)?;
         let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP))?;
         let enabled = 1i32;
@@ -449,7 +453,7 @@ impl Gate {
                     entry=listen.accept()=>{
                         match entry{
                             Ok((peer,source)) if jobs.len()<128=>{
-                                jobs.spawn(serve(peer,source,port,line,held.clone()));
+                                jobs.spawn(serve(peer,source,port,line,windows.clone(),held.clone()));
                             }
                             Ok(_)=>{}
                             Err(e) if matches!(e.kind(),io::ErrorKind::ConnectionReset|io::ErrorKind::ConnectionAborted|io::ErrorKind::Interrupted)=>{}
@@ -526,7 +530,7 @@ mod tests {
     fn port_is_private_and_local_clients_have_no_authority() {
         use std::io::{Read, Write};
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let gate = Gate::bind(&rt, 25, "", 0).unwrap();
+        let gate = Gate::bind(&rt, 25, "", 0, None).unwrap();
         let port = gate.port;
         let h = (Ipv4Addr::LOCALHOST, port);
         assert!(std::net::TcpListener::bind(h).is_err());
@@ -573,7 +577,7 @@ mod tests {
     #[test]
     fn deadline_has_its_own_timer() {
         let rt = tokio::runtime::Runtime::new().unwrap();
-        let gate = Gate::bind(&rt, 1, "", now() + 100).unwrap();
+        let gate = Gate::bind(&rt, 1, "", now() + 100, None).unwrap();
         assert!(gate.apply(1, u64::from(gate.port)));
         for _ in 0..50 {
             if gate.failed() {

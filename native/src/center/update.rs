@@ -254,7 +254,7 @@ impl Core {
             && self
                 .b
                 .env(t.environment)
-                .is_some_and(|e| !e.private && !e.binding.needs_check() && e.ready())
+                .is_some_and(|e| !e.private && e.proxy.is_empty() && e.ready())
     }
     pub(super) fn update_action(&mut self, t: Target, a: Action) -> Fallible {
         let trust = TRUST.ok_or("本次构建没有生产更新源和公钥")?;

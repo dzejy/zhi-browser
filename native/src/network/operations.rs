@@ -72,6 +72,7 @@ impl Core {
             return Err("已有同名订阅，请另设别名".into());
         }
         let proxy = e.proxy.clone();
+        let windows = self.net.system_settings(e).cloned();
         let id = existing.unwrap_or_else(|| self.b.allocate());
         let original = self
             .b
@@ -99,7 +100,7 @@ impl Core {
         )?;
         let root = self.root.clone();
         self.operation_job(op, move |tx| {
-            let result = source::import(&root, id, &proxy, request, &stop);
+            let result = source::import(&root, id, &proxy, windows.as_ref(), request, &stop);
             let _ = tx.send(Signal::Imported(op, result));
         })
     }
@@ -152,11 +153,12 @@ impl Core {
             return Err("请输入返回 IP 的 HTTPS 地址，不含身份和查询参数".into());
         }
         let proxy = e.proxy.clone();
+        let windows = self.net.system_settings(e).cloned();
         let (op, stop) = self.operation(win, env, OperationKind::Exit)?;
         self.operation_job(op, move |tx| {
             let result = (|| -> Fallible<String> {
                 stop.check()?;
-                let bytes = source::fetch(&proxy, &url, 2048)?;
+                let bytes = source::fetch(&proxy, windows.as_ref(), &url, 2048)?;
                 stop.check()?;
                 let text = std::str::from_utf8(&bytes)
                     .map_err(|_| "检测响应不是文字")?

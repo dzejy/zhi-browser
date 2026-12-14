@@ -331,7 +331,7 @@ inline void dispatch(Dict d) {
   auto cmd=str(d,"cmd");
   if (cmd=="route") {change_route(env,ident(d,"revision"),str(d,"proxy"));return;}
   if (cmd=="prepare") {
-    prepare_route(env,d->GetBool("private"),ident(d,"revision"),str(d,"proxy"),d->GetInt("socket_port"));
+    prepare_route(env,d->GetBool("private"),ident(d,"revision"),str(d,"proxy"),d->GetInt("socket_port"),str(d,"web_bypass"));
     return;
   }
   if ((cmd=="preview" || cmd=="addon") && engine->offline.address().empty()) {

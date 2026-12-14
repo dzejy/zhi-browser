@@ -26,6 +26,7 @@ mod service;
 mod sockets;
 mod source;
 mod state;
+mod system;
 #[cfg(test)]
 mod tests;
 pub use panel::{NetAction, NetWindow, hint};
@@ -34,6 +35,7 @@ pub use panel::{NetAction, NetWindow, hint};
 pub enum Choice {
     #[default]
     Legacy,
+    System,
     Direct,
     Pause,
     Local(String),
@@ -68,6 +70,9 @@ impl Choice {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Binding {
     pub choice: Choice,
+    // Older profiles wrote Direct even when the user never touched the route.
+    #[serde(default)]
+    pub direct_selected: bool,
     pub startup: bool,
     pub rules: Vec<NetworkRule>,
     pub use_rules: bool,
@@ -81,8 +86,27 @@ impl Binding {
     pub fn from_address(s: &str) -> Self {
         Self {
             choice: Choice::address(s),
+            direct_selected: s.is_empty(),
             ..Default::default()
         }
+    }
+    pub fn new_environment(s: &str) -> Self {
+        if s.is_empty() {
+            Self { choice: Choice::System, ..Default::default() }
+        } else {
+            Self::from_address(s)
+        }
+    }
+    pub fn restore_default(&mut self, old: &str, pristine_daily: bool) -> Fallible {
+        self.restore(old)?;
+        if pristine_daily && old.is_empty() && self.choice == Choice::Direct
+            && !self.direct_selected && !self.startup && self.rules.is_empty()
+            && !self.use_rules && self.favorites.is_empty() && self.recent.is_empty()
+            && self.check_url.is_empty() && self.temporary_until == 0 && self.previous.is_none()
+        {
+            self.choice = Choice::System;
+        }
+        Ok(())
     }
     pub fn managed(&self) -> bool {
         matches!(self.choice, Choice::Node(_) | Choice::Automatic(_))
@@ -135,6 +159,9 @@ impl Binding {
     fn estimate(&self, domain: &str) -> &'static str {
         if self.choice == Choice::Pause {
             return "暂停联网";
+        }
+        if self.choice == Choice::System {
+            return "按 Windows 设置连接";
         }
         if self.choice == Choice::Direct {
             return "直连";
@@ -291,6 +318,7 @@ impl Catalog {
     fn label(&self, e: &Environment, choice: &Choice) -> String {
         match choice {
             Choice::Legacy => "待核对".into(),
+            Choice::System => "跟随系统".into(),
             Choice::Direct => "直连".into(),
             Choice::Pause => "暂停联网".into(),
             Choice::Local(s) => e
@@ -513,6 +541,7 @@ enum OperationKind {
     },
 }
 enum Signal {
+    Windows(Fallible<system::Settings>),
     Listener(Id, Id, Fallible<(String, Health)>),
     Alive(Id, Id, Health),
     Imported(Id, Fallible<Edition>),
@@ -534,6 +563,8 @@ struct Retire {
     edition: Edition,
 }
 pub struct Network {
+    windows: Option<Fallible<system::Settings>>,
+    watching: bool,
     sockets: HashMap<Id, sockets::Gate>,
     live: HashMap<Id, Live>,
     pending: HashMap<Id, Operation>,
@@ -552,6 +583,8 @@ impl Default for Network {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            windows: None,
+            watching: false,
             sockets: HashMap::new(),
             live: HashMap::new(),
             pending: HashMap::new(),
@@ -636,6 +669,7 @@ impl Core {
             "routes":self.b.environments.iter().filter(|e|!e.private).map(|e|{
                 let s=self.net.live.get(&e.id);
                 serde_json::json!({"id":e.id,"revision":e.revision,"ready":e.ready(),"applied":e.applied,
+                    "system":e.binding.choice==Choice::System,"proxied":e.ready()&&!e.proxy.is_empty(),
                     "pending":self.network_waiting(e.id),"fault":self.net.phase(e.id)==Phase::Fault,
                     "pid":s.and_then(|l|l.health.child),"samples":s.map_or(0,|v|v.probes.len()),
                     "channels":self.net.sockets.get(&e.id).map(|v|v.metrics()),"managed":e.binding.managed(),"has_exit":s.is_some_and(|v|v.exit.is_some())})

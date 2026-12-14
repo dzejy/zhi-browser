@@ -36,7 +36,13 @@ class CompanionApp final : public CefApp,public CefBrowserProcessHandler {
       cmd->AppendSwitchWithValue("proxy-server","http://127.0.0.1:1");
       cmd->AppendSwitchWithValue("proxy-bypass-list","<-loopback>");
       cmd->AppendSwitchWithValue("host-resolver-rules","MAP * ~NOTFOUND");
-    } else cmd->AppendSwitch("no-proxy-server");
+    } else {
+      // Inherit the OS configuration only for the ordinary System choice.
+      // Never enable unrelated Chromium flags supplied to this process.
+      auto args=CefCommandLine::CreateCommandLine();
+      args->InitFromString(GetCommandLineW());
+      if (!args->HasSwitch("zhi-follow-system")) cmd->AppendSwitch("no-proxy-server");
+    }
   }
   void OnContextInitialized() override {
     static constexpr const char* ids[]={

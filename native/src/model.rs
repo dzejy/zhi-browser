@@ -81,7 +81,7 @@ impl Environment {
             id,
             name,
             private,
-            binding: crate::network::Binding::from_address(&proxy),
+            binding: crate::network::Binding::new_environment(&proxy),
             verified_name: String::new(),
             proxy,
             nodes,
@@ -128,7 +128,11 @@ impl Environment {
         self.applied = (ok && proxy != "pause").then_some(revision);
         self.confirmed = now();
         self.status = message;
-        if self.ready() && !proxy.is_empty() && !self.binding.managed() {
+        if self.ready()
+            && !proxy.is_empty()
+            && !self.binding.managed()
+            && self.binding.choice != crate::network::Choice::System
+        {
             self.recent.retain(|v| v != proxy);
             self.recent.insert(0, proxy.to_string());
             self.recent.truncate(10)
@@ -1064,7 +1068,9 @@ impl Browser {
         let mut out = self.clone();
         out.environments.retain(|e| !e.private);
         for env in &mut out.environments {
-            if env.binding.managed() {
+            if env.binding.choice == crate::network::Choice::System {
+                env.proxy.clear();
+            } else if env.binding.managed() {
                 env.proxy = "pause".into()
             }
         }
@@ -1188,12 +1194,14 @@ impl Browser {
         }
         b.network.validate()?;
         for env in &mut b.environments {
-            env.binding.restore(&env.proxy)?;
+            let pristine_daily = env.id == 1 && env.name == "日常" && !env.private
+                && env.nodes.is_empty() && env.recent.is_empty() && b.network.sources.is_empty();
+            env.binding.restore_default(&env.proxy, pristine_daily)?;
             env.revision = 1;
             env.status = "等待网页引擎确认".into();
             if env.binding.needs_check() {
                 env.proxy = "pause".into();
-                env.status = "打开前将核对固定线路".into()
+                env.status = "打开前将核对线路".into()
             }
         }
         for w in &mut b.workspaces {

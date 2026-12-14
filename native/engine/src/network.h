@@ -104,6 +104,7 @@ struct Policy {
   Id revision = 0;
   Id applied = 0;
   std::string proxy;
+  std::string web_bypass;
   int socket_port = 0;
   Dict privacy;
   bool initialized = false;
@@ -328,24 +329,44 @@ inline std::string wire_proxy(const Route& policy) {
          std::to_string(policy->socket_port);
 }
 
-inline bool route_matches(const Context& context, const std::string& proxy) {
+// Only web traffic may use Windows exceptions. Never let a bypass entry
+// route ws/wss around the revocable, environment-owned SOCKS gate.
+inline bool valid_web_bypass(const std::string& proxy, const std::string& value) {
+  if (value.empty()) return true;
+  if (proxy.empty() || proxy=="pause" || value.size()>140000 || value.back()==';') return false;
+  size_t start=0;
+  while (start<value.size()) {
+    const auto end=value.find(';',start);
+    const auto rule=value.substr(start,end-start);
+    const size_t prefix=rule.starts_with("https://")?8:rule.starts_with("http://")?7:0;
+    if (!prefix || rule.size()<=prefix || rule.size()>prefix+255 ||
+        rule.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789*.-_:[]",prefix)!=std::string::npos) return false;
+    if (end==std::string::npos) break;
+    start=end+1;
+  }
+  return true;
+}
+inline std::string bypass_list(const std::string& extra) {
+  return extra.empty()?"<-loopback>":"<-loopback>;"+extra;
+}
+inline bool route_matches(const Context& context, const std::string& proxy, const std::string& extra) {
   auto actual = context->GetPreference("proxy");
   auto d = actual ? actual->GetDictionary() : nullptr;
   if (!d) return false;
   if (proxy.empty()) return str(d, "mode") == "direct";
   return str(d,"mode") == "fixed_servers" && str(d, "server") == proxy &&
-         str(d,"bypass_list") == "<-loopback>";
+         str(d,"bypass_list") == bypass_list(extra);
 }
 
-inline bool write_proxy(const Context& context,const std::string& target) {
+inline bool write_proxy(const Context& context,const std::string& target,const std::string& extra={}) {
   auto pref=CefValue::Create();
   Object proxy;
   proxy.text("mode",target.empty()?"direct":"fixed_servers");
-  if (!target.empty()) proxy.text("server",target).text("bypass_list","<-loopback>");
+  if (!target.empty()) proxy.text("server",target).text("bypass_list",bypass_list(extra));
   pref->SetDictionary(proxy.d);
   CefString reason;
   return context->CanSetPreference("proxy") && context->SetPreference("proxy",pref,reason) &&
-         route_matches(context,target);
+         route_matches(context,target,extra);
 }
 
 inline void route_result(const Route& policy, Id revision, bool ok, const std::string& message) {
@@ -365,7 +386,7 @@ inline void apply_route(const Route& policy, const Context& context) {
   if (policy->released || engine->stopping || !policy->initialized) return;
   const auto rev = policy->revision;
   const auto target = wire_proxy(policy);
-  if (engine->offline.address().empty() || !write_proxy(context,target)) {
+  if (engine->offline.address().empty() || !write_proxy(context,target,policy->web_bypass)) {
     // Block new traffic and drop existing connections even on preference failure.
     context->CloseAllConnections(nullptr);
     route_result(policy, rev, false, "内核未接受线路，已暂停联网");
@@ -377,7 +398,7 @@ inline void apply_route(const Route& policy, const Context& context) {
     if (policy->released || rev != policy->revision || engine->stopping) return;
     auto it = engine->contexts.find(policy->env);
     if (it == engine->contexts.end()) return;
-    bool ok = route_matches(it->second, target);
+    bool ok = route_matches(it->second, target,policy->web_bypass);
     route_result(policy, rev, ok, !ok ? "线路核验失败" :
       (policy->proxy == "pause" ? "已暂停联网" : "内核已应用，出口未检测"));
   }));
@@ -452,7 +473,7 @@ class RequestContextHandler final : public CefRequestContextHandler {
   IMPLEMENT_REFCOUNTING(RequestContextHandler);
 };
 
-inline Route ensure_route(Id env, bool temporary, Id revision, const std::string& proxy,int port=0) {
+inline Route ensure_route(Id env, bool temporary, Id revision, const std::string& proxy,int port=0,const std::string& extra={}) {
   if (!env || !revision || !valid_route(proxy) || engine->offline.address().empty()) return nullptr;
   auto it = engine->policies.find(env);
   if (it != engine->policies.end()) {
@@ -461,10 +482,11 @@ inline Route ensure_route(Id env, bool temporary, Id revision, const std::string
         policy->released || policy->failed) return nullptr;
     return policy;
   }
-  if (!socket_route(proxy,port)) return nullptr;
+  if (!socket_route(proxy,port) || !valid_web_bypass(proxy,extra)) return nullptr;
   auto policy = std::make_shared<Policy>(env, temporary);
   policy->revision = revision;
   policy->proxy = proxy;
+  policy->web_bypass=extra;
   policy->socket_port=port;
   engine->policies.emplace(env, policy);
   CefRequestContextSettings settings;
@@ -481,7 +503,7 @@ inline Route ensure_route(Id env, bool temporary, Id revision, const std::string
   engine->contexts[env] = context;
   return policy;
 }
-inline void change_route(Id env, Id revision, const std::string& proxy,int port=0) {
+inline void change_route(Id env, Id revision, const std::string& proxy,int port=0,const std::string& extra={}) {
   auto it = engine->policies.find(env);
   if (it == engine->policies.end()) {
     reject(0, env, 0, "未找到线路的浏览环境");
@@ -496,7 +518,8 @@ inline void change_route(Id env, Id revision, const std::string& proxy,int port=
   policy->applied = 0;
   policy->revision = revision;
   policy->failed = false;
-  const bool valid=valid_route(proxy) && socket_route(proxy,port);
+  const bool valid=valid_route(proxy) && socket_route(proxy,port) && valid_web_bypass(proxy,extra);
+  policy->web_bypass=valid?extra:"";
   policy->proxy = valid ? proxy : "pause";
   policy->socket_port=valid?port:0;
   stop_environment(env);
@@ -504,7 +527,7 @@ inline void change_route(Id env, Id revision, const std::string& proxy,int port=
   apply_route(policy, engine->contexts.at(env));
 }
 
-inline void prepare_route(Id env,bool temporary,Id revision,const std::string& proxy,int port) {
+inline void prepare_route(Id env,bool temporary,Id revision,const std::string& proxy,int port,const std::string& extra) {
   auto fail=[&](const char* message){
     emit(0,env,0,"route",Object().id("revision",revision).text("proxy",valid_route(proxy)?proxy:"pause")
         .number("socket_port",port>=0 && port<=65535?port:0)
@@ -515,24 +538,24 @@ inline void prepare_route(Id env,bool temporary,Id revision,const std::string& p
     const auto& policy=found->second;
     if (!revision || policy->released || policy->temporary!=temporary ||
         policy->revision>revision || (policy->revision==revision &&
-        (policy->proxy!=proxy || policy->socket_port!=port))) {
+        (policy->proxy!=proxy || policy->socket_port!=port || policy->web_bypass!=extra))) {
       fail("环境身份或线路版本已变化，请重新选择");return;
     }
     engine->pending_release.erase(env);
     if (revision>policy->revision) {
-      change_route(env,revision,proxy,port);
+      change_route(env,revision,proxy,port,extra);
       return;
     }
     if (policy->failed) {fail("此前线路未能确认，请更新后重试");return;}
     if (!policy->initialized || policy->applied!=revision) return;
     auto target=wire_proxy(policy);
-    bool verified=route_matches(engine->contexts.at(env),target);
+    bool verified=route_matches(engine->contexts.at(env),target,policy->web_bypass);
     if (!verified) {policy->ready=0;stop_environment(env);}
     route_result(policy,revision,verified,!verified?"线路核验失败":
         (proxy=="pause"?"已暂停联网":"内核已应用，出口未检测"));
     return;
   }
-  if (!ensure_route(env,temporary,revision,proxy,port)) fail("没有创建浏览环境，线路未启用");
+  if (!ensure_route(env,temporary,revision,proxy,port,extra)) fail("没有创建浏览环境，线路未启用");
 }
 
 inline bool read_domains(const Dict& cfg, const char* key, std::set<std::string>& domains) {

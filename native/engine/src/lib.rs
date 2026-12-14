@@ -221,6 +221,9 @@ pub enum Command {
         private: bool,
         revision: u64,
         proxy: String,
+        /// Windows exceptions are scheme-limited so upgraded sockets cannot skip the gate.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        web_bypass: String,
         /// Revision-owned loopback SOCKS5 gate for upgrade connections.
         /// Zero is valid only for pause and the isolated engine probe.
         #[serde(default)]

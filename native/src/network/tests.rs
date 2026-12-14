@@ -148,3 +148,82 @@ fn paused_lease_is_restored_before_resume_even_at_the_boundary() {
     assert_eq!(lease.choice, Choice::Node(34));
     assert_eq!(lease.offline_address(), "pause")
 }
+
+#[test]
+fn ordinary_profiles_follow_windows_without_storing_the_endpoint() {
+    let mut b = Browser::default();
+    let e = b.env_mut(1).unwrap();
+    assert_eq!(e.binding.choice, Choice::System);
+    let address = "http://127.0.0.1:31851";
+    let rev = e.select(address.into()).unwrap();
+    assert!(e.confirm(rev, address, true, "ok".into()));
+    let snapshot = serde_json::to_string(&b.snapshot()).unwrap();
+    assert!(!snapshot.contains(address));
+    let restored = Browser::parse(&snapshot).unwrap();
+    let env = restored.env(1).unwrap();
+    assert_eq!(env.binding.choice, Choice::System);
+    assert!(!env.ready());
+    assert_eq!(env.proxy, "pause");
+    assert_eq!(
+        Environment::new(2, "空白".into(), false, String::new())
+            .binding
+            .choice,
+        Choice::System
+    );
+    assert_eq!(
+        Environment::new(3, "固定".into(), false, address.into())
+            .binding
+            .choice,
+        Choice::Local(address.into())
+    );
+}
+
+#[test]
+fn only_old_unconfigured_daily_direct_is_migrated() {
+    let mut old = serde_json::to_value(Browser::default()).unwrap();
+    let binding = &mut old["environments"][0]["binding"];
+    binding["choice"] = "Direct".into();
+    binding.as_object_mut().unwrap().remove("direct_selected");
+    let choice = |state: &serde_json::Value| {
+        Browser::parse(&state.to_string())
+            .unwrap()
+            .env(1)
+            .unwrap()
+            .binding
+            .choice
+            .clone()
+    };
+    assert_eq!(choice(&old), Choice::System);
+    let mut custom = old.clone();
+    custom["environments"][0]["name"] = "隔离".into();
+    assert_eq!(choice(&custom), Choice::Direct);
+    custom = old.clone();
+    custom["environments"][0]["binding"]["recent"] = serde_json::json!(["node/9"]);
+    assert_eq!(choice(&custom), Choice::Direct);
+    for selected in [Choice::Pause, Choice::Local("http://127.0.0.1:8123".into())] {
+        let mut state = old.clone();
+        state["environments"][0]["binding"]["choice"] = serde_json::to_value(&selected).unwrap();
+        assert_eq!(choice(&state), selected);
+    }
+    old["environments"][0]["binding"]["direct_selected"] = true.into();
+    assert_eq!(choice(&old), Choice::Direct);
+}
+
+#[test]
+fn explicit_direct_and_temporary_windows_never_borrow_each_others_line() {
+    let mut binding = Binding::from_address("");
+    assert_eq!(binding.choice, Choice::Direct);
+    binding.previous = Some(Choice::Direct);
+    binding.choice = Choice::System;
+    binding.temporary_until = 100;
+    assert!(binding.expire_if_due(100));
+    binding.restore_default("", true).unwrap();
+    assert_eq!(binding.choice, Choice::Direct);
+    assert!(binding.offline_address().is_empty());
+    binding.previous = Some(Choice::System);
+    binding.choice = Choice::Pause;
+    binding.temporary_until = 200;
+    assert!(binding.expire_if_due(200));
+    assert_eq!(binding.choice, Choice::System);
+    assert_eq!(binding.offline_address(), "pause");
+}

@@ -479,6 +479,14 @@ impl Shell {
                     if linked {
                         m.explain(format!("共同使用  ·  {names}"), Tone::Warn)
                     }
+                    if e.binding.choice == Choice::System && e.ready() {
+                        m.label(if e.proxy.is_empty() { "Windows · 未启用代理" } else { "Windows · 已启用本机代理" })
+                    }
+                    m.keys([
+                        ("跟随系统", line(&Choice::System, env), e.binding.choice == Choice::System),
+                        ("改用直连", line(&Choice::Direct, env), e.binding.choice == Choice::Direct),
+                        ("暂停联网", line(&Choice::Pause, env), e.binding.choice == Choice::Pause),
+                    ]);
                     if phase == Phase::Fault {
                         m.action("重试原线路", key(A::Retry(env)))
                     }
@@ -574,18 +582,6 @@ impl Shell {
                     ("连接诊断", go(Page::Diagnostics), false),
                     ("网络管理", go(Page::Settings), false),
                     ("添加线路", go(Page::Manual), false),
-                ]);
-                m.keys([
-                    (
-                        "改用直连",
-                        line(&Choice::Direct, env),
-                        e.ready() && e.proxy.is_empty(),
-                    ),
-                    (
-                        "暂停联网",
-                        line(&Choice::Pause, env),
-                        e.binding.choice == Choice::Pause,
-                    ),
                 ]);
                 m.toggle("仅切换 30 分钟", n.temporary, key(A::Temporary));
                 if e.binding.temporary_until > now() {
@@ -709,6 +705,9 @@ impl Shell {
                 m.explain(format!("共同使用  ·  {names}"), Tone::Warn);
                 let held = c.b.tabs.iter().filter(|t| t.environment == env).count();
                 m.explain(format!("将关闭此环境的旧连接，影响 {held} 个标签。正在传输的任务可能需要恢复或重启，已加载的页面可手动刷新。"),Tone::Subtle);
+                if *to == Choice::System {
+                    m.explain("使用 Windows 代理设置。系统关闭代理时将直连。", Tone::Warn)
+                }
                 if *to == Choice::Direct {
                     m.explain("切换后页面按本机网络直连，不保留固定线路保护。", Tone::Warn)
                 }
@@ -937,8 +936,8 @@ impl Shell {
             }
             Page::Rules => {
                 m.explain(format!("原环境  ·  {names}。按从上向下的第一条命中决定。*.example.com 包含根域与子域。例外会让所选站点直接连接。"),Tone::Warn);
-                if matches!(e.binding.choice, Choice::Direct | Choice::Pause) {
-                    m.status("直连或暂停模式不使用节点分流规则", Tone::Warn)
+                if matches!(e.binding.choice, Choice::Direct | Choice::Pause | Choice::System) {
+                    m.status("只有固定线路使用节点分流规则", Tone::Warn)
                 }
                 danger(
                     m,
@@ -1210,7 +1209,7 @@ impl NetWindow {
             return Err("请在连接诊断里设置健康检查地址".into());
         }
         let users = affected(&c.b, self.env);
-        if users.len() > 1 || choice == Choice::Direct && choice != e.binding.choice {
+        if users.len() > 1 || matches!(choice, Choice::Direct | Choice::System) && choice != e.binding.choice {
             self.candidate = Some((choice, e.revision, users));
             *y = self.push(Page::Confirm, *y);
             return Ok(());
@@ -1228,6 +1227,7 @@ impl NetWindow {
             e.binding.previous = None;
             e.binding.temporary_until = 0
         }
+        e.binding.direct_selected |= choice == Choice::Direct;
         e.binding.choice = choice;
         self.temporary = false;
         c.net.status.remove(&self.env);
@@ -1251,6 +1251,7 @@ impl NetWindow {
             return Err("请使用未被占用的环境名称".into());
         }
         let mut binding = e.binding.clone();
+        binding.direct_selected |= choice == Choice::Direct;
         binding.choice = choice;
         binding.previous = None;
         binding.temporary_until = 0;

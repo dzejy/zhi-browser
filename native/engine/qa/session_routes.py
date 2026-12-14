@@ -70,7 +70,7 @@ def short_lease(app):
             s = json.loads(db.execute('SELECT state_json FROM profile WHERE singleton=1').fetchone()[0])
             assert len(s['environments']) == 1
             binding = s['environments'][0]['binding']
-            assert binding['choice'] == 'Direct' and not binding['previous']
+            assert binding['choice'] == 'System' and not binding['previous']
             end = int(time.time()*1000)+9000
             binding.update(previous='Pause', temporary_until=end)
             s['prefs']['continue_downloads_on_lock'] = False

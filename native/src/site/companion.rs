@@ -143,16 +143,19 @@ fn read_file(file: &Path) -> Fallible<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn acquire(dir: &Path, index: u8) -> Fallible<String> {
+fn acquire(dir: &Path, index: u8, proxy: &str) -> Fallible<String> {
     let p = product(index)?;
     let mut url=url::Url::parse(&format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0.8127.108&acceptformat=crx3&x=id%3D{}%26installsource%3Dondemand%26uc",p.id)).map_err(error)?;
-    let client = reqwest::blocking::Client::builder()
+    let mut client = reqwest::blocking::Client::builder()
         .no_proxy()
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(65))
-        .build()
-        .map_err(error)?;
+        .timeout(Duration::from_secs(65));
+    if !proxy.is_empty() {
+        let endpoint = proxy.replacen("socks5://", "socks5h://", 1);
+        client = client.proxy(reqwest::Proxy::all(endpoint).map_err(|_| "系统代理格式无效")?);
+    }
+    let client = client.build().map_err(error)?;
     for _ in 0..4 {
         if !matches!(
             url.host_str(),
@@ -319,11 +322,11 @@ pub(super) fn request(
         || tab.act.restricted
         || c.control.active(t.tab)
         || env.private
-        || env.binding.needs_check()
+        || !matches!(env.binding.choice, crate::network::Choice::Direct | crate::network::Choice::System)
         || !env.ready()
         || c.b.private(t.tab)
     {
-        return Err("请在非受控的普通直连环境使用，当前身份和线路保持不变".into());
+        return Err("请在非受控的普通环境使用系统线路或直连，当前身份和线路保持不变".into());
     }
     let dir = service_dir(&c.root, t.environment, p).join("Packages");
     if let Some(home) = &site
@@ -344,11 +347,12 @@ pub(super) fn request(
         return Err("正在核对其他扩展，请稍候".into());
     }
     if download {
+        let proxy = env.proxy.clone();
         let (tx, rx) = mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name("verified-catalogue".into())
             .spawn(move || {
-                let _ = tx.send(acquire(&dir, i));
+                let _ = tx.send(acquire(&dir, i, &proxy));
             })
             .map_err(error)?;
         services.busy = Some((t.environment, i, rx));
@@ -363,6 +367,9 @@ pub(super) fn request(
         command
             .arg(format!("--profile-root={}", root.display()))
             .arg(format!("--zhi-service={i}-{}", t.environment));
+        if env.binding.choice == crate::network::Choice::System {
+            command.arg("--zhi-follow-system");
+        }
         if site.is_some() {
             command.arg("--zhi-start-home").stdin(Stdio::piped());
         }
@@ -393,7 +400,7 @@ pub(super) fn panel(m: &mut Panel, c: &Core, t: Target, i: u8, lumen: bool, tool
         "01  ·  服务与权限"
     });
     m.explain(p.permissions, Tone::Warn);
-    m.explain("只在本机独立直连窗口运行。不会继承此页登录、代理、密码或 Agent 会话。关闭窗口结束浏览，站点资料在本机保留。",Tone::Subtle);
+    m.explain("独立窗口按当前选择跟随系统或直连，不继承此页登录、密码或 Agent 会话。关闭窗口结束浏览，站点资料在本机保留。",Tone::Subtle);
     m.explain(
         "程序已提供加载入口。侧栏、实际登录和填充能力取决于扩展及内核版本，尚待核实。",
         Tone::Subtle,
@@ -440,7 +447,7 @@ pub(super) fn review(m: &mut Panel, i: u8, t: Target, tool: Tool) {
         m.title = "核对官方扩展".into();
         m.section(p.title);
         m.explain(p.permissions, Tone::Warn);
-        m.explain("直连 Google 商店下载并保存签名包。商店将获知网络地址、扩展 ID 和内核版本。不上传登录资料。原版本保留，下载成功后仍需单独打开。",Tone::Normal);
+        m.explain("按当前线路从 Google 商店下载并保存签名包。商店将获知网络地址、扩展 ID 和内核版本。不上传登录资料。原版本保留，下载成功后仍需单独打开。",Tone::Normal);
         m.action("同意并获取签名包", go(Task::Service(i, true)));
         m.key("取消", go(Task::Go(View::Service(i))));
     }
