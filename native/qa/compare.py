@@ -4,6 +4,8 @@ browser automation extension, account or change to the user's defaults.
 """
 from resources import *
 from counters import MB
+from desktop_guard import require_desktop
+import qa_cleanup
 import hashlib,traceback,platform,math
 from urllib.parse import urlsplit
 
@@ -19,7 +21,7 @@ def digest(f):
     with f.open('rb') as r:return hashlib.file_digest(r,'sha256').hexdigest()
 def isolate(dest,kind,urls):
     assert dest.is_relative_to(TMP.resolve()) and not dest.exists()
-    dest.mkdir(parents=True)
+    qa_cleanup.make_scratch(dest)
     if kind=='4.0':
         data=dest/'browser-data'
         data.mkdir()
@@ -119,6 +121,7 @@ class Reference(Session):
             self.flags+=['--disable-background-mode','--disable-background-networking','--disable-sync','--disable-component-update']
         self.args=[str(self.bin),*self.flags]+([] if kind=='4.0' else urls or ['about:blank'])
     def start(self):
+        require_desktop()
         self.t0=time.perf_counter()
         env=dict(os.environ)
         for k in ('ELECTRON_RUN_AS_NODE','ELECTRON_RENDERER_URL'):env.pop(k,None)
@@ -128,6 +131,7 @@ class Reference(Session):
         with (self.folder/'app.log').open('xb') as log:
             self.proc=subprocess.Popen(self.args,cwd=self.bin.parent,env=env,stdout=log,stderr=log,
                 stdin=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+        qa_cleanup.watch_process(self.profile, self.proc)
         proc=psutil.Process(self.proc.pid)
         self.report('start',pid=self.proc.pid,executable=str(self.bin),kind=self.kind)
         try:
@@ -139,11 +143,13 @@ class Reference(Session):
                 if self.kind=='edge' and self.proc.returncode==0 and not isinstance(self.proc,Relaunch):
                     child=wait(lambda:reassigned(self.bin,self.profile,proc.pid,began),8,'matching Edge relaunched browser')
                     self.proc=Relaunch(child)
+                    qa_cleanup.watch_process(self.profile, self.proc)
                     self.report('relaunch',launcher_pid=proc.pid,child_pid=child.pid)
                 else:raise RuntimeError(('early exit',self.proc.returncode))
             wins=[h for h,c,t in winlist(self.proc.pid) if c=='Chrome_WidgetWin_1' and min(browser_size(h))>320]
             return max(wins,key=lambda h:math.prod(browser_size(h)),default=None)
         self.hwnd=wait(candidate,28,'owned browser window')
+        require_desktop(hwnd=self.hwnd)
         self.report('ready',hwnd=self.hwnd,size=browser_size(self.hwnd),dpi=u.GetDpiForWindow(self.hwnd))
         return self
     def close(self):

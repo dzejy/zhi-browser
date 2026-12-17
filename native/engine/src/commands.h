@@ -183,6 +183,31 @@ inline void Tab::command(const Dict& d) {
   }
   if (!browser_) {fail("网页正在准备，请稍后重试",request);return;}
   auto host=browser_->GetHost();
+  if (cmd=="native_panel") {
+    const int index=d->GetInt("index");
+    if (index<0 || index>1 || env()!=ident(d,"env")) {fail("扩展目标已改变");return;}
+    if (!d->GetBool("show")) {surface_->close_panel();return;}
+    if (ident(d,"doc")!=doc()) {fail("网页已改变，请重新打开扩展");return;}
+    const bool toggle=d->GetBool("toggle");
+    // The shell closes the permissions sheet before the renderer regains
+    // focus. Re-check the original document when its cutout is removed.
+    const Id expected=doc();
+    post([self=CefRefPtr<Tab>(this),expected,index,toggle] {
+      if (toggle && self->live() && self->doc()==expected && self->surface_->showing_panel(index)) {
+        self->surface_->close_panel();
+        self->surface_->focus(true);
+        return;
+      }
+      if (!self->ready() || !expected || self->doc()!=expected || self->lease_ ||
+          self->navigating_ || self->suspend_request_ || self->protected_page() ||
+          !self->surface_->can_focus()) {
+        self->fail("请在已启用扩展的普通网页打开侧栏，页面须可交互且不受控");
+      } else if (!self->surface_->open_panel(index,self->elegant_,self->frame_id_)) {
+        self->fail("未能绑定当前网页，请核对扩展授权或刷新页面");
+      }
+    },toggle && surface_->can_focus() ? 0 : 140);
+    return;
+  }
   if (cmd=="act") {action(str(d,"action")); return;}
   if (cmd=="save_pdf") {save_pdf(d);return;}
   if (cmd=="credential" || cmd=="clear_origin") {origin_command(d);return;}
@@ -213,7 +238,7 @@ inline void Tab::command(const Dict& d) {
     if (ident(d,"doc")!=doc()) {fail("授权对应的网页已变更");return;}
     auto next=ident(d,"lease");
     if (!next) {revoke();return;}
-    if (page_->route->temporary || !ready() || !doc() || navigating_ || lease_ || suspend_request_ || host->HasDevTools() ||
+    if (page_->route->temporary || !ready() || !doc() || navigating_ || lease_ || suspend_request_ || host->HasDevTools() || surface_->has_panel() ||
         script_doc_==doc() || protected_page() || page_->source ||
         permission_.request || d->GetInt("ttl_ms")<1 || !allowed_url(current_url_) ||
         used_leases_.size()>=4096 || !used_leases_.insert(next).second) {
@@ -242,7 +267,16 @@ inline void begin_waiting(Id environment) {
   for (const auto& [_,tab]:engine->tabs) if (tab->env()==environment) waiting.push_back(tab);
   for (const auto& tab:waiting) tab->create();
 }
+inline void close_home_panels(Id environment) {
+  for (auto it=engine->home_panels.begin();it!=engine->home_panels.end();) {
+    if (it->second->environment()!=environment) {++it;continue;}
+    auto panel=it->second;
+    it=engine->home_panels.erase(it);
+    panel->clear();
+  }
+}
 inline void stop_environment(Id environment) {
+  close_home_panels(environment);
   for (const auto& [_,tab]:engine->tabs) if (tab->env()==environment) tab->stop_network();
   std::vector<CefRefPtr<CefDownloadItemCallback>> callbacks;
   for (const auto& [_,item]:engine->downloads) if (item.environment==environment && item.callback)
@@ -258,6 +292,7 @@ inline void release_idle(Id environment) {
     engine->pending_release.insert(environment);
     return;
   }
+  close_home_panels(environment);
   engine->pending_release.erase(environment);
   auto it=engine->policies.find(environment);
   if (it==engine->policies.end() || it->second->released) return;
@@ -280,7 +315,10 @@ inline void release_idle(Id environment) {
   } else release();
 }
 inline void drain() {
-  if (!engine->stopping || !engine->tabs.empty() || !engine->previews.empty()) return;
+  if (!engine->closes_dispatched || engine->drained ||
+      !engine->tabs.empty() || !engine->previews.empty() ||
+      !engine->panel_browsers.empty()) return;
+  engine->drained=true;
   auto downloads=std::move(engine->downloads);
   for (const auto& [_,item]:downloads) if (item.callback) item.callback->Cancel();
   for (auto& [_,p]:engine->policies) {p->released=true;p->ready=0;}
@@ -304,6 +342,12 @@ inline void park_surfaces(HWND parent,Id request) {
   if (!engine->parking) engine->parking=CreateWindowExW(WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,
       L"STATIC",L"",WS_POPUP|WS_CLIPCHILDREN,0,0,1,1,nullptr,nullptr,application,nullptr);
   if (!engine->parking) {reply(false,0);return;}
+  for (auto it=engine->home_panels.begin();it!=engine->home_panels.end();) {
+    if (it->second->view().parent!=parent) {++it;continue;}
+    auto panel=it->second;
+    it=engine->home_panels.erase(it);
+    panel->clear();
+  }
   std::vector<std::pair<CefRefPtr<Tab>,View>> moved;
   for (const auto& [_,tab]:engine->tabs) {
     if (!tab->live() || tab->layout().parent!=parent) continue;
@@ -329,6 +373,36 @@ inline void dispatch(Dict d) {
   }
   const Id tab=ident(d,"tab"), env=ident(d,"env");
   auto cmd=str(d,"cmd");
+  if (cmd=="home_panel") {
+    const Id window=ident(d,"window");
+    const int index=d->GetInt("index");
+    if (!window || !tab || !env || index<0 || index>1) return;
+    auto& panels=engine->home_panels;
+    auto found=panels.find(window);
+    auto bounds=d->GetDictionary("view");
+    auto policy=engine->policies.find(env);
+    const bool show=bounds && bounds->GetBool("visible");
+    const bool toggle=d->GetBool("toggle");
+    if (found!=panels.end() && (!show || !found->second->belongs_to(tab,env))) {
+      auto old=found->second;
+      panels.erase(found);
+      old->clear();
+    }
+    if (!show || (!toggle && !panels.contains(window))) return;
+    View view;
+    if (policy==engine->policies.end() || policy->second->temporary ||
+        !policy->second->ready || !view.read(bounds) || !(engine->extension_mask & (1u<<index))) {
+      reject(tab,env,0,"请先确认扩展授权与普通环境的网络状态");
+      return;
+    }
+    auto& panel=panels[window];
+    if (!panel) panel=new Surface(std::make_shared<Binding>(tab,policy->second),view,false);
+    if (!panel->home_panel(view,index,d->GetBool("elegant"),toggle)) {
+      panel->clear();panels.erase(window);
+      reject(tab,env,0,"未能在首页打开扩展侧栏");
+    }
+    return;
+  }
   if (cmd=="route") {change_route(env,ident(d,"revision"),str(d,"proxy"));return;}
   if (cmd=="prepare") {
     prepare_route(env,d->GetBool("private"),ident(d,"revision"),str(d,"proxy"),d->GetInt("socket_port"),str(d,"web_bypass"));

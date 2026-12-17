@@ -6,6 +6,8 @@ from __future__ import annotations
 import datetime as dt
 from pathlib import Path
 import argparse, os, sys, platform, json, hashlib, time, traceback, re
+from desktop_guard import run_isolated
+import qa_cleanup
 ROOT=Path(__file__).resolve().parents[2]
 QA=ROOT/'native/qa'
 TMP=ROOT/'tmp/v5'
@@ -59,6 +61,8 @@ def run_case(key,spec,src,batch,env):
           'entry':module+'.py','options':options,'expected':'All named scenario assertions, application exit checks, and owned process cleanup',
           'log':log.name,'fixture':digest(QA/(module+'.py')),'evidence':dest.name}
     t=time.monotonic()
+    env=qa_cleanup.worker_env(env,nested=True)
+    result=None
     try:
         result=owned.run(cmd,env=env,cwd=ROOT,log=log,seconds=timeout)
         info.update(result)
@@ -79,6 +83,14 @@ def run_case(key,spec,src,batch,env):
             info['actual']='All assertions reached the final block. Clean job exit.'
     except Exception:
         info.update(passed=False,actual=traceback.format_exc(limit=3))
+    finally:
+        # Read panic logs and collect screenshots first. Never guess that
+        # an interrupted or failed invocation of owned.run drained its job.
+        if result is not None:
+            try:
+                info['scratch_removed']=qa_cleanup.finish_job(dest,env,result)
+            except (OSError,ValueError,RuntimeError) as error:
+                info.update(passed=False,cleanup_error=str(error))
     info.update(end=at(),seconds=round(time.monotonic()-t,3))
     return info
 def main():
@@ -92,6 +104,7 @@ def main():
     specs=listed()
     keys=list(specs) if args.cases=='all' else args.cases.split(',')
     if not keys or len(keys)!=len(set(keys)) or not set(keys)<=set(specs):p.error('case names must be unique and known')
+    run_isolated()
     batch=TMP/args.id
     batch.mkdir()
     manifest=inventory(src)

@@ -60,7 +60,7 @@ def run(a,style):
         info={'ui':hashlib.sha256((a.src/'zhi_ui.dll').read_bytes()).hexdigest(),'style':style,
               'columns':['scene','compatibility','battery','stimulus','interval_us','prepare_us','drawn','total'],
               'stimuli':['natural','slow clock at policy only','clear pressure','power saver at policy only'],
-              'conditions':'Owned, focus-free test window paced as foreground. Periodic QA sample. WGC movie separate.'}
+              'conditions':'Owned, focus-free test window paced as foreground. Periodic QA sample. Window recording separate.'}
         info['baseline']=series(app,'default',style,a.n)
         app.shot('01-default')
         inject(app,1)

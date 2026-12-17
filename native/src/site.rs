@@ -77,6 +77,7 @@ pub enum View {
     EditFilter,
     Service(u8),
     Acquire(u8),
+    EnableSaved(u8),
     Source(Id),
     Code(Option<Id>, usize, usize),
     Vault(Option<Id>),
@@ -119,6 +120,9 @@ pub enum Task {
     Service(u8, bool),
     ServiceSite(u8, String),
     StopService(u8, u32),
+    EnableSaved(u8),
+    DisableNative(u8),
+    NativePanel(u8, bool),
     Measure,
     CheckPermissions,
     ThemeColor(bool, Option<usize>),
@@ -214,6 +218,7 @@ struct Frame {
 }
 #[derive(Default)]
 pub struct SiteWindow {
+    home_panel: Option<(Target, u8, Option<(zhi_engine::Viewport, bool)>)>,
     io: Option<(Id, Target, Tool)>,
     epoch: Id,
     frames: HashMap<(Target, Tool), Frame>,
@@ -223,6 +228,7 @@ pub struct SiteWindow {
 #[derive(Clone)]
 enum Saved {
     Plain,
+    RemoveAccount(Id),
     Filter,
     Privacy,
     Script(Target, Id, bool),

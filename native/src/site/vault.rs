@@ -18,6 +18,22 @@ pub(super) struct Entry {
     pub sealed: String,
 }
 
+impl Sites {
+    pub(super) fn vault_entries(&self, env: Id) -> impl Iterator<Item = &Entry> + Clone {
+        // The worker commits a copy. Hide a confirmed removal in every window
+        // immediately, keeping the committed book intact in case the write fails.
+        let removed = self.saving.as_ref().and_then(|save| match save.after {
+            Saved::RemoveAccount(id) if save.env == env => Some(id),
+            _ => None,
+        });
+        self.book
+            .policy(env)
+            .into_iter()
+            .flat_map(|policy| &policy.credentials)
+            .filter(move |entry| Some(entry.id) != removed)
+    }
+}
+
 pub(super) fn secure(origin: &str) -> bool {
     rules::origin(origin).as_deref() == Some(origin)
         && (origin.starts_with("https://")
@@ -116,10 +132,9 @@ impl Shell {
             m.action("核对保存范围", go(Task::Seal));
             return;
         }
-        let policy = c.sites.book.policy(t.environment);
-        let entries = policy
-            .into_iter()
-            .flat_map(|p| &p.credentials)
+        let entries = c
+            .sites
+            .vault_entries(t.environment)
             .filter(|p| p.origin == origin)
             .collect::<Vec<_>>();
         if lumen {
@@ -234,7 +249,7 @@ impl Shell {
                 c.save_sites(
                     self.id,
                     env,
-                    Saved::Plain,
+                    Saved::RemoveAccount(id),
                     "已从本机密码库移除",
                     |b| {
                         let records = &mut b.policy_mut(env).credentials;
@@ -256,13 +271,8 @@ impl Shell {
                 }
                 let record = c
                     .sites
-                    .book
-                    .policy(env)
-                    .and_then(|p| {
-                        p.credentials
-                            .iter()
-                            .find(|v| v.id == id && v.origin == origin)
-                    })
+                    .vault_entries(env)
+                    .find(|v| v.id == id && v.origin == origin)
                     .ok_or("本次填写授权已过期")?;
                 let sealed = record.sealed.clone();
                 c.site_command(self.id, t, ResultKind::Fill, |request| {

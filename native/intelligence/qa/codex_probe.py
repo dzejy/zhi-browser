@@ -20,6 +20,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE.parent / "qa"))
+from qa_cleanup import make_scratch
 EVIDENCE = HERE.parents[1] / "tmp" / "v5" / "intelligence"
 if "ZHI_QA_RESULTS" in os.environ:
     candidate=Path(os.environ["ZHI_QA_RESULTS"]).resolve(strict=True)
@@ -31,6 +33,8 @@ FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 def isolated(root):
     # Whitelist OS essentials instead of cloning a developer's environment.
+    home = root / "environment"
+    make_scratch(home)
     env = {k: v for k, v in os.environ.items() if k.upper() in {
         "PATH", "PATHEXT", "SYSTEMDRIVE", "SYSTEMROOT", "WINDIR", "COMSPEC",
         "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROCESSOR_ARCHITECTURE",
@@ -42,7 +46,7 @@ def isolated(root):
         "CODEX_HOME": "codex", "CLAUDE_CONFIG_DIR": "claude",
         "HERMES_HOME": "hermes", "XDG_CONFIG_HOME": "config", "XDG_CACHE_HOME": "cache",
     }.items():
-        target = root / sub
+        target = home / sub
         target.mkdir(exist_ok=True)
         env[key] = str(target)
     env.update({
@@ -116,7 +120,7 @@ class Codex:
         self.root = root
         env = isolated(root)
         self.work = root / "synthetic"
-        self.work.mkdir()
+        make_scratch(self.work)
         home = Path(env["CODEX_HOME"])
         # No login, no default provider, no cloud service and no turn/start.
         config = """

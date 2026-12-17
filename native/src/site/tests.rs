@@ -17,6 +17,31 @@ pub(super) fn fixture() -> PathBuf {
 }
 
 #[test]
+fn pending_vault_removal_hides_only_the_selected_record_and_rolls_back_on_error() {
+    let mut sites = Sites::default();
+    for (env, id) in [(1, 7), (1, 8), (2, 9)] {
+        sites.book.policy_mut(env).credentials.push(vault::Entry {
+            id,
+            origin: "https://fixture.example".into(),
+            label: format!("entry-{id}"),
+            sealed: String::new(),
+        });
+    }
+    let ids = |sites: &Sites, env| sites.vault_entries(env).map(|v| v.id).collect::<Vec<_>>();
+    sites.saving = Some(Saving {
+        job: std::thread::spawn(|| Err("simulated write failure".into())),
+        window: 1,
+        env: 1,
+        after: Saved::RemoveAccount(7),
+        message: String::new(),
+    });
+    assert_eq!(ids(&sites, 1), [8]);
+    assert_eq!(ids(&sites, 2), [9]);
+    assert!(sites.saving.take().unwrap().job.join().unwrap().is_err());
+    assert_eq!(ids(&sites, 1), [7, 8]);
+}
+
+#[test]
 fn web_colors_follow_exact_origin_without_affecting_shell_or_neighbor() {
     let mut book = Book::default();
     let a = "https://reading.example";

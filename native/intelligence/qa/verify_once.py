@@ -21,8 +21,9 @@ import tempfile
 import time
 
 sys.dont_write_bytecode=True
-from codex_probe import HERE, FLAGS
-from ollama_probe import job
+from codex_probe import HERE
+from qa_cleanup import finish_job, make_scratch, worker_env
+sys.path.insert(0, str(HERE.parent / "data/qa"))
 
 QA=Path(__file__).resolve().parent
 TMP=(HERE.parents[1]/"tmp"/"v5").resolve()
@@ -43,7 +44,7 @@ def arguments():
                    help="log automatic QA-window activation without activating any window")
     p.add_argument("--flows",nargs="+",choices=(*FLOWS,"local-model","local-page","study30","switch","daily","keyboard","save-race","portal","workspace","controls","empty","policy","memory","parallel","light-component","memory-index","restricted","agent-task","agent-image","export","ground","vision"),default=FLOWS)
     p.add_argument("--osr",action="store_true")
-    p.add_argument("--resume-paused",help="resume this runner's own paused light-component trial, by run id")
+    p.add_argument("--resume-paused",help="resume a paused light-component trial retained with ZHI_QA_KEEP_TEMP=1")
     p.add_argument("--plan",action="store_true",help="print scenario names only, with no process or output creation")
     a=p.parse_args()
     if not a.no_client and not a.host:p.error("supply --host or --no-client")
@@ -120,7 +121,9 @@ def environment(folder):
         "NUMBER_OF_PROCESSORS","OS","APPDATA","LOCALAPPDATA","USERPROFILE","HOMEDRIVE","HOMEPATH"}
     env={k:v for k,v in os.environ.items() if k.upper() in allow}
     scratch=folder/"temp"
-    scratch.mkdir()
+    make_scratch(scratch)
+    if os.environ.get("ZHI_QA_KEEP_TEMP")=="1":
+        env["ZHI_QA_KEEP_TEMP"]="1"
     env.update(ZHI_QA_RESULTS=str(folder),ZHI_QA_QUIET="1",
         TEMP=str(scratch),TMP=str(scratch),PYTHONUTF8="1",PYTHONDONTWRITEBYTECODE="1",
         HTTP_PROXY="http://127.0.0.1:1",HTTPS_PROXY="http://127.0.0.1:1",
@@ -154,22 +157,17 @@ def verify(a,root,name,command,timeout):
             return dict(case=name,result="deferred",reason="under-2-GiB-free",seconds=0)
         if shutil.disk_usage(root).free<512*1024*1024:
             return dict(case=name,result="deferred",reason="under-512-MiB-free",seconds=0)
-        with output.open("xb") as log,job() as own:
-            env=environment(folder)
-            if a.allow_native_foreground and name not in CLIENTS:env["ZHI_QA_AUTO_FOCUS_LOG"]="1"
-            child=subprocess.Popen([sys.executable,"-X","utf8","-B",*command],
-                cwd=folder,env=env,stdout=log,stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,creationflags=FLAGS|subprocess.BELOW_NORMAL_PRIORITY_CLASS)
-            own(child)
-            try:
-                code=child.wait(timeout=timeout)
-                status="passed" if code==0 else "failed"
-            except subprocess.TimeoutExpired:
-                status="timeout"
-            finally:
-                if child.poll() is None:
-                    child.terminate()
-                    child.wait(8)
+        import owned  # Windows only. Keep --plan available without a Win32 runtime.
+        env=worker_env(environment(folder))
+        if a.allow_native_foreground and name not in CLIENTS:env["ZHI_QA_AUTO_FOCUS_LOG"]="1"
+        child=owned.run([sys.executable,"-X","utf8","-B",*command],
+            cwd=folder,env=env,log=output,seconds=timeout,below_normal=True)
+        finish_job(folder,env,child)
+        code=child["exit_code"]
+        if child["timeout"]:
+            status="timeout"
+        elif not code and not child["descendants_after_exit"]:
+            status="passed"
         contents=output.read_text(encoding="utf-8",errors="replace")
         if FAIL_QUIET in contents:
             status="unsafe-focus"

@@ -2106,7 +2106,7 @@ impl Shell {
             m.button(
                 "↗",
                 "Meta Muse",
-                "扩展窗口与权限",
+                "当前标签与操控权限",
                 Intent::Tool(Tool::Extensions),
             );
             m.section("独立协作");

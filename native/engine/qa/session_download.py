@@ -9,6 +9,7 @@ import time
 
 from session_routes import Check, Site, PAGE, baseline, state_json, wait
 from lifetime import Origin, SHA, tool
+from qa_cleanup import make_scratch
 
 
 def check(app, web, download, sleep):
@@ -18,7 +19,7 @@ def check(app, web, download, sleep):
     wait(lambda: state_json(app)['prefs']['continue_downloads_on_lock'])
     app.clear_layers()
     directory = app.folder/'files'
-    directory.mkdir()
+    make_scratch(directory)
     dest = directory/'验证下载.bin'
     tool(app, 'Downloads')
     app.nav('Transfer(Page(Downloads(New)))')

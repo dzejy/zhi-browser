@@ -3,6 +3,7 @@ private ZhiBrowser5.Session on our own isolated process. Windows, user locks,
 desktop state, global keys and power settings are never modified."""
 from research import *
 import hashlib
+from qa_cleanup import make_scratch
 sys.path.insert(0,str(ROOT/'native/data/qa'))
 from transfer import UI, Origin, SHA
 
@@ -61,8 +62,7 @@ def tray(app,site):
     app.nav('Life(Pause)')
     app.state(lambda s:not s['session']['paused'])
     app.clear_layers()
-    files=app.folder/'files'
-    files.mkdir()
+    files=make_scratch(app.folder/'files')
     tool(app,'Downloads')
     app.nav('Transfer(Page(Downloads(New)))')
     app.enter(1,site.url+'/sample.bin')

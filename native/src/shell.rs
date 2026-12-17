@@ -345,6 +345,7 @@ impl Shell {
         let e = cx.new(|cx| {
             let mut e = TextInput::new(id.hint(), cx);
             e.semantic = crate::a11y::field_id(id);
+            e.select_on_first_click = id == Field::Address;
             e.masked = id.secret();
             e.multiline = id.multiline();
             e.enter_submits = id == Field::Question;
@@ -633,7 +634,6 @@ impl Shell {
             && ((home
                 && (snow || self.home.snow.transition() || self.home.animating(live && !power)))
                 || self.chrome.animating()
-                || (live && self.chrome.flowing && !power && !self.surfaces.little())
                 || loading);
         let was_synced = self.frames.display_synced();
         self.frames.drive(animate, live, self.ws, home, power);
@@ -895,6 +895,8 @@ impl Shell {
         } else {
             g.slots(t.id, &space.split, space.stacked, ratio)
         };
+        let home_slot = slots.iter().find(|(id,_)| *id == t.id && t.url == HOME).map(|(_,r)| *r);
+        self.place_home_panel(&c,t.target(),home_slot,!p.lumen,w);
         let mut web = vec![];
         // A notification belongs to the active pane. Never cover the
         // compact split switcher, identity band or the emergency control.
@@ -1584,6 +1586,9 @@ impl Shell {
                         root.child(surface)
                     };
                 }
+            }
+            if let Some(beam) = plane.tab_light {
+                root = root.child(beam.element(w.scale_factor()));
             }
             if !blocked && w.is_a11y_active() {
                 for report in plane.reports {

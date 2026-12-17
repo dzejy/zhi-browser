@@ -30,6 +30,9 @@ import transport
 ROOT = Path(__file__).resolve().parents[3]
 WORK = ROOT / 'tmp/v5/cef'
 EXE = WORK / 'runtime/zhi5.exe'
+sys.path.insert(0, str(ROOT / 'native/qa'))
+from desktop_guard import require_desktop
+from qa_cleanup import make_scratch, watch_process
 
 
 def media_fixture(run):
@@ -372,6 +375,7 @@ def socks_fixture(stack,site,requests,route='S'):
 
 class Driver:
     def __init__(self, run, *args):
+        require_desktop(real_input=True)
         self.run=run
         (run/'fixture').touch()
         self.events=[]
@@ -383,10 +387,14 @@ class Driver:
         # Match the actual root chosen by the Rust fixture. Secondary
         # relaunches keep the exact original arguments under test.
         if not args:
-            args=(f'--profile-root={run / "profile"}',)
+            profile=make_scratch(run/'profile')
+            args=(f'--profile-root={profile}',)
+        else:
+            profile=run.parent/'profile'
         with (run/'out.log').open('wb') as f:
             self.proc=subprocess.Popen([str(EXE),*args],cwd=EXE.parent,env=env,stdout=f,stderr=f,
                                        creationflags=subprocess.CREATE_NO_WINDOW)
+            watch_process(profile,self.proc)
         (run/'pid').write_text(str(self.proc.pid))
 
     def read(self):
@@ -889,6 +897,8 @@ def lifecycle(driver,summary,ui,site):
 
 
 def execute():
+    # Every mode of this probe uses native focus or physical hit testing.
+    require_desktop(real_input=True)
     name=time.strftime('%Y%m%d-%H%M%S-')+uuid.uuid4().hex[:6]
     run=WORK/'runs'/name
     run.mkdir(parents=True)

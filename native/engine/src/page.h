@@ -438,6 +438,23 @@ inline void Tab::execute(Operation op) {
   auto expression="("+std::string(program)+")("+args+")";
   if (kind=="watch")
     expression="(a=>{("+std::string(kInteractions)+")(a);return ("+kPageScript+")(a)})("+args+")";
+#ifdef ZHI_MEDIA_QA
+  if (kind=="watch") {
+    // Same main-frame isolated world as the ordinary activity observer.
+    // Only read counters. Do not override play(), codecs, time or visibility.
+    expression=R"ZHI((()=>{
+      if(globalThis.__zhiFrameSample)return;
+      globalThis.__zhiFrameSample=setInterval(()=>{
+        const videos=[...document.querySelectorAll('video')];
+        const el=videos.find(v=>!v.paused&&v.videoWidth)||videos[0];
+        if (!el||el.mediaKeys||el.srcObject||typeof globalThis.__zhiActivity!=='function')return;
+        globalThis.__zhiActivity(JSON.stringify({qaMedia:true,
+          ms:Math.round(el.currentTime*1000),frames:el.getVideoPlaybackQuality().totalVideoFrames,
+          width:el.videoWidth,height:el.videoHeight,ready:el.readyState,paused:+el.paused}));
+      },800);
+    })();)ZHI"+expression;
+  }
+#endif
   op.step="evaluate";
   method(op,"Runtime.evaluate",Object().text("uniqueContextId",unique_context_)
       .flag("returnByValue",true).flag("awaitPromise",true)
@@ -500,6 +517,24 @@ inline void Tab::OnDevToolsEvent(Browser, const CefString& name,const void* byte
         str(data,"name")!="__zhiActivity") return;
     auto payload=str(data,"payload");
     auto state=parse_json(payload.data(),payload.size());
+#ifdef ZHI_MEDIA_QA
+    if (state && state->GetBool("qaMedia")) {
+      auto record=Object().number("time",state->GetInt("ms")/1000.0)
+        .number("wall",static_cast<double>(GetTickCount64())).number("tab",static_cast<double>(id()));
+      for (const char* k:{"frames","width","height","ready","paused"})
+        record.integer(k,state->GetInt(k));
+      auto path=engine->root.substr(0,engine->root.find_last_of(L'\\'))+L"\\media-qa.ndjson";
+      auto file=CreateFileW(path.c_str(),FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+      if (file!=INVALID_HANDLE_VALUE) {
+        auto line=record.json()+"\n";
+        DWORD written;
+        WriteFile(file,line.data(),static_cast<DWORD>(line.size()),&written,nullptr);
+        CloseHandle(file);
+      }
+      return;
+    }
+#endif
     if (state && state->GetBool("credential_input")) {
       credential_doc_=doc();
       refresh_protection();

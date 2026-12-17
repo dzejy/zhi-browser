@@ -118,7 +118,7 @@ impl Shell {
             w.prevent_default();
             self.take_keyboard(w);
             self.editor(field, cx)
-                .update(cx, |i, cx| i.activate(false, w, cx));
+                .update(cx, |i, cx| i.activate_pointer(e, w, cx));
             cx.notify();
             return;
         }

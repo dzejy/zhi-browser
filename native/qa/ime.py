@@ -4,6 +4,7 @@ process and foreground focus still match. It stops on intervening input and
 does not open language settings, install languages or read candidate text.
 """
 from window import *
+from desktop_guard import require_desktop
 from accessible import Client,view
 from fixture import Seed
 from gallery import save,stamp
@@ -61,6 +62,7 @@ class Keyboard:
         self.layout_changed=False
         self.previous=None
     def enter(self):
+        require_desktop(real_input=True)
         app=self.app
         self.verify()
         self.previous=recent()
@@ -96,6 +98,7 @@ class Keyboard:
         assert target and app.owns(target)
         sequence=[(v,False) for v in keys]+[(v,True) for v in keys[::-1]]
         if self.native:
+            require_desktop(real_input=True)
             assert C.sizeof(Input)==40
             batch=(Input*len(sequence))()
             for i,(k,up) in enumerate(sequence):
@@ -201,6 +204,9 @@ def main():
     p.add_argument('--shift',action='store_true')
     p.add_argument('--only',action='store_true')
     a=p.parse_args()
+    # Both paths use the system IME, change layout and request foreground.
+    # For passive coverage use clauses.py's synthetic editing fixtures.
+    require_desktop(real_input=True)
     if a.native:
         print('checking that the user is idle before requesting foreground',flush=True)
         wait(lambda:age()>=12000,90,'idle keyboard/mouse for the safe native input test')

@@ -41,6 +41,42 @@ function New-ZhiFolder([string]$Folder) {
     if(Test-Path -LiteralPath $Folder){throw "Choose a new batch. Existing content stays intact at $Folder"}
     $null=New-Item -ItemType Directory -Path $Folder
 }
+function New-ZhiStage([string]$Folder) {
+    # Neither the SDK nor a Cargo target may become a disposable batch on a clean checkout.
+    $parent = [IO.Path]::GetDirectoryName($Folder)
+    $leaf = [IO.Path]::GetFileName($Folder)
+    if ($parent -eq $work) {
+        if ($leaf -in 'cef','tools','shipping','packages','data','intelligence') { throw 'Reserved QA batch name' }
+    } elseif ($parent -ne (Join-Path $work 'shipping') -or $leaf -eq 'target') {
+        throw 'Invalid shipping stage'
+    }
+    New-ZhiFolder $Folder
+    # Only the process that created this new tree owns the exclusive marker.
+    $marker = Join-Path $Folder ('.zhi-stage-' + [Guid]::NewGuid().ToString('N'))
+    $script:stageLease = [IO.FileStream]::new($marker, [IO.FileMode]::CreateNew,
+        [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+}
+function Close-ZhiStage([IO.FileStream]$Lease) {
+    $folder = [IO.Path]::GetDirectoryName($Lease.Name)
+    try {
+        if ($keepStage -or $env:ZHI_QA_KEEP_TEMP -eq '1') { return }
+        Confirm-ZhiPath $Lease.Name
+        if (!(Test-Path -LiteralPath $Lease.Name -PathType Leaf)) { throw 'Missing ownership marker' }
+        # Refuse the whole removal before touching a busy runtime or an unexpected link.
+        foreach ($item in Get-ChildItem -LiteralPath $folder -Force -Recurse) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link' }
+            if (!$item.PSIsContainer -and $item.FullName -ne $Lease.Name) {
+                [IO.File]::Open($item.FullName, 'Open', 'Read', 'None').Dispose()
+            }
+        }
+        $Lease.Dispose()
+        [IO.Directory]::Delete($folder, $true)
+    } catch {
+        Write-Warning "Could not remove temporary build directory $folder. $_"
+    } finally {
+        $Lease.Dispose()
+    }
+}
 function Get-ZhiSha([string]$Item) {
     return (Get-FileHash -Algorithm SHA256 -LiteralPath $Item).Hash.ToLowerInvariant()
 }
@@ -77,7 +113,7 @@ function Invoke-ZhiNativeTool([string]$Script) {
     Confirm-ZhiExit $Script
 }
 function New-ZhiAssets([string]$Stage){
-    New-ZhiFolder $Stage
+    New-ZhiStage $Stage
     & python.exe -B -X utf8 "$native\pack\notices.py" (Join-Path $Stage 'licenses')
     Confirm-ZhiExit 'dependency notices'
     Invoke-ZhiNativeTool "$native\engine\build.ps1" -OutDir (Join-Path $Stage 'cef') -Version $version -Jobs ([Math]::Min($Jobs,2))
@@ -128,7 +164,9 @@ $name='Default'
 $base=if($Trial){Join-Path $work 'packages'}else{Join-Path $PSScriptRoot 'dist'}
 $release=Join-Path $base $Batch
 $stage=Join-Path $work "shipping\$Batch"
-$envKeys=@('PATH','CARGO_HOME','RUSTUP_HOME','CARGO_HTTP_MULTIPLEXING','CARGO_BUILD_JOBS','RUSTUP_NO_UPDATE_CHECK','CARGO_TERM_COLOR','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','PYTHONPATH','PYTHONUTF8','PYTHONDONTWRITEBYTECODE')
+$stageLease=$null
+$keepStage=$false
+$envKeys=@('PATH','CARGO_HOME','RUSTUP_HOME','CARGO_HTTP_MULTIPLEXING','CARGO_BUILD_JOBS','CARGO_INCREMENTAL','RUSTUP_NO_UPDATE_CHECK','CARGO_TERM_COLOR','RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','PYTHONPATH','PYTHONUTF8','PYTHONDONTWRITEBYTECODE')
 $initial=@{}
 foreach ($k in $envKeys){$initial[$k]=[Environment]::GetEnvironmentVariable($k,'Process')}
 Push-Location $PSScriptRoot
@@ -137,6 +175,14 @@ try {
     $env:PYTHONUTF8='1'
     $env:PYTHONDONTWRITEBYTECODE='1'
     if (Test-Path -LiteralPath "$work\tools\python") { $env:PYTHONPATH="$work\tools\python;$env:PYTHONPATH" }
+    if ($Task -in 'Check','Test','Qa','Compile','Package') {
+        & python.exe -B -X utf8 "$native\build_cache.py"
+        Confirm-ZhiExit 'build cache maintenance'
+    }
+    if ($Task -notin 'Verify','Seal') {
+        $free = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($work)).AvailableFreeSpace
+        if ($free -lt 8GB) { throw "Low disk space. The project drive needs 8 GiB free before $Task." }
+    }
     if ($Task -eq 'Prepare') { Invoke-ZhiBootstrap; return }
     $versionRust = & rustc.exe -V
     if ($versionRust -notlike 'rustc 1.100.1 *') { throw 'Expected Rust 1.100.1 x64.' }
@@ -170,7 +216,7 @@ try {
     }
     if ($Task -eq 'Qa') {
         $qa=Join-Path $work $Batch
-        New-ZhiFolder $qa
+        New-ZhiStage $qa
         & cargo.exe build --manifest-path "$native\Cargo.toml" --release --locked --offline --features qa --lib --jobs $Jobs
         Confirm-ZhiExit 'instrumented shell'
         & cargo.exe build --manifest-path "$native\intelligence\Cargo.toml" --release --locked --offline --bin zhi-bridge --jobs $Jobs
@@ -181,10 +227,13 @@ try {
         if ($Cases){
             & python.exe -B -X utf8 "$native\qa\suite.py" --src $qa --id ($Batch.Replace('.','-')+'-qa') --cases $Cases
             Confirm-ZhiExit 'desktop suite'
+        } else {
+            # Explicit build-only output, reusable via suite.py --src.
+            $keepStage=$true
         }
         return
     }
-    if ($Task -eq 'Assets') { New-ZhiAssets $stage;return }
+    if ($Task -eq 'Assets') { New-ZhiAssets $stage; $keepStage=$true; return }
     if ($Task -in 'Compile','Package') {
         if ($Task -eq 'Package') {
             $snapshot=Get-ZhiSourceHash
@@ -269,6 +318,7 @@ try {
         Write-Output $release
     }
 } finally {
+    if ($stageLease) { Close-ZhiStage $stageLease }
     Pop-Location
     foreach ($k in $envKeys) {
         if ($null -eq $initial[$k]) {

@@ -1,119 +1,176 @@
-//! One immutable pair of repeating light strips, shared by all tabs. The
-//! viewport moves, not the pixels in the atlas. Never accumulate per-frame
-//! offsets: a dropped frame, occlusion or a 144 Hz monitor must not change speed.
+//! The tab underline lives in the compositor. Only its opening transition
+//! needs layout frames; moving the light never rebuilds the browser shell.
 use super::*;
-use std::sync::{Arc, OnceLock};
+use gpui::{self as g, point, prelude::*, px, rgba, size};
+use std::time::Duration;
 
-const PERIOD: u32 = 512;
-const HEIGHT: u32 = 48;
-const COLORS: [Ink; 9] = [
-    0xff2446ff, 0xff6c25ff, 0xffdf53ff, 0x5af4a7ff, 0x36defbff, 0x557affff, 0xa461ffff, 0xff46caff,
-    0xff306fff,
+const COLORS: [Ink; 8] = [
+    0xff285dff, 0xff8240ff, 0xffdf68ff, 0x49f5bfff, 0x28dcffff, 0x597cffff, 0xac63ffff, 0xff46b7ff,
 ];
 
-fn spectrum(turn: f64) -> Ink {
-    let q = turn.rem_euclid(1.) * COLORS.len() as f64;
-    let i = q.floor() as usize % COLORS.len();
-    let f = q.fract() as f32;
-    mix(
-        COLORS[i],
-        COLORS[(i + 1) % COLORS.len()],
-        f * f * (3. - 2. * f),
-    )
-}
+// Fixed-size, alpha-only masks. Reuse them at every tab width and scale
+// their transforms (not their rasterization) on resize and tab entry.
+const WAVE: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="384" height="8">
+<defs><linearGradient id="a" gradientUnits="userSpaceOnUse" x1="0" x2="128" spreadMethod="repeat">
+<stop offset=".36" stop-opacity="0"/><stop offset=".415" stop-opacity=".38"/>
+<stop offset=".49" stop-opacity="1"/><stop offset=".51" stop-opacity="1"/>
+<stop offset=".585" stop-opacity=".38"/><stop offset=".64" stop-opacity="0"/>
+</linearGradient></defs>
+<g fill="url(#a)"><rect width="384" height="1" y="7"/>
+<rect width="384" height="1" y="6" opacity=".17"/>
+<rect width="384" height="1" y="5" opacity=".074"/>
+<rect width="384" height="2" y="3" opacity=".025"/></g></svg>"##;
 
-fn strip(glint: bool) -> &'static Arc<gpui::RenderImage> {
-    static COLOR: OnceLock<Arc<gpui::RenderImage>> = OnceLock::new();
-    static GLINT: OnceLock<Arc<gpui::RenderImage>> = OnceLock::new();
-    (if glint { &GLINT } else { &COLOR }).get_or_init(|| {
-        raster(image::RgbaImage::from_fn(PERIOD * 2, HEIGHT, |x, y| {
-            let phase = ((x % PERIOD) as f64 + 0.5) / PERIOD as f64;
-            let from_base = 1. - (y as f32 + 0.5) / HEIGHT as f32;
-            let core = ((0.175 - from_base) / 0.05).clamp(0., 1.);
-            let halo = (-7. * from_base * from_base).exp();
-            let ink = if glint {
-                // A pin of white with a long feathered tail, fading at both ends.
-                let t = (phase as f32 - 0.68) * if phase < 0.68 { 9. } else { 25. };
-                let a = (-t * t).exp() * (0.48 * core + 0.39 * halo);
-                opacity(WHITE, (a * 255.).round() as u8)
-            } else {
-                let color = spectrum(phase);
-                opacity(color, (core.max(0.29 * halo) * 255.).round() as u8)
-            };
-            image::Rgba(ink.to_be_bytes())
-        }))
-    })
-}
+const SPARK: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="112" height="8">
+<defs><linearGradient id="b"><stop stop-opacity="0"/><stop offset=".56" stop-opacity=".17"/>
+<stop offset=".79" stop-opacity=".65"/><stop offset=".84" stop-opacity="1"/>
+<stop offset=".89" stop-opacity=".45"/><stop offset="1" stop-opacity="0"/></linearGradient></defs>
+<g fill="url(#b)"><rect width="112" height="1" y="7"/><rect width="112" height="1" y="6" opacity=".32"/>
+<path d="M0 6Q87 6 94 1Q99 6 112 6Z" opacity=".14"/></g></svg>"##;
 
-fn source(area: Rect, period: f32, turns: f64) -> Rect {
-    let offset = (1. - turns.rem_euclid(1.) as f32) * period;
-    rect(area.x - offset, area.y, 2. * period, area.h)
-}
-
-pub(super) fn active(
-    art: &mut Drawing,
-    face: Rect,
-    p: Palette,
-    elapsed: f64,
-    age: f32,
+pub(crate) struct Beam {
+    area: Rect,
     loading: bool,
-) -> bool {
-    let width = (face.w - 9.).max(0.);
-    if width < 3. {
-        return false;
+    color: Ink,
+    moving: bool,
+    shade: Ink,
+}
+
+impl Beam {
+    pub(crate) fn element(self, dpi: f32) -> impl IntoElement {
+        let dpi = dpi.max(1.);
+        let r = self.area;
+        let x = (r.x * dpi).round() / dpi;
+        let width = ((r.right() * dpi).round() / dpi - x).max(1. / dpi);
+        let height = 8. / dpi;
+        let y = (r.bottom() * dpi).round() / dpi - height;
+        let mut line = g::div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(width))
+            .h(px(height))
+            .overflow_hidden()
+            .child(
+                g::div()
+                    .absolute()
+                    .bottom_0()
+                    .w_full()
+                    .h(px(1. / dpi))
+                    .bg(rgba(if self.moving {
+                        opacity(self.color, 76)
+                    } else {
+                        self.color
+                    })),
+            );
+        if !self.moving {
+            return line;
+        }
+
+        let sprite =
+            |mask: &[u8], tex: f32, ink: Ink, start: f32, distance: f32, w: f32, ms: u64| {
+                let pose = |dx| {
+                    g::Transformation::translate(point(px(dx), px(0.)))
+                        .with_scaling(size(w / tex, 1. / dpi))
+                };
+                g::svg()
+                    .data(mask)
+                    .absolute()
+                    .left(px(-tex / 2.))
+                    .top(px(height * 0.5 - 4.))
+                    .w(px(tex))
+                    .h(px(8.))
+                    .text_color(rgba(ink))
+                    .with_timed_transformation(
+                        g::TimedTransformation::new(Duration::from_millis(ms))
+                            .from(pose(start))
+                            .to(pose(start + distance)),
+                    )
+            };
+        // GPUI culls sprites outside their mask at insertion. Three repeated
+        // cycles per colour keep every layer in view before and after wrap.
+        let period = width * 1.18;
+        for (i, ink) in COLORS.iter().enumerate() {
+            let start = (i as f32 / COLORS.len() as f32 - 0.5) * period;
+            line = line.child(sprite(WAVE, 384., *ink, start, period, 3. * period, 3850));
+        }
+        let w = (width * 0.38).clamp(22., 128.);
+        line = line.child(sprite(
+            SPARK,
+            112.,
+            0xffffffde,
+            -w * 0.45,
+            width + w,
+            w,
+            2340,
+        ));
+        if self.loading {
+            line = line.child(sprite(
+                SPARK,
+                112.,
+                0xffefbbab,
+                -w * 0.45,
+                width + w,
+                w,
+                1080,
+            ));
+        }
+        // Feather only the very ends so no rectangular bars remain.
+        let fade = (width * 0.12).min(16.);
+        for left in [true, false] {
+            line = line.child(
+                g::div()
+                    .absolute()
+                    .w(px(fade))
+                    .bottom_0()
+                    .h(px(3. / dpi))
+                    .left(px(if left { 0. } else { width - fade }))
+                    .bg(g::linear_gradient(
+                        if left { 90. } else { 270. },
+                        g::linear_color_stop(rgba(self.shade), 0.),
+                        g::linear_color_stop(rgba(opacity(self.shade, 0)), 1.),
+                    )),
+            );
+        }
+        line
     }
-    let moving = !p.reduced && !p.strong;
-    let ease = if moving {
-        1. - (1. - age / 0.24).clamp(0., 1.).powi(3)
-    } else {
-        1.
-    };
-    let width = width * (0.34 + 0.66 * ease);
-    let light = face.last(14.).mid(width, 14.);
+}
+
+fn extent(w: f32, age: f32, moving: bool) -> f32 {
+    let full = (w - 2. * (w * 0.08).min(8.)).max(0.);
     if !moving {
-        art.box_(light.last(2.3), 1.1, p.focus);
-        return false;
+        return full;
     }
-    // One full colour cycle per tab, no steps at the join. Keep the gloss
-    // independent of network state; starting a request never snaps its phase.
-    art.photo(
-        light,
-        1.,
-        source(light, width * 1.07, elapsed / 4.2),
-        strip(false),
-    );
-    let period = (width * 1.44).max(96.);
-    let gloss = |art: &mut Drawing, turns| {
-        art.photo(light, 1., source(light, period, turns), strip(true));
-    };
-    gloss(art, elapsed / 2.85);
-    if loading {
-        gloss(art, elapsed / 1.18 + 0.5);
+    full * (1. - (1. - age / 0.28).clamp(0., 1.).powi(4))
+}
+
+pub(super) fn active(l: &mut Plane, face: Rect, p: Palette, age: f32, loading: bool, power: bool) {
+    let moving = !p.reduced && !p.strong && !power;
+    let width = extent(face.w, age, moving);
+    if width < 1. {
+        return;
     }
-    true
+    l.tab_light = Some(Beam {
+        area: face.last(8.).mid(width, 8.),
+        color: p.focus,
+        moving,
+        loading,
+        shade: mix(p.base, p.focus, 0.078),
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn spectrum_wraps_and_covers_narrow_and_wide_tabs() {
-        assert_eq!(spectrum(0.), spectrum(1.));
-        assert_eq!(spectrum(-0.25), spectrum(0.75));
-        assert_eq!(spectrum(0.999999), spectrum(0.000001));
-        assert_eq!(
-            (0..9)
-                .map(|i| spectrum(i as f64 / 9.))
-                .collect::<std::collections::HashSet<_>>()
-                .len(),
-            9
-        );
-        for width in [20., 60., 320., 830.] {
-            let r = rect(4., 20., width, 14.);
-            for i in 0..100 {
-                let texture = source(r, width * 1.07, i as f64 / 73.);
-                assert!(texture.x <= r.x && texture.right() >= r.right());
-            }
+    fn grows_from_center_and_respects_reduced_motion() {
+        for width in [19., 64., 160., 320., 840.] {
+            let full = extent(width, 1., true);
+            assert!(full > 0. && full < width);
+            assert_eq!(extent(width, 0., false), full);
+            assert_eq!(extent(width, 0., true), 0.);
+            assert!((0..30).all(|i| extent(width, i as f32 / 100., true)
+                <= extent(width, (i + 1) as f32 / 100., true)));
         }
     }
 }

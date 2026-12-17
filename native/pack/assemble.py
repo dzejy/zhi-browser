@@ -14,7 +14,7 @@ TMP=ROOT/'tmp/v5'
 DIST=ROOT/'dist'
 RUNTIME=TMP/'shipping/target'/TRIPLE/'release'
 THIRD={'mihomo.exe':'f519a3f6647642014554d430b267d6aab56cb516edf51fd2fb1f929c2e85cae6',
-       'libcef.dll':'75d159c9ed66a0425742e417a9dbda917dc521f9a4275c51c6a9b1690cd23184'}
+       'libcef.dll':'e58041f5afda0ba12d4a7f7c06d84185ca342f0e94cae5b6db56884fff334211'}
 SNOW=ROOT/'src/renderer/src/assets/images/snow-1920.jpg'
 CEF_BASE=set('CEF-CREDITS.html CEF-LICENSE.txt chrome_100_percent.pak chrome_200_percent.pak chrome_elf.dll d3dcompiler_47.dll dxcompiler.dll icudtl.dat libcef.dll resources.pak v8_context_snapshot.bin vk_swiftshader_icd.json vk_swiftshader.dll vulkan-1.dll zhi5.dll zhi5.exe'.split())
 OWNED=('zhi5.exe','zhi5.dll','zhi_ui.dll','zhi-bridge.exe')
@@ -62,6 +62,7 @@ def inspect(install,edition,version,dumpbin):
         need(verify.machine(file)==0x8664,'Not x64')
         rules={'development path':[str(ROOT).lower(),ROOT.as_posix().lower(),str(Path.home()).lower(),'\\target\\release\\','/target/release/'],
             'test controls':['--qa-ime','--qa-quality','--qa-clauses','--qa-foreground','qa-window-','__zhi_fixture','zhi_fixture_input','native-errors.log','--remote-debugging-port=','--remote-debugging-pipe','no_trace_private','owner:alpha','lab-restricted-'],
+            'test-only media probe':['media-qa.ndjson'],
             'other runtimes':['app.asar','electron.exe','electron/js2c','webview2loader.dll'],
             'private headers':['-----begin openssh private key','-----begin rsa private key','-----begin ec private key','-----begin private key-----']}
         for label,tokens in rules.items():
@@ -116,7 +117,7 @@ def create(args):
     parts=list(rows(dest))
     info={'edition':edition,'version':version,'arch':'x64','built_utc':now(),'target':TRIPLE,'profile':'release',
           'channel':'local-test','features':[],'authenticode':'unsigned',
-          'runtime':{'gpui':'0.3.0','cef':'158.0.7+g8900448','chromium':'158.0.8127.108','render':'Windows D3D11 + native CEF windows',
+          'runtime':{'gpui':'0.3.0','cef':'158.1.51-sol-158.3782+g726bb20','media':'Windows platform codecs','chromium':'158.0.8127.108','render':'Windows D3D11 + native CEF windows',
                      'sandbox':True,'fonts':'Windows system','mihomo':'v1.19.24','bridge':'local stdio'},
           'toolchain':{tool:stdio(tool+'.exe','--version').strip().splitlines()[0] for tool in ('cargo','rustc','cmake')},
           'locks':{(s+'/Cargo.lock').lstrip('/'):digest(NATIVE/s/'Cargo.lock') for s in notices.MANIFESTS},

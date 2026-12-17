@@ -12,6 +12,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import struct
 import sys
 import tempfile
@@ -72,6 +73,8 @@ BOUNDARIES = [
 ]
 sys.path.insert(0, str(INSTALLER))
 from verify import digest, read_json, regular, require
+sys.path.insert(0, str(ROOT / "native/qa"))
+from qa_cleanup import finish_job, make_scratch, worker_env
 
 
 @dataclass
@@ -112,7 +115,7 @@ def fixture(path):
 
 
 def source_identity():
-    paths = {ROOT / "native/src/transfer.rs", ROOT / "native/env.ps1"}
+    paths = {ROOT / "native/src/transfer.rs", ROOT / "native/env.ps1", ROOT / "native/qa/qa_cleanup.py"}
     for base in WORKSPACES.values():
         paths.update((base / "Cargo.toml", base / "Cargo.lock"))
         for leaf in ("src", "tests"):
@@ -424,7 +427,7 @@ def verify_ui(log, name, cli):
                 and receipt["approval_cleared"], "保护期间未清空草稿、资源或核对信息")
     if name == "markdown":
         receipt, = [x for x in rows if x["name"] == "markdown-export"]
-        artifact, = folder.glob("**/Exports/note-*-v*-*.md")
+        artifact, = (folder / "Exports").glob("note-*-v*-*.md")
         require(digest(regular(artifact)) == receipt["sha256"] and artifact.stat().st_size == receipt["bytes"]
                 and receipt["existing_unchanged"] and not receipt["attachments"],
                 "Markdown 回执、文件摘要或不覆盖验证失败")
@@ -546,9 +549,12 @@ def environment(local, updates):
         TEMP=str(local), TMP=str(local), TMPDIR=str(local),
         CARGO_HOME=str(CARGO.parent.parent), RUSTUP_HOME=str(TMP / "tools/rustup"),
         CARGO_TARGET_DIR=str(TARGET), CARGO_BUILD_JOBS="1", CARGO_NET_OFFLINE="true",
+        CARGO_INCREMENTAL="0",
         CARGO_TERM_COLOR="never", RUSTUP_NO_UPDATE_CHECK="1",
         PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1",
     )
+    if os.environ.get("ZHI_QA_KEEP_TEMP") == "1":
+        env["ZHI_QA_KEEP_TEMP"] = "1"
     env.update(updates)
     return env
 
@@ -651,11 +657,20 @@ def execute(cli):
             try:
                 updates = prerequisites(case, cli)
                 local = folder / f"t{i}"
-                local.mkdir()
+                make_scratch(local)
                 entry["command"] = [str(x).replace(str(ROOT), ".") for x in case.args]
-                child = owned.run(case.args, env=environment(local, updates), cwd=ROOT,
-                                  log=log, seconds=case.seconds)
+                env = environment(local, updates)
+                evidence = None
+                if case.validator in ("ui", "install"):
+                    env = worker_env(env)
+                    env["ZHI_DATA_RUN_TAG"] = secrets.token_hex(4)
+                    prefix = "nsis-" if case.validator == "install" else f"ui-{case.name}-"
+                    evidence = DATA / (prefix + env["ZHI_DATA_RUN_TAG"])
+                    require(not evidence.exists(), "expected a new test directory")
+                child = owned.run(case.args, env=env, cwd=ROOT, log=log, seconds=case.seconds)
                 entry["child"] = child
+                if evidence is not None:
+                    entry["scratch_removed"] = finish_job(evidence, env, child)
                 if child["timeout"]:
                     entry.update(status="timeout", reason="超过独立时限，已停止本项进程树")
                 else:

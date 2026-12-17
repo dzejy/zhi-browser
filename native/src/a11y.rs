@@ -112,6 +112,8 @@ pub fn field_id(f: Field) -> String {
 fn ident(action: &Intent, d: u8, ordinal: usize) -> String {
     use Intent::*;
     let code = match action {
+        ExtensionButton(0) => "extension-bitwarden",
+        ExtensionButton(1) => "extension-muse",
         Tool(k) => return format!("zhi.tool.{k:?}.{d}.{ordinal}"),
         Space(i) => return format!("zhi.workspace.{i}.{d}.{ordinal}"),
         Choose(i) => return format!("zhi.tab.{i}.{d}.{ordinal}"),

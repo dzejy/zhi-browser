@@ -9,6 +9,7 @@ from pathlib import Path
 from sites import (Site,Session,BODY,PAGE,QA,pick,show,tool,type_field,panel,
                    wait,policy,approve)
 from flows import open_url
+from qa_cleanup import make_scratch
 
 EFFECT='style:16px|rgb(24, 56, 80)|'
 PERMISSION='Authorize.*script: true.*always: true'
@@ -145,7 +146,9 @@ def verify(args,run,site,other,report):
     # Use a new profile and only a copy to exercise offline failure recovery.
     invalid=run/'other-root'
     copied=invalid/'profile'/'Default'/'sites-v1.json'
-    copied.parent.mkdir(parents=True)
+    invalid.mkdir()
+    make_scratch(invalid/'profile')
+    copied.parent.mkdir()
     payload=file.read_bytes()
     with copied.open('xb') as w:w.write(payload)
     old=site.count('ready')

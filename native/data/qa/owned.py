@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from ctypes import wintypes as W
 from pathlib import Path
@@ -68,10 +69,24 @@ WORKER = """
 import subprocess,sys
 if sys.stdin.buffer.readline() != b'run\\n':
     raise SystemExit(125)
-child = subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, check=False,
-                       creationflags=subprocess.CREATE_NO_WINDOW)
+flags = subprocess.CREATE_NO_WINDOW
+if sys.argv[1] == 'low':
+    flags |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
+child = subprocess.run(sys.argv[2:], stdin=subprocess.DEVNULL, check=False, creationflags=flags)
 raise SystemExit(child.returncode)
 """
+
+
+def evidence(parent, prefix):
+    """Use a fresh directory known to the batch parent even if the worker times out."""
+    tag = os.environ.get("ZHI_DATA_RUN_TAG")
+    if not tag:
+        return Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    if not re.fullmatch(r"[0-9a-f]{8}", tag):
+        raise ValueError("unexpected data QA run tag")
+    path = parent / (prefix + tag)
+    path.mkdir()
+    return path
 
 
 def checked(ok):
@@ -132,7 +147,7 @@ def classify_image(path):
     return path.name
 
 
-def run(args, *, env: dict[str, str], cwd: Path, log: Path, seconds: int):
+def run(args, *, env: dict[str, str], cwd: Path, log: Path, seconds: int, below_normal=False):
     if not Path(args[0]).is_absolute() or not cwd.is_absolute() or seconds <= 0:
         raise ValueError("expected a named local executable and finite timeout")
     job = checked(create(None, None))
@@ -145,7 +160,8 @@ def run(args, *, env: dict[str, str], cwd: Path, log: Path, seconds: int):
         checked(limit(job, 9, C.byref(limits), C.sizeof(limits)))
         with log.open("xb", buffering=0) as output:
             child = subprocess.Popen(
-                [sys.executable, "-I", "-X", "utf8", "-c", WORKER, *map(os.fspath, args)],
+                [sys.executable, "-I", "-X", "utf8", "-c", WORKER,
+                 "low" if below_normal else "normal", *map(os.fspath, args)],
                 stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT,
                 cwd=cwd, env=env, close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW,
             )

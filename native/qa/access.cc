@@ -69,17 +69,20 @@ int inspect(HWND h,DWORD pid,const wstring& desired){
     bool first=true;
     POINT origin{};if(!ClientToScreen(h,&origin))return 10;
     ComPtr<IUIAutomationElement> match;
-    int matched=0;
+    int matched=0, documents=0;
     std::cout<<"{\"nodes\":[";
     for(int i=0;i<n;i++){
         ComPtr<IUIAutomationElement> node;
         if(FAILED(items->GetElement(i,&node))||!node)continue;
         Auto key,name;
         int owner=0,kind=0;
-        if(FAILED(node->get_CachedProcessId(&owner))||owner!=(int)pid||
-            FAILED(node->get_CachedAutomationId(&key.p))||(!messages&&!key.text().starts_with(L"zhi.")))continue;
+        if(FAILED(node->get_CachedProcessId(&owner))||owner!=(int)pid)continue;
+        // Check that the embedded accessibility provider still exposes its
+        // document. Do not report any page text, element names or form data.
+        if(SUCCEEDED(node->get_CachedControlType(&kind))&&kind==UIA_DocumentControlTypeId)documents++;
+        if(FAILED(node->get_CachedAutomationId(&key.p))||(!messages&&!key.text().starts_with(L"zhi.")))continue;
         RECT r{};BOOL focused=FALSE,secret=FALSE,enabled=FALSE,off=FALSE;
-        node->get_CachedBoundingRectangle(&r);node->get_CachedControlType(&kind);
+        node->get_CachedBoundingRectangle(&r);
         node->get_CachedHasKeyboardFocus(&focused);node->get_CachedIsPassword(&secret);
         node->get_CachedIsEnabled(&enabled);node->get_CachedIsOffscreen(&off);
         if(messages&&(secret||off||(kind!=UIA_TextControlTypeId&&kind!=UIA_StatusBarControlTypeId
@@ -109,7 +112,7 @@ int inspect(HWND h,DWORD pid,const wstring& desired){
             <<r.top-origin.y<<","<<r.right-r.left<<","<<r.bottom-r.top<<"]}";
         if(!desired.empty()&&key.text()==desired&&enabled&&!off&&!secret){matched++;match=node;}
     }
-    std::cout<<"],\"total\":"<<n<<"}\n";
+    std::cout<<"],\"total\":"<<n<<",\"documents\":"<<documents<<"}\n";
     if(!desired.empty()&&!messages){
         if(!own(h,pid)||!match||matched!=1)return 11;
         // A fixed harmless allowlist suffices for the assistive-technology test.

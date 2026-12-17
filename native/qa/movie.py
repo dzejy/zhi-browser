@@ -1,5 +1,5 @@
 """Variable frame-rate recording of only an isolated Zhi test window.
-WGC initial texture bounds stay fixed, with a CSV of capture times and true size.
+Initial texture bounds stay fixed, with a CSV of capture times and true size.
 The helper refuses other executables. The driver checks the disposable root too.
 """
 from window import *
@@ -18,12 +18,13 @@ class Clip:
         self.stderr=self.csv.open('wb')
         self.stderr.write(b'frame,ms,texture_width,texture_height,content_width,content_height\n')
         self.stderr.flush()
-        self.source=subprocess.Popen([TMP/'tools/frames.exe',str(app.hwnd),str(app.proc.pid),str(self.fps),str(self.limit)],
+        command=capture.command(app.hwnd,app.proc.pid,self.fps,self.limit)
+        self.source=subprocess.Popen(command,
             stdout=subprocess.PIPE,stdin=subprocess.PIPE,stderr=self.stderr,bufsize=0,creationflags=subprocess.CREATE_NO_WINDOW)
         raw=self.source.stdout.read(8)
         if not raw or len(raw)!=8:
             self.source.terminate();self.source.wait(6);self.stderr.close()
-            raise RuntimeError('no WGC stream')
+            raise RuntimeError('no test window stream')
         w,h=struct.unpack('<II',raw)
         self.log=(app.folder/(self.name+'-encode.log')).open('wb')
         try:
@@ -38,7 +39,8 @@ class Clip:
             self.source.terminate();self.source.wait(6);self.stderr.close();self.log.close()
             raise
         self.source.stdout.close()
-        app.report('recording',file=self.path.name,fps_cap=self.fps,capture_size=[w,h])
+        app.report('recording',file=self.path.name,fps_cap=self.fps,capture_size=[w,h],
+                   backend='PrintWindow' if command[0]==sys.executable else 'WGC')
         return self
     def __exit__(self,exc,*_):
         try:

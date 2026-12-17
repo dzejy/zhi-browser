@@ -135,7 +135,11 @@ def assemble(dest):
             out.write('\n\n['+id+']\n\n'+value+'\n')
     (dest/'README.txt').write_text("""智浏览器 5.0 · Windows x64 本地测试构建
 
-Chromium Embedded Framework 158.0.7+g8900448
+Chromium Embedded Framework 158.1.51-sol-158.3782+g726bb20
+  Chromium 158.0.8127.108 · Windows 平台音视频解码
+  https://github.com/sol-browser/cef/releases/tag/engine-158.1.51
+  https://github.com/sol-browser/cef/tree/726bb2094dd03208b4d4a3bd867b59a24eba6db8
+  使用 Sol CEF 的 Windows x64 构建，保留沙箱。解码能力取决于 Windows 组件与设备。
   https://github.com/chromiumembedded/cef
   同目录上一级保留 CEF-LICENSE.txt 和 CEF-CREDITS.html 原文。
 

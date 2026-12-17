@@ -70,6 +70,30 @@ def step(app,i,field,style,row):
     probe('restored',lambda m:m['live'][1]==full)
     row['pass']=True
     print(f'PASS {style} {field} native candidate position in field: {row.get("near")}',flush=True)
+def address_selection(app):
+    """Exercise native editor selections without depending on foreground UIA focus."""
+    def blur():
+        app.click('Focus(Search)',0)
+        return app.state(lambda s:s['focus']=='Some(Search)')
+    def sample(expected):
+        def ready(s):
+            live=(s['ime'] or {}).get('live')
+            return s['focus']=='Some(Address)' and live and expected(*live[1:4])
+        return app.state(ready,timeout=5)['ime']['live'][1:4]
+    before=blur()
+    x,y,w,h=next(r for _,a,r,d in before['hits'] if a=='Focus(Address)' and d==0)
+    mid=y+h/2
+    app.click('Focus(Address)',0)
+    first=sample(lambda length,a,b:length>0 and a==0 and b==length)
+    # Change the point so this is a fresh click, not a double click.
+    app.click_at(x+36,mid)
+    second=sample(lambda length,a,b:0<a==b<length)
+    blur()
+    app.drag((x+18,mid),(x+min(86,w-16),mid))
+    drag=sample(lambda length,a,b:0<b-a<length)
+    assert first[0]==second[0]==drag[0]
+    app.report('address-selection',first=first,second=second,drag=drag)
+
 def run(app,style,rows,site):
     app.resize(1440,872)
     app.state(lambda s:s['doc']>0 and not s['loading'] and s['web'],15)
@@ -79,7 +103,8 @@ def run(app,style,rows,site):
     app.click('Show(Create)')
     trial('Name')
     app.clear_layers()
-    app.click('Focus(Address)');trial('Address')
+    address_selection(app)
+    trial('Address')
     app.key('escape')
     for toolname,field in [('Note','Memo'),('Ai','Question'),('Find','Find')]:
         tool(app,toolname)

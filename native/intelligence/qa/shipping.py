@@ -26,6 +26,8 @@ from window import u, winlist
 from codex_probe import FLAGS, isolated
 from ollama_probe import job
 from verify_once import available_memory, environment
+from desktop_guard import require_desktop
+from qa_cleanup import watch_process
 
 PROBES=("codex","claude","hermes")
 SAFE_ID=re.compile(r"--instance\s+([a-f0-9]{32})\b")
@@ -53,17 +55,21 @@ class PublicUI(Client):
         self.own=own
 
     def start(self):
+        require_desktop()
         self.t0=time.perf_counter()
         env=isolated(self.folder)
         with (self.folder/"app.log").open("ab") as log:
             self.proc=subprocess.Popen(self.args,cwd=self.folder,env=env,stdout=log,stderr=log,
                 creationflags=FLAGS|subprocess.BELOW_NORMAL_PRIORITY_CLASS,stdin=subprocess.DEVNULL)
+        watch_process(self.profile, self.proc)
+        watch_process(self.folder/"environment", self.proc)
         self.own(self.proc)
         self.report("start",pid=self.proc.pid)
         def ready():
             if self.proc.poll() is not None:raise RuntimeError("dedicated instance exited early")
             return next((h for h,c,t in winlist(self.proc.pid) if "智浏览器" in t),None)
         self.hwnd=wait(ready,40,"missing owned window")
+        require_desktop(hwnd=self.hwnd)
         self.item("zhi.field.address",timeout=28)
         self.report("ready",hwnd=self.hwnd,dpi=u.GetDpiForWindow(self.hwnd))
         return self

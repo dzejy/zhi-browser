@@ -1,4 +1,4 @@
-mod light;
+pub(crate) mod light;
 use crate::{
     geometry::{Grid, Rect, rect},
     model::*,
@@ -27,8 +27,6 @@ pub struct Chrome {
     pub overflow: Vec<Tool>,
     pub web_full: bool,
     pub top: bool,
-    pub t0: Option<Instant>,
-    pub flowing: bool,
     pub full: bool,
 }
 impl Chrome {
@@ -66,7 +64,6 @@ impl Chrome {
             self.active = t.id;
             self.changed = Some(Instant::now())
         }
-        self.flowing = false;
         if !g.title.visible() {
             self.space_box = Rect::default();
             self.tab_box = Rect::default();
@@ -75,7 +72,6 @@ impl Chrome {
         l.zone = Zone::Title;
         let title = g.title;
         self.overflow = g.hidden.clone();
-        self.t0.get_or_insert_with(Instant::now);
         l.art.sheen(
             title,
             0.,
@@ -158,6 +154,19 @@ impl Chrome {
             let cell = rect(end, title.y, step, title.h).inset(2.5, 4.);
             self.tool(l, p, cell, tool, c, t, true);
         }
+        // These controls have a fixed place before the user's title tools.
+        // Use compact hit areas on narrow screens without overlapping tab drags.
+        let cell = if title.w < 850. { 31. } else { 40. };
+        for index in [1, 0] {
+            end -= cell;
+            self.extension(
+                l,
+                p,
+                rect(end, title.y, cell, title.h).inset(1., 4.),
+                c,
+                index,
+            );
+        }
         let leading = title.inset(10., 0.).trim(title.right() - end);
         let z = leading.left(g.title_step).inset(0., 3.);
         self.primary(
@@ -184,8 +193,8 @@ impl Chrome {
         } else {
             band.skip(spaces + 12.)
         };
-        self.tab_box = tabs;
         self.tabs(l, p, tabs, c, w, layout, g.rail.visible());
+        self.tab_box = tabs;
         if g.rail.visible() {
             let band = band.inset(6., 0.);
             let s = if t.act.controlled {
@@ -424,7 +433,10 @@ impl Chrome {
             })
             .collect::<Vec<f32>>();
         let active = tabs.iter().position(|t| t.id == w.active);
-        let reveal = if self.changed.is_some_and(|t| t.elapsed().as_millis() < 100) {
+        // Keep the active tab in the strip when the available span changes.
+        // Between resizes, let the user scroll to other tabs without snapping back.
+        let resized = self.tab_box.w != r.w || self.tab_box.h != r.h;
+        let reveal = if resized || self.changed.is_some_and(|t| t.elapsed().as_millis() < 100) {
             active
         } else {
             None
@@ -470,10 +482,7 @@ impl Chrome {
                     let age = self
                         .changed
                         .map_or(1., |then| now.duration_since(then).as_secs_f32());
-                    let elapsed = now
-                        .duration_since(*self.t0.get_or_insert(now))
-                        .as_secs_f64();
-                    self.flowing = light::active(&mut l.art, face, p, elapsed, age, t.act.loading);
+                    light::active(l, face, p, age, t.act.loading, c.life.low_power);
                 } else {
                     l.art.edge(face.inset(0., 2.), 6., p.raised, p.line, 1.);
                     l.art.box_(face.left(3.).inset(0., 6.), 1.5, p.focus)
@@ -622,6 +631,81 @@ impl Chrome {
             TextAlign::Center,
         );
         l.hit(add, Intent::NewTab, "新标签页  Ctrl+T");
+    }
+
+    fn extension(&self, l: &mut Plane, p: Palette, r: Rect, c: &Core, index: u8) {
+        let intent = Intent::ExtensionButton(index);
+        let (hot, down) = (l.hot(&intent), l.down(&intent));
+        let face = if down && !p.reduced {
+            r.pad(1.).moved(0., 1.)
+        } else {
+            r
+        };
+        if hot || down {
+            l.art.edge(
+                face,
+                if p.lumen { 8. } else { 5. },
+                if down { p.soft } else { p.raised },
+                p.line,
+                1.,
+            );
+            if p.lumen {
+                l.art.box_(face.last(1.).inset(6., 0.), 0.5, p.focus);
+            }
+        }
+        let size = if down && !p.reduced {
+            18.
+        } else if p.lumen {
+            21.
+        } else {
+            20.
+        };
+        let icon = face.mid(size, size);
+        if let Some(image) = crate::site::companion::icon(c, index) {
+            l.art.photo(icon, 4., icon, image);
+        } else {
+            // A fresh profile has no signed icon files yet.
+            let bw = index == 0;
+            l.art
+                .edge(icon, 5., if bw { 0x175ddcff } else { WHITE }, p.line, 0.5);
+            if bw {
+                let (x, y) = (icon.cx(), icon.cy());
+                l.art.line(
+                    &[
+                        (x - 5., y - 6.),
+                        (x + 5., y - 6.),
+                        (x + 5., y + 1.),
+                        (x + 3., y + 4.),
+                        (x, y + 6.),
+                        (x - 3., y + 4.),
+                        (x - 5., y + 1.),
+                        (x - 5., y - 6.),
+                    ],
+                    1.6,
+                    WHITE,
+                );
+                l.art.box_(rect(x - 4., y - 5., 4., 8.5), 0.5, WHITE);
+            } else {
+                l.art.word(
+                    icon,
+                    "M",
+                    "Segoe UI",
+                    14.,
+                    750.,
+                    0x1266eaff,
+                    TextAlign::Center,
+                );
+            }
+        }
+        l.hit(
+            r,
+            intent,
+            if index == 0 {
+                "Bitwarden · 密码管理与自动填充"
+            } else {
+                "Muse · 当前标签侧栏"
+            },
+        );
     }
 
     fn tool(&self, l: &mut Plane, p: Palette, r: Rect, tool: Tool, c: &Core, t: &Tab, title: bool) {

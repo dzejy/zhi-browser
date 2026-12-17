@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::{marker::PhantomData, path::Path, rc::Rc};
 
-const ABI: u32 = 3;
+const ABI: u32 = 4;
 const MAX_INPUT: usize = 4 * 1024 * 1024;
 const MAX_EVENT: usize = 32 * 1024 * 1024;
 
@@ -11,7 +11,7 @@ const MAX_EVENT: usize = 32 * 1024 * 1024;
 #[repr(C)]
 pub struct Api {
     abi: u32,
-    start: unsafe extern "C" fn(*const u16, usize) -> i32,
+    start: unsafe extern "C" fn(*const u16, usize, *const u16, usize, u32) -> i32,
     send: unsafe extern "C" fn(*const u8, usize) -> i32,
     poll: unsafe extern "C" fn(*mut u8, usize) -> usize,
     shutdown: unsafe extern "C" fn() -> i32,
@@ -214,6 +214,25 @@ pub struct SubresourceRule {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Command {
+    /// Only the two approved built-in catalogue IDs can be opened here.
+    NativePanel {
+        tab: u64,
+        env: u64,
+        index: u8,
+        show: bool,
+        toggle: bool,
+        doc: u64,
+    },
+    /// Home is drawn by GPUI, so the panel has no underlying web document.
+    HomePanel {
+        window: u64,
+        tab: u64,
+        env: u64,
+        index: u8,
+        view: Viewport,
+        toggle: bool,
+        elegant: bool,
+    },
     /// Initialize the request context and confirm its route without a page.
     /// A paused context acknowledges applied=true, ready=false.
     Prepare {
@@ -523,14 +542,16 @@ fn id<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 fn encode(cmd: Command) -> Result<Vec<u8>, String> {
     let mut v = serde_json::to_value(cmd).map_err(|e| e.to_string())?;
     for key in [
-        "tab", "env", "doc", "lease", "request", "revision", "parent", "from", "to",
+        "tab", "env", "doc", "lease", "request", "revision", "parent", "window", "from", "to",
     ] {
         if let Some(value) = v.get_mut(key) {
             *value = value.to_string().into();
         }
     }
-    if let Some(parent) = v.get_mut("viewport").and_then(|v| v.get_mut("parent")) {
-        *parent = parent.to_string().into();
+    for key in ["viewport", "view"] {
+        if let Some(parent) = v.get_mut(key).and_then(|v| v.get_mut("parent")) {
+            *parent = parent.to_string().into();
+        }
     }
     let bytes = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
     if bytes.len() > MAX_INPUT {
@@ -581,6 +602,17 @@ impl Host {
     /// # Safety
     /// Same lifetime, one-shot and thread requirements as Host::start.
     pub unsafe fn start_code(api: *const Api, profile_root: &Path) -> Result<Self, StartError> {
+        unsafe { Self::start_with_extensions(api, profile_root, [None, None]) }
+    }
+
+    /// # Safety
+    /// Same requirements as start_code. Only pass directories expanded from
+    /// authenticated, explicitly approved packages. Keep them alive until shutdown.
+    pub unsafe fn start_with_extensions(
+        api: *const Api,
+        profile_root: &Path,
+        extensions: [Option<&Path>; 2],
+    ) -> Result<Self, StartError> {
         // SAFETY: caller guarantees the bridge table's provenance and lifetime.
         let api = unsafe { api.as_ref() }.ok_or_else(|| StartError::invalid("缺少 CEF 宿主"))?;
         if api.abi != ABI {
@@ -591,8 +623,20 @@ impl Host {
             .filter(|p| !p.contains('\0') && profile_root.is_absolute())
             .ok_or_else(|| StartError::invalid("CEF 需独立的绝对资料路径"))?;
         let root: Vec<u16> = path.encode_utf16().collect();
-        // SAFETY: synchronous call copies root and validates the length.
-        let status = unsafe { (api.start)(root.as_ptr(), root.len()) };
+        let mut mask = 0;
+        let mut folders = Vec::new();
+        for (index, folder) in extensions.iter().enumerate() {
+            if let Some(folder) = folder {
+                let name = folder.to_str()
+                    .filter(|name| folder.is_absolute() && !name.contains(['\0', ',', '"']))
+                    .ok_or_else(|| StartError::invalid("扩展目录路径无效"))?;
+                folders.push(name);
+                mask |= 1u32 << index;
+            }
+        }
+        let paths: Vec<u16> = folders.join(",").encode_utf16().collect();
+        // The entry point copies both strings synchronously.
+        let status = unsafe { (api.start)(root.as_ptr(), root.len(), paths.as_ptr(), paths.len(), mask) };
         if status != 0 {
             return Err(StartError {
                 code: status,
@@ -791,6 +835,20 @@ mod tests {
         let parked: serde_json::Value = serde_json::from_slice(&park).unwrap();
         assert_eq!(parked["parent"], isize::MAX.to_string());
         assert_eq!(parked["request"], u64::MAX.to_string());
+        let panel = encode(Command::HomePanel {
+            window: u64::MAX,
+            tab: 9,
+            env: 3,
+            index: 1,
+            view: Viewport { parent: isize::MAX, ..Viewport::default() },
+            toggle: true,
+            elegant: false,
+        })
+        .unwrap();
+        let panel: serde_json::Value = serde_json::from_slice(&panel).unwrap();
+        assert_eq!(panel["window"], u64::MAX.to_string());
+        assert_eq!(panel["view"]["parent"], isize::MAX.to_string());
+        assert_eq!(panel["index"], 1);
         let holes = vec![[-25, -90, 290, 680, 22], [0, 0, 500, 45, 0]];
         let cuts = encode(Command::Cuts {
             tab: 98,
@@ -841,7 +899,7 @@ mod tests {
 
     #[test]
     fn duplicate_instance_is_structured() {
-        unsafe extern "C" fn started(_: *const u16, _: usize) -> i32 {
+        unsafe extern "C" fn started(_: *const u16, _: usize, _: *const u16, _: usize, _: u32) -> i32 {
             24
         }
         unsafe extern "C" fn sent(_: *const u8, _: usize) -> i32 {

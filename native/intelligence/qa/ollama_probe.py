@@ -23,6 +23,7 @@ import time
 
 sys.dont_write_bytecode = True
 from codex_probe import HERE, EVIDENCE, FLAGS, isolated
+from qa_cleanup import make_scratch
 from fetch_model import MODEL, MANIFEST, ROOT, cache
 
 
@@ -89,7 +90,7 @@ def main():
     model, manifest = MODEL, MANIFEST
     if args.private_empty:
         models = root / "empty-models"
-        models.mkdir()
+        make_scratch(models)
         model = manifest = None
     with socket.socket() as addr:
         addr.bind(("127.0.0.1", 0))

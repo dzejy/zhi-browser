@@ -63,6 +63,8 @@ pub struct TextInput {
     affinity: Option<usize>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    pub select_on_first_click: bool,
+    select_on_release: bool,
 }
 
 impl TextInput {
@@ -163,12 +165,23 @@ impl TextInput {
         self.replace_text_in_range(None, "", window, cx)
     }
 
+    fn first_click(&self, event: &MouseDownEvent, window: &Window) -> bool {
+        self.select_on_first_click
+            && !self.focus_handle.is_focused(window)
+            && !self.content.is_empty()
+            && !self.composing()
+            && !event.modifiers.modified()
+    }
+
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Start a normal selection at the press point. Only a first click
+        // ending without a drag may replace it with the whole address.
+        self.select_on_release = event.click_count == 1 && self.first_click(event, window);
         window.focus(&self.focus_handle, cx);
         if event.click_count >= 2 {
             if self.multiline && event.click_count == 2 {
@@ -188,8 +201,17 @@ impl TextInput {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.is_selecting = false;
+        if std::mem::take(&mut self.select_on_release)
+            && self.focus_handle.is_focused(window)
+            && !event.modifiers.modified()
+            && self
+                .last_bounds
+                .is_some_and(|b| b.contains(&event.position))
+        {
+            self.select_all(&SelectAll, window, cx);
+        }
     }
 
     fn on_mouse_move(
@@ -200,6 +222,9 @@ impl TextInput {
     ) {
         if self.is_selecting {
             self.select_to(self.index_for_mouse_position(event.position), window, cx);
+            if !self.selected_range.is_empty() {
+                self.select_on_release = false;
+            }
         }
     }
 
@@ -357,6 +382,7 @@ impl TextInput {
         self.last_layout = None;
         self.last_bounds = None;
         self.is_selecting = false;
+        self.select_on_release = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -722,6 +748,8 @@ impl TextInput {
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            select_on_first_click: false,
+            select_on_release: false,
             semantic: "zhi.field.text".into(),
             masked: false,
             offset: px(0.),
@@ -782,6 +810,16 @@ impl TextInput {
         if select {
             self.select_all(&SelectAll, window, cx)
         }
+    }
+    pub fn activate_pointer(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The shell's hit area includes the padding. Text clicks have
+        // already focused this editor and own their selection until release.
+        self.activate(self.first_click(event, window), window, cx)
     }
     fn restore(
         &mut self,

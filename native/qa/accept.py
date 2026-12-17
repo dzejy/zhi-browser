@@ -1,9 +1,13 @@
 """Serial, local verification. No soak, global input or external services.
 Keep cases, independent logs and the result of every failed attempt."""
 from pathlib import Path
-import sys, os, datetime, json, argparse, subprocess, hashlib, time
+import sys, os, datetime, json, argparse, hashlib, time
+from desktop_guard import run_isolated
+import qa_cleanup
 ROOT=Path(__file__).resolve().parents[2]
 TMP=ROOT/'tmp/v5'
+sys.path.insert(0,str(ROOT/'native/data/qa'))
+import owned
 
 def stamp():
     return datetime.datetime.now().astimezone().isoformat(timespec='seconds')
@@ -15,6 +19,7 @@ def main():
     ap.add_argument('--mode',choices=('qa','installed','performance','visual'),required=True)
     ap.add_argument('--cases',nargs='+')
     args=ap.parse_args()
+    run_isolated()
     src=args.src.resolve(strict=True)
     assert __debug__ and src.is_relative_to(TMP.resolve()) and src!=TMP
     assert args.batch.isascii() and args.batch.replace('-','').isalnum()
@@ -68,12 +73,17 @@ def main():
         sync()
         t=time.monotonic()
         print(stamp(),name,flush=True)
-        with (run/(name+'.log')).open('xb') as log:
-            try:
-                proc=subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,timeout=timeout,cwd=ROOT,
-                    env={**os.environ,'PYTHONUTF8':'1','PYTHONDONTWRITEBYTECODE':'1'},creationflags=subprocess.CREATE_NO_WINDOW)
-                item.update(code=proc.returncode,passed=proc.returncode==0)
-            except (subprocess.TimeoutExpired,OSError) as err:item.update(error=str(err))
+        dest=TMP/(args.batch+'-suite') if mod=='suite' else run/name
+        env=qa_cleanup.worker_env({**os.environ,'PYTHONUTF8':'1','PYTHONDONTWRITEBYTECODE':'1'})
+        try:
+            if dest.exists():
+                raise FileExistsError(f'Expected new QA output: {dest}')
+            # A timeout must stop descendants too before deleting any profile.
+            job=owned.run(command,env=env,cwd=ROOT,log=run/(name+'.log'),seconds=timeout)
+            item.update(job,code=job['exit_code'])
+            item['scratch_removed']=qa_cleanup.finish_job(dest,env,job)
+            item['passed']=job['exit_code']==0 and not job['timeout'] and not job['descendants_after_exit']
+        except (OSError,ValueError,RuntimeError) as err:item.update(error=str(err))
         item.update(end=stamp(),seconds=round(time.monotonic()-t,2))
         print(name,'PASS' if item['passed'] else 'FAIL',item['seconds'],flush=True)
         sync()

@@ -24,6 +24,7 @@ class CompanionApp final : public CefApp,public CefBrowserProcessHandler {
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override {return this;}
   void OnBeforeCommandLineProcessing(const CefString& type,CefRefPtr<CefCommandLine> cmd) override {
     if (!type.empty())return;
+    cmd->AppendSwitch("sol-disable-content-blocker");
     cmd->AppendSwitch("disable-background-networking");
     cmd->AppendSwitch("disable-component-update");
     cmd->AppendSwitch("disable-sync");

@@ -49,7 +49,7 @@ constexpr char kPidResponse[] = "zhi5.renderer.pid.response";
 
 struct Api {
   uint32_t abi;
-  int (*start)(const wchar_t*, size_t);
+  int (*start)(const wchar_t*, size_t, const wchar_t*, size_t, unsigned);
   int (*send)(const char*, size_t);
   size_t (*poll)(char*, size_t);
   int (*shutdown)();
@@ -152,6 +152,7 @@ class Events final {
 
 struct Policy;
 class Tab;
+class Surface;
 
 // A paused context or local document must not accidentally talk to a real
 // service on a well-known "discard" port. Reserve one IPv4 loopback port
@@ -209,6 +210,11 @@ struct Engine {
   ~Engine();
   // Written before CefInitialize, released after CefShutdown.
   const std::wstring root;
+  std::wstring approved_extensions;
+  unsigned extension_mask=0;
+  std::map<int,Browser> panel_browsers;
+  std::set<int> closing_panels;
+  std::map<Id,CefRefPtr<Surface>> home_panels;
   RuntimePath runtime_path;
   HANDLE completed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
   const OfflineEndpoint offline;
@@ -216,6 +222,10 @@ struct Engine {
   std::atomic<int> commands{0};
   Events events;
   // UI thread only.
+  // A callback queued before shutdown() may reach drain() before the CEF
+  // close task. Only the task that dispatched the closes can arm the drain.
+  bool closes_dispatched=false;
+  bool drained=false;
   std::map<Id, std::shared_ptr<Policy>> policies;
   std::map<Id, Context> contexts;
   std::map<Id, CefRefPtr<Tab>> tabs;

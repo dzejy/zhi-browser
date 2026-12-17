@@ -2,7 +2,8 @@
 
 No global input. No browser starts without --launch. Release builds may
 activate windows in response to secondary launches. Use a test desktop.
-Keep all receipts even when a check fails. No recursive cleanup.
+Keep all receipts even when a check fails. Dispose of this run's sandbox
+after the last verification unless an installed copy was explicitly requested.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import json
 import os
 import sqlite3
 import subprocess
-import tempfile
+import sys
 import time
 import winreg
 from contextlib import closing
@@ -23,6 +24,11 @@ from pathlib import Path
 from verify import LEDGER, digest, installed, machine, read_json, regular, require, runtime
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "native" / "qa"))
+from desktop_guard import require_desktop, run_isolated
+from qa_cleanup import make_scratch, watch_process
+sys.path.insert(0, str(ROOT / "native" / "data" / "qa"))
+import owned
 DATA = ROOT / "tmp" / "v5" / "data"
 PRODUCT = "ZhiBrowser5"
 
@@ -132,6 +138,7 @@ def database_fingerprint(db):
 
 
 def launch_slot(release, folder, env, profile, second):
+    require_desktop()
     exe = regular(folder / "versions" / release.version / "zhi5.exe")
     pinned = digest(exe)
     args = [str(exe), "--profile-root=" + str(profile)]
@@ -142,6 +149,7 @@ def launch_slot(release, folder, env, profile, second):
     # keeping the real system association and the user's default unchanged.
     cold = ["--", "zhi://about"] if second else []
     proc = subprocess.Popen(args + cold, cwd=exe.parent, env=env, stdin=subprocess.DEVNULL)
+    watch_process(profile, proc)
     ready = False
     try:
         wait_for(lambda: db.is_file() and windows_for(proc), 50, "no independent installed window")
@@ -207,7 +215,12 @@ class Drive:
             self.pins[args.previous_setup] = prior["sha256"]
         DATA.mkdir(parents=True, exist_ok=True)
         regular(DATA)
-        self.root = Path(tempfile.mkdtemp(prefix="nsis-", dir=DATA))
+        self.evidence = owned.evidence(DATA, "nsis-")
+        # installed_transfer.py expects a kept installation directly beside its receipt.
+        self.root = self.evidence
+        if not args.keep_installed:
+            self.root = self.evidence / "work"
+            make_scratch(self.root)
         self.folder = self.root / ("安装 位置 " + self.runtime.edition)
         self.env = child_environment(self.root)
         self.profile = self.root / "独立 资料"
@@ -223,7 +236,7 @@ class Drive:
     def event(self, what, **data):
         row = {"check": what, "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "s": round(time.monotonic() - self.start, 3), **data}
         self.events.append(row)
-        with (self.root / "events.ndjson").open("a", encoding="utf-8") as f:
+        with (self.evidence / "events.ndjson").open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
         print(json.dumps(row, ensure_ascii=False), flush=True)
 
@@ -233,6 +246,7 @@ class Drive:
         require(not (self.root / "local" / "ZhiBrowser5").exists(), "default profile used")
 
     def run(self, exe, field, *, folder=None, reject=False, rollback=False):
+        require_desktop()
         dest = folder or self.folder
         require(dest.parent == self.root and regular(self.root).is_relative_to(DATA),
                 "destination outside test run")
@@ -252,6 +266,7 @@ class Drive:
         self.event(field, code=code, refused=reject, rollback=rollback)
 
     def remove(self):
+        require_desktop()
         exe = self.folder / "Uninstall.exe"
         state = read_json(self.folder / LEDGER)
         require(state["mode"] == "isolated" and Path(state["root"]) == self.folder
@@ -415,9 +430,10 @@ def main():
     parser.add_argument("--launch", action="store_true")
     parser.add_argument("--keep-installed", action="store_true")
     args = parser.parse_args()
+    run_isolated()
     require(bool(args.previous_runtime) == bool(args.previous_setup), "previous input pair required")
     drive = Drive(args)
-    print(json.dumps({"evidence": str(drive.root)}, ensure_ascii=False), flush=True)
+    print(json.dumps({"evidence": str(drive.evidence)}, ensure_ascii=False), flush=True)
     try:
         drive.drive()
     except BaseException as exc:

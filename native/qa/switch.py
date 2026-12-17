@@ -29,6 +29,10 @@ def article(k,delay=0):
 
 class Markers:
     def __init__(self,app,nodes,style,seconds=280):
+        # The timestamp here must come from WGC presentation frames.
+        # PrintWindow samples on the inactive desktop do not measure it.
+        from desktop_guard import require_desktop
+        require_desktop(real_input=True)
         self.app=app
         assert app.owns(app.hwnd) and app.profile.is_relative_to(TMP.resolve())
         self.out=open(app.folder/'qpc.csv','w',encoding='utf8')

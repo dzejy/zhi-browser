@@ -79,6 +79,8 @@ def inspect(folder,qa,report):
 def stop_before_engine(src,folder,report):
     """Exercise a fresh, deliberately unusable runtime path with no live UI."""
     from sites import Session
+    from desktop_guard import require_desktop
+    require_desktop()
     files=snapshot(src)
     app=Session(src,folder)
     web=app.root/'Web'
@@ -104,6 +106,7 @@ def stop_before_engine(src,folder,report):
 def launch(src,folder,restricted,report):
     import psutil
     from sites import Site,Session,PAGE,BODY,wait
+    from qa_cleanup import make_scratch
     files=snapshot(src)
     with Site('ALPHA') as site:
         site.files={'/first':(PAGE.replace('%BODY%',BODY).encode('utf-8'),'text/html; charset=utf-8')}
@@ -111,13 +114,12 @@ def launch(src,folder,restricted,report):
         old=os.environ.copy()
         # Reproduce a stripped QA environment without changing machine settings.
         if restricted:
+            temp=make_scratch(folder/'temp')
             allow={'PATH','PATHEXT','SYSTEMROOT','SYSTEMDRIVE','WINDIR','COMSPEC','PROGRAMFILES',
                    'PROGRAMFILES(X86)','PROGRAMW6432','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS',
                    'OS','APPDATA','LOCALAPPDATA','USERPROFILE','HOMEDRIVE','HOMEPATH'}
             for key in list(os.environ):
                 if key.upper() not in allow:del os.environ[key]
-            temp=folder/'temp'
-            temp.mkdir()
             os.environ.update(TMP=str(temp),TEMP=str(temp),ZHI_QA_QUIET='1',
                               HTTP_PROXY='http://127.0.0.1:1',HTTPS_PROXY='http://127.0.0.1:1',
                               ALL_PROXY='http://127.0.0.1:1',NO_PROXY='127.0.0.1,localhost')

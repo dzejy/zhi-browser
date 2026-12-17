@@ -382,13 +382,20 @@ inline void route_result(const Route& policy, Id revision, bool ok, const std::s
   if (ready || !ok) begin_waiting(policy->env);
 }
 
+inline void disconnect_context(const Context& context) {
+  // CEF 158 binds CefCompletionCallback::OnComplete unconditionally in
+  // CloseAllConnectionsInternal. Even a fire-and-forget disconnect needs
+  // a live callback. It may run after the route or window was destroyed.
+  context->CloseAllConnections(new Complete([] {}));
+}
+
 inline void apply_route(const Route& policy, const Context& context) {
   if (policy->released || engine->stopping || !policy->initialized) return;
   const auto rev = policy->revision;
   const auto target = wire_proxy(policy);
   if (engine->offline.address().empty() || !write_proxy(context,target,policy->web_bypass)) {
     // Block new traffic and drop existing connections even on preference failure.
-    context->CloseAllConnections(nullptr);
+    disconnect_context(context);
     route_result(policy, rev, false, "内核未接受线路，已暂停联网");
     return;
   }

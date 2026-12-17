@@ -6689,7 +6689,7 @@ dependencies = [
 
 [[package]]
 name = "zhi-browser"
-version = "5.0.0-beta.6"
+version = "5.0.1-beta.7"
 dependencies = [
  "accesskit",
  "base64 0.22.1",

@@ -140,7 +140,10 @@ pub unsafe extern "C" fn zhi_run(api: *const Api) -> i32 {
             }));
         }
         // SAFETY: zhi_run's caller guarantees a valid API, main thread, and single initialization.
-        let host = match unsafe { Host::start_code(api, &root.join("Web")) } {
+        let native_extensions = site::companion::prepare_native(&root);
+        let host = match unsafe {
+            Host::start_with_extensions(api, &root.join("Web"), native_extensions.paths())
+        } {
             Ok(host) => host,
             Err(e) if e.code == StartError::PROCESS_NOTIFIED => return Ok(()),
             Err(e) => return Err(e.message),
@@ -156,6 +159,7 @@ pub unsafe extern "C" fn zhi_run(api: *const Api) -> i32 {
                 return Err(error);
             }
         };
+        native_extensions.report(&mut core);
         if recovery::is_recovery(&root) {
             core.notify(1, runtime::Notice::Recovery)
         } else if let Some(target) = external::first(

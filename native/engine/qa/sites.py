@@ -181,6 +181,20 @@ def script(app,site):
     app.shot('persisted')
 
 
+def check_empty_vault(app,*,registered=False):
+    # Disk commits and the next rendered hit map are independent. Only accept
+    # the expected list view, never a confirmation overlay or closed panel.
+    marker=', Passwords, Go(Main)' if registered else ', Passwords, Go(Vault(None))'
+    stale=('Ask(Fill(', 'Go(Vault(Some(', 'Ask(DeleteAccount(', 'Ask(ForgetAccount(')
+    def ready():
+        hits=panel(app)
+        if any(marker in hit for hit in hits) and not any('Approve(' in hit for hit in hits):
+            return hits
+    hits=wait(ready,5,'password list after confirmed removal')
+    assert not any(action in hit for hit in hits for action in stale),hits
+    app.report('empty-vault',registered=registered,remaining_actions=0)
+
+
 def vault(app,site):
     show(app,'Passwords')
     pick(app,r'Go\(Vault\(None')
@@ -200,8 +214,11 @@ def vault(app,site):
     previous=file.read_bytes()
     approve(app,r'DeleteAccount\(')
     wait(lambda:file.read_bytes()!=previous)
-    assert not any('Ask(Fill(' in x for x in panel(app))
+    check_empty_vault(app)
     app.shot('credential-cleared')
+    show(app,'Passwords')
+    check_empty_vault(app)
+    assert not site.count('unexpected-submit') and not any(e['path']=='/never-submit' for e in site.events)
 
 
 def accounts(app,site):
@@ -249,14 +266,15 @@ def accounts(app,site):
         assert file.read_bytes()==saved
         approve(app,r'ForgetAccount\(1')
         wait(lambda:file.read_bytes()!=saved)
-        assert not any('Ask(ForgetAccount(' in k for k in panel(app))
+        check_empty_vault(app,registered=True)
         app.shot('registered-cleared')
         assert not other.count('both-filled') and not other.count('unexpected-submit')
         app.clear_layers()
         app.click('Close('+str(app.state()['active'])+')',0)
         app.state(lambda s:s['active']==original)
     show(app,'Passwords')
-    assert not any('Ask(Fill(' in k for k in panel(app)) and not site.count('both-filled')
+    check_empty_vault(app)
+    assert not site.count('both-filled')
 
 
 def package(app,site,version):

@@ -4,7 +4,7 @@ including uninstrumented builds. No access to other processes or UIA edits.
 from window import *
 import hashlib
 PROBE=TMP/'tools/access.exe'
-def view(app,invoke=None):
+def snapshot(app,invoke=None):
     assert app.owns(app.hwnd)
     assert app.profile.resolve().is_relative_to(TMP.resolve())
     proc=psutil.Process(app.proc.pid)
@@ -12,11 +12,13 @@ def view(app,invoke=None):
     assert '--profile-root='+str(app.profile) in proc.cmdline()
     cmd=[str(PROBE),str(app.hwnd),str(proc.pid)]
     if invoke:cmd.append(invoke)
-    result=subprocess.run(cmd,capture_output=True,timeout=10,creationflags=subprocess.CREATE_NO_WINDOW)
+    result=subprocess.run(cmd,capture_output=True,timeout=getattr(app,'uia_timeout',10),creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode:
         raise AssertionError(('UIA',result.returncode,result.stderr[:180]))
-    value=json.loads(result.stdout)
-    return value['nodes']
+    return json.loads(result.stdout)
+
+def view(app,invoke=None):
+    return snapshot(app,invoke)['nodes']
 
 class Client(Session):
     def __init__(self,src,run,args=()):

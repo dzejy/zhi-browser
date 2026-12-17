@@ -4,16 +4,19 @@ param(
     [ValidateRange(1,2)][int]$Jobs = 1,
     [switch]$OnlyWrapper,
     [switch]$OnlyInputFixture,
+    [switch]$MediaQa,
     [switch]$OnlyBridge
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\env.ps1"
 $homeDir = Join-Path $ZhiRoot 'tmp\v5\cef'
-$stem = 'cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_windows64_minimal'
-$sha256 = '023833365c59078555fc083642083dfdd047213bc91f2fbf54074089bfc3e9af'
-$archive = Join-Path $homeDir 'cef158.tar.bz2'
+$stem = 'cef_binary_158.1.51-sol-158.3782+g726bb20+chromium-158.0.8127.108_windows64'
+$sha256 = 'f788ec9417df5529feb2f5fff98ce5664c42c250e88aca41cd51c410ab86cd58'
+$archive = Join-Path $homeDir 'sdk\sol-engine-158.1.51-windows64.tar.bz2'
 $sdk = Join-Path $homeDir "sdk\$stem"
-$cmakeBuild = Join-Path $homeDir 'build'
+$cmakeBuild = Join-Path $homeDir 'build-platform-158'
+$mediaProbe = if ($MediaQa) { 'ON' } else { 'OFF' }
+if ($MediaQa -and !$OutDir) {throw 'Media QA requires a dedicated output directory.'}
 if (!$OutDir) { $OutDir = Join-Path $homeDir 'runtime' }
 if (!$Version) {
     $package = (Get-Content -LiteralPath "$PSScriptRoot\..\Cargo.toml" -Raw -Encoding UTF8) -split '(?m)^\[' |
@@ -27,10 +30,10 @@ if (Get-Command node.exe -ErrorAction SilentlyContinue) {
         if ($LASTEXITCODE) { throw "Invalid page script $source" }
     }
 }
-New-Item -ItemType Directory -Path $homeDir -Force | Out-Null
+New-Item -ItemType Directory -Path "$homeDir\sdk" -Force | Out-Null
 if (!(Test-Path $archive)) {
-    $uri = 'https://cef-builds.spotifycdn.com/' + $stem.Replace('+', '%2B') + '.tar.bz2'
-    & curl.exe -fSL --max-time 1200 --retry 3 -o "$archive.part" $uri
+    $uri = 'https://github.com/sol-browser/cef/releases/download/engine-158.1.51/sol-engine-158.1.51-windows64.tar.bz2'
+    & curl.exe --proto '=https' --proto-redir '=https' -fSL --max-time 1200 --retry 3 -o "$archive.part" $uri
     if ($LASTEXITCODE -or (Get-FileHash "$archive.part").Hash -ne $sha256) { throw "Failed CEF download or SHA256 verification" }
     Move-Item -LiteralPath "$archive.part" -Destination $archive
 }
@@ -46,7 +49,7 @@ $vcvars = Join-Path $VS 'VC\Auxiliary\Build\vcvars64.bat'
     if ($_ -match '^([^=]+)=(.*)$') { [Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process') }
 }
 if ($LASTEXITCODE) { throw 'Failed vcvars64' }
-& cmake -S $PSScriptRoot -B $cmakeBuild -G 'Ninja' "-DCEF_ROOT=$sdk" '-DCMAKE_BUILD_TYPE=Release' '-DCMAKE_TRY_COMPILE_CONFIGURATION=Release' '-DCEF_DEBUG_INFO_FLAG=/Z7'
+& cmake -S $PSScriptRoot -B $cmakeBuild -G 'Ninja' "-DCEF_ROOT=$sdk" "-DZHI_MEDIA_QA=$mediaProbe" '-DCMAKE_BUILD_TYPE=Release' '-DCMAKE_TRY_COMPILE_CONFIGURATION=Release' '-DCEF_DEBUG_INFO_FLAG=/Z7'
 if ($LASTEXITCODE) { throw 'CEF configuration failed' }
 $target = if ($OnlyWrapper) { 'libcef_dll_wrapper' } elseif ($OnlyInputFixture) { 'zhi_fixture_input' } else { 'zhi5' }
 & cmake --build $cmakeBuild --target $target --parallel $Jobs | Where-Object { $_ -notmatch '包含文件:' }

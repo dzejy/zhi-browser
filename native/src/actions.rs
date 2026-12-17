@@ -932,6 +932,10 @@ impl Shell {
                 self.focus_field(f, true, w, cx)
             }
             Intent::Submit(f) => return self.submit(c, f, r, d, w, cx),
+            Intent::ExtensionButton(i) if d == 0 && i < 2 => {
+                return self.extension_button(c, tab.target(), i, r, w, cx);
+            }
+            Intent::ExtensionButton(_) => return Err("扩展入口已改变".into()),
             Intent::Tool(k) => return self.tool(c, k, r, d, w, cx),
             Intent::Show(what) => {
                 return self.show(c, what.clone(), Intent::Show(what), r, d, w, cx);

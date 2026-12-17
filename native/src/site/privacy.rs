@@ -438,24 +438,19 @@ impl Shell {
             return;
         }
         let go = |task| intent(t, tool, task);
-        let entries = c
-            .sites
-            .book
-            .policy(t.environment)
-            .map_or(&[][..], |v| v.credentials.as_slice());
+        let entries = c.sites.vault_entries(t.environment);
+        let count = entries.clone().count();
         m.section("本机账号 · 仅当前环境");
         m.explain(
             "这里仅显示网站和登记名称。填写或更新需要回到原网站，打开密码工具。",
             Tone::Subtle,
         );
-        if entries.is_empty() {
+        if count == 0 {
             m.status("没有登记的账号", Tone::Subtle);
             return;
         }
-        let page = self.privacy_page(m, entries.len(), index, lumen, |p| {
-            go(Task::Go(View::Accounts(p)))
-        });
-        for entry in entries.iter().skip(page * 8).take(8) {
+        let page = self.privacy_page(m, count, index, lumen, |p| go(Task::Go(View::Accounts(p))));
+        for entry in entries.skip(page * 8).take(8) {
             m.line();
             m.paragraph(format!("{}\n{}", entry.label, entry.origin));
             let action = Critical::ForgetAccount(entry.id, rules::origin_key(&entry.origin));
@@ -555,7 +550,7 @@ impl Shell {
                 .count();
         let owners = scopes(c, env);
         let packages = policy.map_or(0, |p| p.items.len());
-        let accounts = policy.map_or(0, |p| p.credentials.len());
+        let accounts = c.sites.vault_entries(env).count();
         m.section("此环境 · 本机资料");
         if lumen {
             m.status(

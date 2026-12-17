@@ -1,4 +1,4 @@
-"""Capture one Zhi QA window by HWND using Windows.Graphics.Capture.
+"""Capture one Zhi QA window by HWND using PrintWindow or WGC.
 
 The native helper is built by qa/build.ps1. No monitor or desktop fallback.
 """
@@ -8,6 +8,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 import struct
 import subprocess
+import sys
 
 from PIL import Image
 import psutil
@@ -15,6 +16,16 @@ import psutil
 ROOT=Path(__file__).resolve().parents[3]
 QA=ROOT/'tmp/v5'
 BINARY=QA/'cef/capture.exe'
+sys.path.insert(0,str(ROOT/'native/qa'))
+from desktop_guard import require_desktop
+
+
+def command(hwnd,pid,*video):
+    if require_desktop(hwnd=hwnd)=='background':
+        cmd=[sys.executable,'-B','-X','utf8',str(Path(__file__).with_name('print_window.py'))]
+    else:
+        cmd=[str(QA/'tools/frames.exe' if video else BINARY)]
+    return [*cmd,str(hwnd),str(pid),*map(str,video)]
 
 
 def checked_pid(hwnd):
@@ -41,15 +52,18 @@ def checked_pid(hwnd):
 
 def grab(hwnd):
     pid=checked_pid(hwnd)
-    result=subprocess.run([str(BINARY),str(hwnd),str(pid)],capture_output=True,
+    result=subprocess.run(command(hwnd,pid),capture_output=True,
                           creationflags=subprocess.CREATE_NO_WINDOW,timeout=20)
     if result.returncode:
-        raise RuntimeError(f'WGC returned {result.returncode}: {result.stderr[:300]!r}')
+        raise RuntimeError(f'Window capture returned {result.returncode}: {result.stderr[-300:]!r}')
     data=result.stdout
     w,h=struct.unpack('<II',data[:8])
     if w*h*4!=len(data)-8 or not w or not h:
         raise RuntimeError('incomplete capture')
-    return Image.frombytes('RGB',(w,h),data[8:],'raw','BGRX')
+    image=Image.frombytes('RGB',(w,h),data[8:],'raw','BGRX')
+    if all(low==high for low,high in image.getextrema()):
+        raise RuntimeError('Empty QA window capture')
+    return image
 
 
 def main():

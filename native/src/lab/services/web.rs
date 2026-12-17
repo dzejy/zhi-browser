@@ -242,9 +242,9 @@ impl Shell {
                 m.key(&format!("与 {name} 并排"), service(P::PairSite(i)));
             }
         }
-        m.button("↗","Meta Muse 扩展窗口","打开扩展管理",Intent::Tool(Tool::Extensions));
+        m.button("↗","Meta Muse · 当前标签","打开扩展管理",Intent::Tool(Tool::Extensions));
         m.explain(
-            "可通过专用扩展窗口尝试 Muse 侧栏。普通标签不会授权给该扩展，实际接管能力仍待验证。",
+            "在扩展中启用 Muse 并重启后，可在普通网页打开侧栏。登录与操作授权由 Muse 处理。无痕页不加载。",
             Tone::Subtle,
         );
         m.section("手动交接");

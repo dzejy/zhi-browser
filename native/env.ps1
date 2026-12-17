@@ -8,6 +8,8 @@ if (Test-Path (Join-Path $ZhiTools 'cargo\bin\cargo.exe')) {
 }
 $env:CARGO_HTTP_MULTIPLEXING = 'false'
 $env:CARGO_BUILD_JOBS = '2'
+# QA builds change version and feature flags frequently. Keep reusable dependencies only.
+$env:CARGO_INCREMENTAL = '0'
 $env:RUSTUP_NO_UPDATE_CHECK = '1'
 $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
 if (Test-Path $vswhere) {

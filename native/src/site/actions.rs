@@ -167,6 +167,104 @@ impl Shell {
         self.set(Field::Site(0), f.edit_text(), w, cx);
         self.set(Field::Site(6), f.exceptions.join(" "), w, cx)
     }
+    pub(crate) fn extension_button(
+        &mut self,
+        c: &mut Core,
+        t: Target,
+        index: u8,
+        rect: crate::geometry::Rect,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Fallible {
+        normal(c, t.environment)?;
+        if !companion::enabled(c, index) {
+            // New profiles still require a separate, explicit grant for each product.
+            let tool = Tool::Extensions;
+            self.show(
+                c,
+                crate::ui::Sheet::Tool(tool),
+                Intent::ExtensionButton(index),
+                rect,
+                0,
+                w,
+                cx,
+            )?;
+            if let Some(frame) = self.site_ui.frames.get_mut(&(t, tool)) {
+                frame.view = View::Service(index);
+            }
+            return Ok(());
+        }
+        let home = c.b.resolve(t)?.url == crate::navigation::HOME;
+        self.stack.clear();
+        self.keyboard = None;
+        self.pending_focus = None;
+        self.for_shell(w, cx);
+        if !home {
+            return companion::send_native(c, t, index, true, true);
+        }
+        // The native start page starts with a dormant request context.
+        // Keep the click tied to this document until its own route is ready.
+        companion::allow_home(c, t)?;
+        if let Some((target, selected, None)) = self.site_ui.home_panel
+            && target == t && selected == index
+        {
+            self.site_ui.home_panel = None;
+            return Ok(());
+        }
+        c.ensure_network(t.environment);
+        self.site_ui.home_panel = Some((t, index, None));
+        cx.notify();
+        Ok(())
+    }
+
+    pub(crate) fn place_home_panel(
+        &mut self,
+        c: &Core,
+        current: Target,
+        home: Option<crate::geometry::Rect>,
+        elegant: bool,
+        w: &Window,
+    ) {
+        let Some((target, index, previous)) = self.site_ui.home_panel else {
+            return;
+        };
+        let allowed = home.filter(|_| {
+            target == current
+                && self.stack.is_empty()
+                && companion::enabled(c, index)
+                && companion::allow_home(c, target).is_ok()
+        });
+        let ready = c.b.env(target.environment).is_some_and(|e| e.ready());
+        if allowed.is_some() && !ready && previous.is_none() {
+            if c.network_waiting(target.environment) {
+                return;
+            }
+            self.say("当前线路尚未就绪，请检查网络设置");
+        }
+        let view = allowed.filter(|_| ready).map_or_else(zhi_engine::Viewport::default, |area| {
+            area.tail(420.)
+                .viewport(crate::shell::hwnd(w), w.scale_factor())
+        });
+        if previous == Some((view, elegant)) {
+            return;
+        }
+        self.site_ui.home_panel = None;
+        let result = c.host.send(Command::HomePanel {
+            window: self.id,
+            tab: target.tab,
+            env: target.environment,
+            index,
+            view,
+            toggle: previous.is_none() && view.visible,
+            elegant,
+        });
+        if let Err(message) = result {
+            self.say(message);
+        } else if view.visible {
+            self.site_ui.home_panel = Some((target, index, Some((view, elegant))));
+        }
+    }
+
     pub fn site_open(&mut self, c: &mut Core, l: &Layer, w: &mut Window, cx: &mut Cx) -> Fallible {
         let tool = l.what.tool().ok_or("工具已关闭")?;
         self.site_ui.epoch = c.ticket();
@@ -218,6 +316,10 @@ impl Shell {
             });
         frame.proposal = None;
         frame.credential = None;
+        // Restoring a tool must never resume a global installation prompt.
+        if let View::Acquire(i) | View::EnableSaved(i) = frame.view {
+            frame.view = View::Service(i);
+        }
         if tool == Tool::Passwords {
             frame.view = View::Main
         }
@@ -338,6 +440,37 @@ impl Shell {
                 companion::request(c, t, index, fetch, None)?;
                 f.view = View::Service(index);
             }
+            EnableSaved(index) => {
+                if f.view != View::EnableSaved(index) {
+                    return Err("请先核对普通标签扩展权限".into());
+                }
+                companion::enable_saved(c, t, index)?;
+                f.view = View::Service(index);
+            }
+            DisableNative(index) | NativePanel(index, _) => {
+                if f.view != View::Service(index) {
+                    return Err("请在扩展详情中重新选择".into());
+                }
+                if let NativePanel(_, show) = task {
+                    companion::show_native(c, t, index, show)?;
+                    // Docked and detached tools may need another Core borrow
+                    // to dismiss. Wait until dispatch has returned its borrow.
+                    let shell = cx.weak_entity();
+                    w.defer(cx, move |w, cx| {
+                        let _ = shell.update(cx, |ui, cx| {
+                            if ui
+                                .visible_layer()
+                                .is_some_and(|l| l.target == t && l.what.tool() == Some(tool))
+                            {
+                                ui.dismiss(true, w, cx);
+                            }
+                        });
+                    });
+                } else {
+                    companion::disable_native(c, t, index)?;
+                    self.say("已撤销授权，请完全退出并重启以停止扩展");
+                }
+            }
             ThemeColor(accent, index) => {
                 f.theme
                     .as_mut()
@@ -391,6 +524,11 @@ impl Shell {
             }
             Seal if tool == Tool::Passwords => self.stage_secret(c, t, f, w, cx)?,
             Seal => return Err("入口无效".into()),
+            Ask(
+                Critical::Fill(id) | Critical::DeleteAccount(id) | Critical::ForgetAccount(id, _),
+            ) if !c.sites.vault_entries(env).any(|entry| entry.id == id) => {
+                return Err("账号已移除".into());
+            }
             Ask(decision) => f.proposal = Some((c.ticket(), c.sites.book.revision, decision)),
             Approve(id) => {
                 let (ticket, rev, decision) = f.proposal.take().ok_or("确认已过期")?;
@@ -428,13 +566,8 @@ impl Shell {
                         let origin = web_origin(c, t)?;
                         let label = c
                             .sites
-                            .book
-                            .policy(env)
-                            .and_then(|p| {
-                                p.credentials
-                                    .iter()
-                                    .find(|e| e.id == id && e.origin == origin)
-                            })
+                            .vault_entries(env)
+                            .find(|e| e.id == id && e.origin == origin)
                             .ok_or("账号已移除")?;
                         self.set(Field::Site(10), label.label.clone(), w, cx)
                     }
@@ -865,7 +998,7 @@ impl Shell {
                 c.save_sites(
                     own,
                     env,
-                    Saved::Plain,
+                    Saved::RemoveAccount(id),
                     "已移除此环境内的本机账号",
                     |book| {
                         let entries = &mut book.policy_mut(env).credentials;

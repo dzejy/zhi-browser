@@ -8,14 +8,62 @@
 #include "companion.h"
 #include "include/cef_render_process_handler.h"
 #include <shellapi.h>
+static_assert(CEF_API_VERSION == CEF_API_VERSION_EXPERIMENTAL,
+              "Use the complete interface of the pinned media SDK");
 
 namespace zhi {
 namespace {
 // Child processes still enter the standard CEF sandbox bootstrap and never
-// load the UI library. No V8 object, binding, file or page content is needed.
+// load the UI library. No JS binding is exposed to ordinary pages.
 class Renderer final : public CefApp, public CefRenderProcessHandler {
  public:
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override {return this;}
+  // An embedded Alloy accessory has no Chrome WindowController. The default
+  // windows.getCurrent fallback then returns the last *created* window, even
+  // when the user switched tabs. Resolve only this Muse panel's actual owner
+  // using its existing tabs/debugger permission. No URLs, fields or accounts
+  // are read or passed to the shell. Other extension contexts stay untouched.
+  void OnBrowserCreated(Browser browser,Dict extra) override {
+    if (!extra || !extra->HasKey("muse_target")) return;
+    const auto target=str(extra,"muse_target");
+    if (target=="home" || (target.size()==32 && target.find_first_not_of("0123456789ABCDEFabcdef")==std::string::npos))
+      owners_[browser->GetIdentifier()]=target;
+  }
+  void OnBrowserDestroyed(Browser browser) override {
+    owners_.erase(browser->GetIdentifier());
+  }
+  void OnContextCreated(Browser browser,Frame frame,CefRefPtr<CefV8Context> context) override {
+    auto it=owners_.find(browser->GetIdentifier());
+    if (it==owners_.end() || !frame || !frame->IsMain() || !context) return;
+    // At context creation the frame can still report its previous URL.
+    // Check the new document itself. Chromium publishes its extension API
+    // after this callback and before the panel's module scripts execute.
+    const auto panel=extension_origin(1)+"panel/index.html";
+    const std::string code=R"JS(((target,panel)=>{
+      if (location.href!==panel) return;
+      document.addEventListener('readystatechange',()=>{
+        const api=globalThis.chrome;
+        if (!api?.windows || !api.debugger || !api.tabs) return;
+        const resolve=async options=>{
+          if (target==="home") throw Error('The start page has no web tab');
+          const owner=(await api.debugger.getTargets()).find(t=>t.type==='page' && t.id===target);
+          if (!Number.isInteger(owner?.tabId)) throw Error('No current browser tab');
+          const tab=await api.tabs.get(owner.tabId);
+          if (!tab.active) throw Error('Tab no longer active');
+          return api.windows.get(tab.windowId,options??{});
+        };
+        api.windows.getCurrent=(options,callback)=>{
+          if (typeof options==='function') {callback=options;options=undefined;}
+          const result=resolve(options);
+          if (!callback) return result;
+          result.then(callback,()=>callback(undefined));
+        };
+      },{once:true});
+    })(')JS"+it->second+"','"+panel+"');";
+    CefRefPtr<CefV8Value> value;
+    CefRefPtr<CefV8Exception> exception;
+    context->Eval(code,"",0,value,exception);
+  }
   bool OnProcessMessageReceived(Browser,Frame frame,CefProcessId from,
                                 CefRefPtr<CefProcessMessage> message) override {
     if (from!=PID_BROWSER || !message || message->GetName().ToString()!=kPidRequest) return false;
@@ -32,6 +80,7 @@ class Renderer final : public CefApp, public CefRenderProcessHandler {
     return true;
   }
  private:
+  std::map<int,std::string> owners_;
   IMPLEMENT_REFCOUNTING(Renderer);
 };
 
@@ -95,12 +144,20 @@ class App final : public CefApp, public CefBrowserProcessHandler {
       if (target.key) {cmd->AppendArgument(target.value);break;}
     }
     if (argv) LocalFree(argv);
+    // Keep Zhi's existing per-workspace filtering policy. Do not install
+    // Sol's optional content-blocking extension alongside it.
+    cmd->AppendSwitch("sol-disable-content-blocker");
+#ifdef ZHI_MEDIA_QA
+    cmd->AppendSwitch("mute-audio");
+#endif
     cmd->AppendSwitch("disable-background-networking");
     cmd->AppendSwitch("disable-component-update");
     // Native home does not use Chromium's Google-specific background
     // components. The PDF viewer is registered independently. Keep GPU
     // acceleration, the sandbox and extension support available.
     cmd->AppendSwitch("disable-component-extensions-with-background-pages");
+    if (engine && engine->extension_mask)
+      cmd->AppendSwitchWithValue("load-extension",CefString(engine->approved_extensions));
     cmd->AppendSwitch("disable-sync");
     cmd->AppendSwitch("disable-quic");
     cmd->AppendSwitch("dns-prefetch-disable");
@@ -110,12 +167,16 @@ class App final : public CefApp, public CefBrowserProcessHandler {
     cmd->AppendSwitchWithValue("disable-features",disabled);
     cmd->AppendSwitchWithValue("force-webrtc-ip-handling-policy","disable_non_proxied_udp");
   }
+  CefRefPtr<CefClient> GetDefaultClient() override {
+    if (engine && engine->extension_mask) return new ExtensionWindow;
+    return nullptr;
+  }
   void OnContextInitialized() override {
     if (engine->stopping) return;
     if (!Surface::register_class()) {reject(0,0,0,"无法注册网页宿主窗口");return;}
     engine->initialized=true;
     Object status;
-    status.text("version",CEF_VERSION).text("api","15800");
+    status.text("version",CEF_VERSION).text("api","experimental");
     const auto ui=GetModuleHandleW(L"zhi_ui.dll");
     if (ui && GetProcAddress(ui,"zhi_qa_transport_probe"))
       status.integer("offline_port",engine->offline.port());
@@ -140,13 +201,44 @@ class App final : public CefApp, public CefBrowserProcessHandler {
   IMPLEMENT_REFCOUNTING(App);
 };
 
-int start(const wchar_t* root,size_t length) {
+int start(const wchar_t* root,size_t length,const wchar_t* extensions,size_t chars,unsigned mask) {
   static bool attempted=false;
   if (!root || !length || length>32700 || engine || !sandbox_info || attempted ||
       GetCurrentThreadId()!=main_thread) return -1;
   std::wstring dir(root,length);
+#ifdef ZHI_MEDIA_QA
+  // The diagnostic bridge must never run with a regular profile or on the
+  // input desktop. Require a separate QA root, explicit mute and desktop guard.
+  int argc=0;
+  auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+  bool muted=false,isolated=false;
+  for (int i=1;argv && i<argc && std::wstring_view(argv[i])!=L"--";++i) {
+    std::wstring_view arg(argv[i]);
+    if (arg==L"--mute-audio") muted=true;
+    if (arg.starts_with(L"--profile-root=") && arg.size()>15)
+      isolated=std::wstring(arg.substr(15))+L"\\Default\\Web"==dir;
+  }
+  if (argv) LocalFree(argv);
+  wchar_t name[128]{};
+  DWORD bytes=0;
+  BOOL active=TRUE;
+  auto desktop=GetThreadDesktop(GetCurrentThreadId());
+  if (!isolated || !muted || !desktop ||
+      !GetUserObjectInformationW(desktop,UOI_NAME,name,sizeof(name),&bytes) ||
+      !std::wstring_view(name).starts_with(L"CodexQA_") ||
+      !GetUserObjectInformationW(desktop,UOI_IO,&active,sizeof(active),&bytes) || active) return -2;
+#endif
   if (dir.find(L'\0')!=std::wstring::npos) return -2;
+  if (mask>3 || chars>30000 || (!!mask)!=(chars!=0) || (chars && !extensions)) return -2;
+  std::wstring approved;
+  if (chars) {
+    approved.assign(extensions,chars);
+    if (approved.find(L'\0')!=std::wstring::npos || approved.find(L'"')!=std::wstring::npos ||
+        std::count(approved.begin(),approved.end(),L',')!=(mask==3?1:0)) return -2;
+  }
   engine=new Engine(dir);
+  engine->approved_extensions=std::move(approved);
+  engine->extension_mask=mask;
   if (!engine->completed) {delete engine; engine=nullptr; return -3;}
   if (!engine->runtime_path.enter(dir)) {delete engine;engine=nullptr;return -5;}
   attempted=true;
@@ -214,12 +306,30 @@ size_t poll(char* dst,size_t len) {
 int shutdown() {
   if (!engine || GetCurrentThreadId()!=main_thread || engine->stopping.exchange(true)) return -1;
   if (!post([] {
-    for (auto& [_,p]:engine->policies) p->ready=0;
+    for (auto& [id,p]:engine->policies) {
+      p->ready=0;
+      if (engine->extension_mask && p->initialized) {
+        auto context=engine->contexts.find(id);
+        if (context!=engine->contexts.end()) disconnect_context(context->second);
+      }
+    }
+    auto home=std::move(engine->home_panels);
+    for (auto& [_,surface]:home) surface->clear();
+    home.clear();
+    auto panels=engine->panel_browsers;
+    for (const auto& [_,browser]:panels) close_extension_browser(browser);
     auto previews=engine->previews;
     for (const auto& [_,browser]:previews) if (browser) browser->GetHost()->CloseBrowser(true);
     std::vector<CefRefPtr<Tab>> closing;
     for (auto& [_,tab]:engine->tabs) closing.push_back(tab);
     for (auto& tab:closing) tab->close();
+    // OnBeforeClose for an already-destroyed parent may have posted drain
+    // before this task ran. Release snapshot refs before notifying the main
+    // thread, even if all browsers were already gone.
+    closing.clear();
+    previews.clear();
+    panels.clear();
+    engine->closes_dispatched=true;
     drain();
   })) return -2;
   // CEF UI and GPUI can have a parent-child Win32 relationship. Dispatch
@@ -241,7 +351,7 @@ int shutdown() {
   engine=nullptr;
   return 0;
 }
-constexpr Api api{3,start,send,poll,shutdown,companion};
+constexpr Api api{4,start,send,poll,shutdown,companion};
 }  // namespace
 }  // namespace zhi
 

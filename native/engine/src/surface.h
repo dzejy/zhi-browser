@@ -1,5 +1,5 @@
 #pragma once
-#include "network.h"
+#include "native_panel.h"
 
 namespace zhi {
 
@@ -71,7 +71,10 @@ class Surface final : public CefRenderHandler {
     } else {
       info.SetAsChild(hwnd_, CefRect(0,0,view_.w,view_.h));
     }
-    info.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
+    // A Chrome child keeps the original drawing surface while registering a
+    // real tab with Chromium's tabs/scripting/debugger extension APIs.
+    info.runtime_style = engine->extension_mask && !osr_ && !binding_->route->temporary
+        ? CEF_RUNTIME_STYLE_CHROME : CEF_RUNTIME_STYLE_ALLOY;
     return true;
   }
   void attach(Browser browser) {
@@ -80,11 +83,100 @@ class Surface final : public CefRenderHandler {
     apply_layout(true);
   }
   void clear() {
+    close_panel();
     browser_ = nullptr;
     if (hwnd_) DestroyWindow(hwnd_);
     hwnd_ = nullptr;
     pixels_ = {};
     popup_ = {};
+  }
+  bool has_panel() const {return panel_id_!=0;}
+  bool showing_panel(unsigned index) const {return has_panel() && panel_index_==index;}
+  Id environment() const {return binding_->route->env;}
+  bool belongs_to(Id tab, Id env) const {
+    return binding_->tab==tab && binding_->route->env==env;
+  }
+  // On the native start page there is no web surface or target document.
+  // Host the same extension view directly in the page area. Never invent a
+  // web tab or navigate the user's start page just to display an extension.
+  bool home_panel(View view,unsigned index,bool elegant,bool toggle) {
+    if (browser_ || osr_ || !view.visible || view.w<1 || view.h<2) return false;
+    if (!hwnd_) {
+      if (!toggle) return true;
+      CefWindowInfo info; CefBrowserSettings settings;
+      if (!prepare(info,settings)) return false;
+    }
+    if (view_.parent!=view.parent || !IsWindow(hwnd_)) return false;
+    if (!toggle && !has_panel()) return true;
+    if (toggle && showing_panel(index)) {close_panel();return true;}
+    view_=view;
+    SetWindowPos(hwnd_,HWND_TOP,view.x,view.y,view.w,view.h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    if (showing_panel(index)) {
+      panel_elegant_=elegant;
+      fit_children();
+      if (header_) InvalidateRect(header_,nullptr,TRUE);
+      return true;
+    }
+    return open_panel(index,elegant,"home");
+  }
+  void close_panel() {
+    if (!has_panel()) return;
+    const int id=std::exchange(panel_id_,0);
+    if (header_) DestroyWindow(std::exchange(header_,nullptr));
+    if (auto it=engine->panel_browsers.find(id);it!=engine->panel_browsers.end()) {
+      Browser b=it->second;
+      if (b->IsValid()) {
+        auto child=b->GetHost()->GetWindowHandle();
+        if (child && IsChild(hwnd_,child)) ShowWindow(child,SW_HIDE);
+        close_extension_browser(b);
+      }
+    }
+    if (browser_ && browser_->IsValid() && IsWindow(hwnd_)) fit_children();
+    else if (!browser_ && IsWindow(hwnd_)) ShowWindow(hwnd_,SW_HIDE);
+  }
+  bool open_panel(unsigned index,bool elegant,const std::string& target) {
+    // For a Chrome page this is the main frame's DevTools target ID, tied
+    // to the current document by the same checks as the page observer.
+    const bool home=!browser_ && target=="home";
+    if (!home && index==1 && (target.size()!=32 ||
+        target.find_first_not_of("0123456789ABCDEFabcdef")!=std::string::npos)) return false;
+    if (osr_ || index>1 || !(engine->extension_mask & (1u<<index)) ||
+        binding_->route->temporary || !binding_->route->ready ||
+        (!home && (!browser_ || !browser_->IsValid())) || !can_focus()) return false;
+    if (showing_panel(index)) return true;
+    Context context;
+    if (home) {
+      auto found=engine->contexts.find(binding_->route->env);
+      if (found==engine->contexts.end() || !found->second) return false;
+      context=found->second;
+    } else context=browser_->GetHost()->GetRequestContext();
+    close_panel();
+    if (home) ShowWindow(hwnd_,SW_SHOWNOACTIVATE);
+    else browser_->GetHost()->SetFocus(true);
+    CefWindowInfo info;
+    info.SetAsChild(hwnd_,CefRect(0,0,std::min(view_.w,px(420)),std::max(1,view_.h-px(36))));
+    info.runtime_style=CEF_RUNTIME_STYLE_ALLOY;
+    const auto url=extension_origin(index)+(index==0?"popup/index.html":"panel/index.html");
+    auto client=new PanelClient(hwnd_,binding_,index);
+    auto extra=Object();
+    if (index==1) extra.text("muse_target",target);
+    Browser panel=CefBrowserHost::CreateBrowserSync(info,client,url,CefBrowserSettings{},
+                                                   extra.d,context);
+    if (!panel || !panel->IsValid()) return false;
+    panel_id_=panel->GetIdentifier();
+    panel_index_=index;
+    panel_elegant_=elegant;
+    header_=CreateWindowExW(WS_EX_LAYERED,L"BUTTON",index==0 ? L"关闭 Bitwarden 侧栏" : L"关闭 Muse 侧栏",
+        WS_CHILD|WS_VISIBLE|WS_TABSTOP|BS_OWNERDRAW,0,0,1,1,hwnd_,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAccessoryHeader)),application,nullptr);
+    // The parent GPUI window presents by DirectComposition. Give this GDI
+    // control its own layer so its close affordance survives composition.
+    if (!header_ || !SetLayeredWindowAttributes(header_,0,255,LWA_ALPHA)) {
+      close_panel();return false;
+    }
+    fit_children();
+    InvalidateRect(header_,nullptr,TRUE);
+    return true;
   }
   HWND handle() const { return hwnd_; }
   const View& view() const { return view_; }
@@ -100,15 +192,25 @@ class Surface final : public CefRenderHandler {
     return (osr_ && composing_) || has_local_composition(hwnd_);
   }
   void check_reader(bool requested=false) {
-    if (!browser_ || osr_ || reader_enabled_ || !binding_->alive) return;
+    if (!browser_ || osr_ || reader_enabled_ || !binding_->alive || engine->stopping ||
+        !browser_->IsValid()) return;
+    // A Chrome-style child has its own native Windows accessibility provider.
+    // A WM_GETOBJECT sent to the *wrapper* is not a request to reset the
+    // child's AX mode. Doing so during a focus callback can invalidate the
+    // AX node between WinEvent and UIA delivery (CEF 158).
+    if (browser_->GetHost()->GetRuntimeStyle()==CEF_RUNTIME_STYLE_CHROME) return;
     BOOL reader=FALSE;
     if (!requested && (!SystemParametersInfoW(SPI_GETSCREENREADER,0,&reader,0) || !reader)) return;
-    // In a windowed browser Chromium owns platform accessibility objects.
-    // No accessible strings or page tree are copied into workspace state.
-    reader_enabled_=true;
-    browser_->GetHost()->SetAccessibilityState(STATE_ENABLED);
-    emit(binding_->tab,binding_->route->env,binding_->doc,"accessibility",
-         Object().flag("native",true).flag("enabled",true));
+    // Alloy still needs explicit activation. Coalesce requests and leave
+    // the synchronous WindowProc/OnGotFocus stack before changing AX mode.
+    reader_enabled_=post([surface=CefRefPtr<Surface>(this),browser=browser_] {
+      if (engine->stopping || !surface->binding_->alive || surface->browser_!=browser ||
+          !IsWindow(surface->hwnd_) || !browser->IsValid()) return;
+      browser->GetHost()->SetAccessibilityState(STATE_ENABLED);
+      const auto& page=surface->binding_;
+      emit(page->tab,page->route->env,page->doc,"accessibility",
+           Object().flag("native",true).flag("enabled",true));
+    });
   }
   bool offscreen() const { return osr_; }
   bool can_focus() const { return !blocked_ && hwnd_ && view_.visible && IsWindowVisible(hwnd_); }
@@ -136,6 +238,7 @@ class Surface final : public CefRenderHandler {
              ((GetWindowLongPtrW(surface.hwnd_,GWL_STYLE)&WS_VISIBLE)!=0)==shown;
     };
     if (!slot.visible || !fits(*this,true) || !fits(next,false)) return false;
+    close_panel();
     focus(false);
     EnableWindow(hwnd_,FALSE);
     constexpr UINT common=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER;
@@ -168,6 +271,7 @@ class Surface final : public CefRenderHandler {
         (hwnd_ && (hwnd_==view.parent || IsChild(hwnd_,view.parent)))) return false;
     if (view_.parent==view.parent && view_.x==view.x && view_.y==view.y &&
         view_.w==view.w && view_.h==view.h && view_.visible==view.visible) return true;
+    if (!view.visible || view_.parent!=view.parent) close_panel();
     if (hwnd_ && view_.parent != view.parent) {
       ShowWindow(hwnd_, SW_HIDE);
       if (!SetParent(hwnd_,view.parent) && GetParent(hwnd_) != view.parent) {
@@ -286,6 +390,10 @@ class Surface final : public CefRenderHandler {
       StretchDIBits(dc,x,y,width,height,0,0,w,h,bytes.data(),&bi,DIB_RGB_COLORS,SRCCOPY);
     }
   };
+  int panel_id_=0;
+  unsigned panel_index_=0;
+  bool panel_elegant_=false;
+  HWND header_=nullptr;
   const PageBinding binding_;
   View view_;
   const bool osr_;
@@ -338,6 +446,23 @@ class Surface final : public CefRenderHandler {
     }
     return true;
   }
+  void fit_children() {
+    if (osr_ || !hwnd_ || (browser_ && !browser_->IsValid())) return;
+    auto main=browser_ ? browser_->GetHost()->GetWindowHandle() : nullptr;
+    if (browser_ && (!main || !IsChild(hwnd_,main))) return;
+    int body=view_.w;
+    auto it=engine->panel_browsers.find(panel_id_);
+    if (has_panel() && it!=engine->panel_browsers.end() && it->second->IsValid()) {
+      auto child=it->second->GetHost()->GetWindowHandle();
+      if (child && IsChild(hwnd_,child)) {
+        const int w=std::min(view_.w,px(420)),h=std::min(px(36),std::max(1,view_.h-1));
+        if (view_.w-w>=px(300)) body=view_.w-w;
+        SetWindowPos(child,HWND_TOP,view_.w-w,h,w,std::max(1,view_.h-h),SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        if (header_) SetWindowPos(header_,HWND_TOP,view_.w-w,0,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+      }
+    }
+    if (main) SetWindowPos(main,nullptr,0,0,body,view_.h,SWP_NOZORDER|SWP_NOACTIVATE);
+  }
   void apply_layout(bool resized) {
     if (!view_.visible) {
       focus(false);
@@ -351,10 +476,7 @@ class Surface final : public CefRenderHandler {
         host->WasHidden(!view_.visible);
         if (resized) {host->NotifyScreenInfoChanged(); host->WasResized();}
       } else if (resized) {
-        auto child = host->GetWindowHandle();
-        if (child && IsChild(hwnd_,child)) {
-          SetWindowPos(child,nullptr,0,0,view_.w,view_.h,SWP_NOZORDER|SWP_NOACTIVATE);
-        }
+        fit_children();
       }
     }
     if (apply_clip() && view_.visible && browser_) ShowWindow(hwnd_,SW_SHOWNOACTIVATE);
@@ -398,9 +520,49 @@ class Surface final : public CefRenderHandler {
     ImmReleaseContext(hwnd_,imc);
   }
   LRESULT handle_message(HWND window, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg==kAccessoryClosed && panel_id_ && static_cast<int>(wp)==panel_id_) {
+      close_panel();return 0;
+    }
+    if (msg==WM_COMMAND && header_ && reinterpret_cast<HWND>(lp)==header_ &&
+        LOWORD(wp)==kAccessoryHeader && HIWORD(wp)==BN_CLICKED) {
+      close_panel();focus(true);return 0;
+    }
+    if (msg==WM_DRAWITEM && header_ && wp==kAccessoryHeader && lp) {
+      const auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+      if (item.hwndItem!=header_) return FALSE;
+      auto dc=item.hDC;
+      auto rect=item.rcItem;
+      const int saved=SaveDC(dc);
+      const bool pressed=(item.itemState&ODS_SELECTED)!=0;
+      SetDCBrushColor(dc,panel_elegant_?(pressed?RGB(209,214,222):RGB(242,244,248)):
+                                          (pressed?RGB(52,55,64):RGB(30,32,39)));
+      FillRect(dc,&rect,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+      SetBkMode(dc,TRANSPARENT);
+      SetTextColor(dc,panel_elegant_?RGB(45,49,58):RGB(246,247,252));
+      HFONT font=CreateFontW(-px(14),0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei UI");
+      if (font) SelectObject(dc,font);
+      rect.left+=px(14);rect.right-=px(14);
+      DrawTextW(dc,panel_index_==0?L"Bitwarden":L"Muse",-1,&rect,DT_SINGLELINE|DT_VCENTER);
+      DrawTextW(dc,L"关闭  ×",-1,&rect,DT_SINGLELINE|DT_VCENTER|DT_RIGHT);
+      if (item.itemState&ODS_FOCUS) DrawFocusRect(dc,&item.rcItem);
+      RestoreDC(dc,saved);
+      if (font) DeleteObject(font);
+      return TRUE;
+    }
     if (msg==WM_NCDESTROY) {
       SetWindowLongPtrW(window,GWLP_USERDATA,0);
       hwnd_=nullptr;
+      if (!browser_ && engine && !engine->stopping && !engine->home_panels.empty()) {
+        // A native start page can disappear with its parent window, without
+        // a final layout pass. Drop orphaned hosts after the window proc exits.
+        post([]{
+          if (!engine || engine->stopping) return;
+          std::erase_if(engine->home_panels,[](const auto& item){
+            return !item.second->handle();
+          });
+        });
+      }
     }
     if (msg==WM_ERASEBKGND) return 1;
     if (msg==WM_GETOBJECT && (static_cast<LONG>(lp)==-4 || static_cast<LONG>(lp)==-25))

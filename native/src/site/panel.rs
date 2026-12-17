@@ -49,7 +49,7 @@ impl Shell {
         }
         if tab.act.restricted && matches!(tool, Tool::Scripts | Tool::Extensions | Tool::Media) {
             m.explain(
-                "此页有通话、受保护媒体或敏感输入。已暂停额外脚本、画面采集和自动设置。",
+                "此页有通话、受保护媒体或敏感输入。已暂停内置脚本、画面采集和自动设置。已授权的普通标签扩展仍可能访问此页。",
                 Tone::Warn,
             );
         }
@@ -58,7 +58,7 @@ impl Shell {
             m.explain(if env.private {
                 "使用临时环境。查阅期间不新增网站授权，不运行扩展脚本，不保存站点设置。"
             } else {
-                "沿用原环境的登录、已有权限、阅读样式和播放偏好。查阅期间不授予新权限，不运行扩展脚本或写入扩展存储。"
+                "沿用原环境的登录和已有权限。查阅期间不新增授权，不运行内置脚本。已授权的普通标签扩展仍可能读取或修改页面。需要隔离时请使用无痕环境。"
             },Tone::Subtle);
             if tab.transient == Some(self.id) && self.surfaces.lens.is_some_and(|p| p.tab == t.tab)
             {
@@ -109,7 +109,7 @@ impl Shell {
         }
         if frame.view != View::Main {
             let back = match frame.view {
-                View::Acquire(i) => View::Service(i),
+                View::Acquire(i) | View::EnableSaved(i) => View::Service(i),
                 View::Review => View::Add,
                 View::Code(None, _, _) => View::Review,
                 View::Code(Some(id), _, _) => View::Source(id),
@@ -138,7 +138,8 @@ impl Shell {
         if !env.private {
             match frame.view {
                 View::Service(i) => return companion::panel(m, c, t, i, lumen, tool),
-                View::Acquire(i) => return companion::review(m, i, t, tool),
+                View::Acquire(i) => return companion::review(m, i, t, tool, false),
+                View::EnableSaved(i) => return companion::review(m, i, t, tool, true),
                 View::Main => companion::menu(m, tool, t),
                 _ => {}
             }
@@ -1050,7 +1051,7 @@ impl Shell {
                         Intent::Navigate("https://chromewebstore.google.com/".into(), true),
                     );
                     m.explain(
-                        "商店仅供浏览。请从本机选择扩展包，核对来源和权限后再安装。",
+                        "上方列出的服务可在各自详情中从官方商店获取。其他扩展请从本机选择安装包并核对权限。",
                         Tone::Subtle,
                     );
                 } else if url::Url::parse(&tab.url)

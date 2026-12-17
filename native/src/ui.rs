@@ -325,6 +325,7 @@ pub enum TabAction {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
+    ExtensionButton(u8),
     Life(crate::lifetime::Op),
     Center(crate::center::Op),
     Directory(crate::directory::Op),
@@ -437,6 +438,7 @@ impl Intent {
         matches!(
             self,
             Self::Tool(_)
+                | Self::ExtensionButton(_)
                 | Self::Space(_)
                 | Self::Show(Sheet::Create | Sheet::Spaces | Sheet::Engine)
                 | Self::NewTab
@@ -496,6 +498,7 @@ pub struct EditSlot {
 }
 #[derive(Default)]
 pub struct Plane {
+    pub tab_light: Option<crate::chrome::light::Beam>,
     pub reports: Vec<crate::a11y::Report>,
     pub art: Drawing,
     pub inputs: Vec<EditSlot>,

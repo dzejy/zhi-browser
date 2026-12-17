@@ -1,12 +1,14 @@
 """Window-specific GPUI tests. Runs a local QA executable, never a user's profile.
 The 'qa' feature exposes a write-only layout/identity snapshot. This driver uses
-real HWND events and Windows Graphics Capture, with no in-process command channel.
+real HWND events and per-window capture, with no in-process command channel.
 """
 from __future__ import annotations
 import argparse, ctypes as C, json, os, subprocess, sys, time, tempfile, traceback
 from pathlib import Path
 from ctypes import wintypes as W
 import psutil
+from desktop_guard import DesktopBlocked, require_desktop
+import qa_cleanup
 ROOT=Path(__file__).resolve().parents[2]
 TMP=ROOT/'tmp/v5'
 sys.path.insert(0,str(ROOT/'native/engine/qa'))
@@ -57,9 +59,14 @@ def winlist(pid):
 class Session:
     def __init__(self,src=TMP/'dev',folder=None,osr=False,args=(),trace=True):
         self.folder=Path(folder or tempfile.mkdtemp(prefix='ui-',dir=TMP)).resolve()
-        assert self.folder.is_relative_to(TMP.resolve())
+        if not self.folder.is_relative_to(TMP.resolve()) or self.folder == TMP.resolve():
+            raise DesktopBlocked('BLOCKED: dedicated folder required under tmp/v5')
         self.folder.mkdir(exist_ok=True,parents=True)
         self.profile=self.folder/'profile'
+        # Several flows intentionally reopen the same profile before exit.
+        # Only its original creator owns disposal, never a later invocation.
+        if not self.profile.exists():
+            qa_cleanup.make_scratch(self.profile)
         self.root=self.profile/'Default'
         self.src=Path(src).resolve()
         self.bin=self.src/'zhi5.exe'
@@ -86,10 +93,17 @@ class Session:
         pid=W.DWORD();u.GetWindowThreadProcessId(h,C.byref(pid))
         return pid.value==self.proc.pid and self.proc.poll() is None
     def start(self):
+        mode = require_desktop(real_input='--qa-foreground' in self.args)
+        profile = '--profile-root=' + str(self.profile)
+        if (self.profile.resolve() != self.folder / 'profile' or self.args[:2] != [self.bin, profile]
+                or any(str(arg).startswith('--profile-root') for arg in self.args[2:])):
+            raise DesktopBlocked('BLOCKED: isolated QA profile required')
         self.t0=time.perf_counter()
         with (self.folder/'app.log').open('ab') as log:
-            self.proc=subprocess.Popen(self.args,cwd=self.bin.parent,stdout=log,stderr=log,stdin=subprocess.DEVNULL)
-        self.report('start',pid=self.proc.pid,folder=str(self.folder))
+            self.proc=subprocess.Popen(self.args,cwd=self.bin.parent,stdout=log,stderr=log,
+                                       stdin=subprocess.DEVNULL,creationflags=subprocess.CREATE_NO_WINDOW)
+        qa_cleanup.watch_process(self.profile, self.proc)
+        self.report('start',pid=self.proc.pid,folder=str(self.folder),desktop=mode)
         def ready():
             if (code:=self.proc.poll()) is not None:
                 raise RuntimeError(f'early exit {code}, {hex(code&0xffffffff)}')
@@ -99,6 +113,7 @@ class Session:
                 return row['hwnd'] if row else None
             return next((h for h,c,t in wins if '智浏览器' in t),None)
         self.hwnd=wait(ready,28,'No native window')
+        require_desktop(hwnd=self.hwnd)
         self.report('ready',hwnd=self.hwnd,wins=winlist(self.proc.pid),dpi=u.GetDpiForWindow(self.hwnd))
         return self
     def state(self,cond=lambda x:True,timeout=5):
@@ -108,7 +123,8 @@ class Session:
             if self.proc.poll() is not None:raise RuntimeError(f'window exited {self.proc.returncode}')
         return wait(test,timeout,'window snapshot for '+str(cond))
     def resize(self,w,h):
-        assert self.owns(self.hwnd)
+        require_desktop(hwnd=self.hwnd)
+        if not self.owns(self.hwnd):raise DesktopBlocked('BLOCKED: not our window')
         if u.IsZoomed(self.hwnd):u.ShowWindowAsync(self.hwnd,4)
         time.sleep(.24)
         dpi=u.GetDpiForWindow(self.hwnd)/96
@@ -135,7 +151,8 @@ class Session:
         return im
     def msg(self,m,wp=0,lp=0,h=None):
         h=h or self.hwnd
-        assert self.owns(h),f'not our HWND {h}'
+        if not self.owns(h):raise DesktopBlocked('BLOCKED: not our window')
+        if m != 16:require_desktop(hwnd=h)  # Always permit WM_CLOSE on our disposable process.
         if not u.PostMessageW(h,m,wp,lp):raise C.WinError(C.get_last_error())
     def hit(self,label,depth=None,index=0):
         def find():

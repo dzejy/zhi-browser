@@ -1,6 +1,10 @@
-//! Dedicated, per-environment Chrome extension windows. No access to default
-//! browsing state, Zhi's client bridge, passwords, page IPC or the OS profile.
+//! Pinned store catalogue. Bitwarden and Muse require explicit permission to
+//! run in regular profiles. Other entries keep their dedicated windows.
+mod native;
 use super::*;
+pub(crate) use native::{icon, prepare_native};
+pub(super) use native::{allow_home, enabled, send_native};
+pub(super) use native::{disable_native, enable_saved, show_native};
 use serde_json::json;
 use std::{
     fs,
@@ -22,13 +26,13 @@ const PRODUCTS: [Product; 4] = [
         title: "Bitwarden",
         id: "nngceckbapebfimnlniiiahkandclblb",
         detail: "密码管理与填充",
-        permissions: "在该窗口打开登录站点，由 Bitwarden 解锁、匹配并填写。扩展能读取网页、表单、剪贴板和请求。仅在官方扩展界面登录，不向智浏览器交出主密码。",
+        permissions: "Bitwarden 可读取并修改网页和登录表单、访问剪贴板与网络请求。只在官方扩展界面登录和解锁保险库。",
     },
     Product {
         title: "Meta Muse",
         id: "jnakhhjmpmoohbjgfccbccfoifnmbdjd",
         detail: "侧栏与浏览器操控",
-        permissions: "可调试页面、读取标签、控制网页和使用本机通信。只在独立窗口中使用。请在 Muse 界面逐项确认，取回控制或结束任务。不要打开密码库、支付或其他无关账号。",
+        permissions: "Muse 可调试网页、读取标签、操作页面和使用本机通信。请核对任务，在 Muse 中取回控制。不要让它接触密码库、支付或敏感网页。",
     },
     Product {
         title: "uBlock Origin Lite",
@@ -57,7 +61,15 @@ fn service_dir(root: &Path, env: Id, p: &Product) -> PathBuf {
 }
 fn create(dir: &Path) -> Fallible {
     zhi_data::check_local(dir).map_err(error)?;
-    fs::create_dir_all(dir).map_err(error)?;
+    if !dir.try_exists().map_err(error)? {
+        let parent = dir.parent().ok_or("目录无效")?;
+        create(parent)?;
+        let _guard = zhi_data::hold_local_directory(parent).map_err(error)?;
+        match fs::create_dir(dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(error(e)),
+            _ => {}
+        }
+    }
     zhi_data::check_local(dir).map_err(error)
 }
 fn version(raw: &str) -> Option<[u16; 4]> {
@@ -108,12 +120,20 @@ fn checked<'a>(bytes: &'a [u8], p: &Product) -> Fallible<(crx::Archive<'a>, Valu
     data["key"] = json!(pubkey);
     Ok((archive, data, v))
 }
-fn install(dir: &Path, p: &Product, bytes: &[u8]) -> Fallible<String> {
+fn verified_version(p: &Product, bytes: &[u8]) -> Fallible<String> {
     let (archive, _, v) = checked(bytes, p)?;
     for name in archive.paths() {
         archive.image(name, 20 * 1024 * 1024)?;
     }
-    let n = version(&v).ok_or("版本不可用")?;
+    Ok(v)
+}
+fn install(dir: &Path, p: &Product, bytes: &[u8]) -> Fallible<String> {
+    let v = verified_version(p, bytes)?;
+    save_verified(dir, p, bytes, &v, false)?;
+    Ok(v)
+}
+fn save_verified(dir: &Path, p: &Product, bytes: &[u8], v: &str, repair: bool) -> Fallible {
+    let n = version(v).ok_or("版本不可用")?;
     create(dir)?;
     let _guard = zhi_data::hold_local_directory(dir).map_err(error)?;
     if let Some((prior, stored)) = active(dir)? {
@@ -121,15 +141,24 @@ fn install(dir: &Path, p: &Product, bytes: &[u8]) -> Fallible<String> {
             return Err("禁止用旧版本覆盖扩展".into());
         }
         if prior == n {
-            let existing = read_file(&dir.join(format!("{stored}.crx")))?;
+            let path = dir.join(format!("{stored}.crx"));
+            let existing = read_file(&path)?;
             if bytes != existing {
+                // A fresh store download may repair corrupt local bytes. A
+                // different, valid CRX of the same version remains forbidden.
+                if repair && stored == v && checked(&existing, p).is_err() {
+                    return native::replace_file(&path, bytes);
+                }
                 return Err("同版本包内容已变化，保留原文件".into());
             }
-            return Ok(format!("{} {v} 已是当前版本", p.title));
+            if stored != v {
+                return Err("本机包文件名与已验证的版本不匹配".into());
+            }
+            return Ok(());
         }
     }
     zhi_data::write_local_new(&dir.join(format!("{v}.crx")), bytes).map_err(error)?;
-    Ok(format!("{} {v} 已验证并保存，选择打开扩展窗口", p.title))
+    Ok(())
 }
 fn read_file(file: &Path) -> Fallible<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -143,7 +172,7 @@ fn read_file(file: &Path) -> Fallible<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn acquire(dir: &Path, index: u8, proxy: &str) -> Fallible<String> {
+fn download(index: u8, proxy: &str) -> Fallible<Vec<u8>> {
     let p = product(index)?;
     let mut url=url::Url::parse(&format!("https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0.8127.108&acceptformat=crx3&x=id%3D{}%26installsource%3Dondemand%26uc",p.id)).map_err(error)?;
     let mut client = reqwest::blocking::Client::builder()
@@ -199,13 +228,14 @@ fn acquire(dir: &Path, index: u8, proxy: &str) -> Fallible<String> {
             .take(MAX + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| "下载中断，保留原版本")?;
-        return install(dir, p, &bytes);
+        return Ok(bytes);
     }
     Err("商店重定向过多".into())
 }
 
 #[derive(Default)]
 pub(super) struct Windows {
+    native: [native::State; 2],
     busy: Option<(Id, u8, mpsc::Receiver<Fallible<String>>)>,
     live: HashMap<(Id, u8), Child>,
     notes: HashMap<(Id, u8), String>,
@@ -213,6 +243,9 @@ pub(super) struct Windows {
 impl Windows {
     fn poll(&mut self) -> bool {
         let mut changed = false;
+        for state in &mut self.native {
+            changed |= state.poll();
+        }
         if let Some((env, idx, rx)) = &self.busy {
             let value = match rx.try_recv() {
                 Ok(r) => Some(r.unwrap_or_else(|e| format!("未安装 · {e}"))),
@@ -314,6 +347,12 @@ pub(super) fn request(
     download: bool,
     site: Option<String>,
 ) -> Fallible {
+    if i < 2 {
+        if !download || site.is_some() {
+            return Err("请从普通标签的扩展面板操作".into());
+        }
+        return native::enable(c, t, i, true);
+    }
     let p = product(i)?;
     let tab = c.b.resolve(t)?;
     let env = c.b.env(t.environment).ok_or("原环境已移除")?;
@@ -322,7 +361,10 @@ pub(super) fn request(
         || tab.act.restricted
         || c.control.active(t.tab)
         || env.private
-        || !matches!(env.binding.choice, crate::network::Choice::Direct | crate::network::Choice::System)
+        || !matches!(
+            env.binding.choice,
+            crate::network::Choice::Direct | crate::network::Choice::System
+        )
         || !env.ready()
         || c.b.private(t.tab)
     {
@@ -352,7 +394,10 @@ pub(super) fn request(
         std::thread::Builder::new()
             .name("verified-catalogue".into())
             .spawn(move || {
-                let _ = tx.send(acquire(&dir, i, &proxy));
+                let result = self::download(i, &proxy)
+                    .and_then(|bytes| install(&dir, p, &bytes))
+                    .map(|v| format!("{} {v} 已验证并保存，选择打开扩展窗口", p.title));
+                let _ = tx.send(result);
             })
             .map_err(error)?;
         services.busy = Some((t.environment, i, rx));
@@ -394,6 +439,9 @@ pub(super) fn panel(m: &mut Panel, c: &Core, t: Target, i: u8, lumen: bool, tool
     let go = |task| intent(t, tool, task);
     let Ok(p) = product(i) else { return };
     m.title = p.title.into();
+    if i < 2 {
+        return native::panel(m, c, t, i, lumen, tool);
+    }
     m.section(if lumen {
         "独立扩展窗口"
     } else {
@@ -441,12 +489,27 @@ pub(super) fn panel(m: &mut Panel, c: &Core, t: Target, i: u8, lumen: bool, tool
     }
     m.explain(format!("商店标识  {}", p.id), Tone::Subtle);
 }
-pub(super) fn review(m: &mut Panel, i: u8, t: Target, tool: Tool) {
+pub(super) fn review(m: &mut Panel, i: u8, t: Target, tool: Tool, saved: bool) {
     let go = |task| intent(t, tool, task);
     if let Ok(p) = product(i) {
         m.title = "核对官方扩展".into();
         m.section(p.title);
         m.explain(p.permissions, Tone::Warn);
+        if i < 2 {
+            native::explain(m);
+            if saved {
+                m.explain(
+                    "重新核验本机已保存的官方签名包。旧版独立窗口的账户和登录资料不会导入。",
+                    Tone::Normal,
+                );
+                m.action("同意并启用本机签名包", go(Task::EnableSaved(i)));
+            } else {
+                m.explain("按当前线路从 Google 商店获取，商店将获知网络地址、扩展 ID 和内核版本。验签成功后启用，失败时保留原设置。", Tone::Normal);
+                m.action("同意并获取签名包，启用普通标签", go(Task::Service(i, true)));
+            }
+            m.key("取消", go(Task::Go(View::Service(i))));
+            return;
+        }
         m.explain("按当前线路从 Google 商店下载并保存签名包。商店将获知网络地址、扩展 ID 和内核版本。不上传登录资料。原版本保留，下载成功后仍需单独打开。",Tone::Normal);
         m.action("同意并获取签名包", go(Task::Service(i, true)));
         m.key("取消", go(Task::Go(View::Service(i))));
@@ -469,59 +532,124 @@ pub(super) fn menu(m: &mut Panel, tool: Tool, t: Target) {
 struct Expanded {
     dir: PathBuf,
     files: Vec<PathBuf>,
-    dirs: std::collections::BTreeSet<PathBuf>,
+    readers: Vec<fs::File>,
+    dirs: std::collections::BTreeMap<PathBuf, Box<dyn Send>>,
+    _base: Box<dyn Send>,
 }
 impl Drop for Expanded {
     fn drop(&mut self) {
+        self.readers.clear();
         for f in &self.files {
             if zhi_data::check_local(f).is_ok() {
                 let _ = fs::remove_file(f);
             }
         }
-        for d in self.dirs.iter().rev() {
-            if zhi_data::check_local(d).is_ok() {
-                let _ = fs::remove_dir(d);
+        // Release children before parents. Never recurse into unknown entries.
+        while let Some((d, lease)) = self.dirs.pop_last() {
+            drop(lease);
+            if zhi_data::check_local(&d).is_ok() {
+                let _ = fs::remove_dir(&d);
             }
         }
-        let _ = fs::remove_dir(&self.dir);
+    }
+}
+impl Expanded {
+    fn pin_child(&mut self, dir: &Path) -> Fallible {
+        if !self.dirs.contains_key(dir) {
+            zhi_data::check_local(dir).map_err(error)?;
+            if !dir.starts_with(&self.dir) {
+                return Err("扩展目录越界".into());
+            }
+            if dir != self.dir {
+                self.pin_child(dir.parent().ok_or("扩展目录无效")?)?;
+            }
+            fs::create_dir(dir).map_err(error)?;
+            let guard = zhi_data::hold_local_directory(dir).map_err(error)?;
+            self.dirs.insert(dir.to_path_buf(), Box::new(guard));
+        }
+        Ok(())
+    }
+    fn publish(&mut self, path: PathBuf, bytes: &[u8]) -> Fallible {
+        use std::io::Write;
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        self.pin_child(path.parent().ok_or("扩展目录缺失")?)?;
+        zhi_data::check_local(&path).map_err(error)?;
+        // These are ephemeral runtime files. Never truncate, replace or
+        // follow an entry. Keep verified read-only handles through shutdown.
+        let mut file = fs::File::options()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+            .map_err(error)?;
+        self.files.push(path.clone());
+        file.write_all(bytes).map_err(error)?;
+        drop(file);
+        let mut reader = fs::File::options()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(&path)
+            .map_err(error)?;
+        let metadata = reader.metadata().map_err(error)?;
+        if !metadata.is_file()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            || metadata.len() != bytes.len() as u64
+        {
+            return Err("扩展运行文件属性异常".into());
+        }
+        let mut buf = [0u8; 16384];
+        for chunk in bytes.chunks(buf.len()) {
+            let slice = &mut buf[..chunk.len()];
+            reader.read_exact(slice).map_err(error)?;
+            if slice != chunk {
+                return Err("扩展运行文件复核失败".into());
+            }
+        }
+        self.readers.push(reader);
+        Ok(())
     }
 }
 fn expand(base: &Path, a: &crx::Archive<'_>, data: &Value) -> Fallible<Expanded> {
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| "无法为扩展建立独立运行目录")?;
     let dir = base.join(format!("Files-{:032x}", u128::from_le_bytes(nonce)));
-    fs::create_dir(&dir).map_err(error)?;
+    let guard = zhi_data::hold_local_directory(base).map_err(error)?;
     let mut out = Expanded {
-        dir,
+        dir: dir.clone(),
         files: Vec::new(),
+        readers: Vec::new(),
         dirs: Default::default(),
+        _base: Box::new(guard),
     };
+    out.pin_child(&dir)?;
     for name in a.paths() {
         if name.starts_with("_metadata/") {
             continue;
         }
         let path = out.dir.join(name);
-        if !path.starts_with(&out.dir) || name.contains(['\\', ':', '\0']) {
+        if !path.starts_with(&out.dir) || !name.split('/').all(rules::ordinary_name) {
             return Err("扩展路径异常".into());
-        }
-        let parent = path.parent().ok_or("错误的目录项")?;
-        create(parent)?;
-        for d in parent.ancestors().take_while(|p| *p != out.dir) {
-            out.dirs.insert(d.to_path_buf());
         }
         let bytes = if name == "manifest.json" {
             serde_json::to_vec(data).map_err(error)?
         } else {
             a.image(name, 20 * 1024 * 1024)?
         };
-        zhi_data::write_local_new(&path, &bytes).map_err(error)?;
-        out.files.push(path);
+        out.publish(path, &bytes)?;
     }
     Ok(out)
 }
 pub(crate) unsafe fn enter(api: *const zhi_engine::Api, root: &Path, mode: &str) -> Fallible {
     let (index, env) = mode.split_once('-').ok_or("扩展窗口参数不完整")?;
     let index = index.parse::<u8>().map_err(error)?;
+    if index < 2 {
+        return Err("该扩展已改用普通标签，请先在扩展页核对并授权".into());
+    }
     let p = product(index)?;
     let env = env.parse::<u64>().map_err(error)?;
     if env == 0 {
@@ -537,7 +665,6 @@ pub(crate) unsafe fn enter(api: *const zhi_engine::Api, root: &Path, mode: &str)
         return Err("版本不匹配".into());
     }
     let expanded = expand(&base, &archive, &data)?;
-    let _tree = zhi_data::hold_local_directory(&expanded.dir).map_err(error)?;
     let offline = cfg!(feature = "qa")
         && std::env::args()
             .take_while(|s| s != "--")

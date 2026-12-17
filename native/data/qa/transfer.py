@@ -11,7 +11,6 @@ import os
 import re
 import sqlite3
 import sys
-import tempfile
 import threading
 import time
 from urllib.parse import parse_qs
@@ -19,6 +18,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import psutil
+import owned
 
 ROOT = Path(__file__).resolve().parents[3]
 TMP = ROOT / "tmp" / "v5"
@@ -26,6 +26,7 @@ DATA = TMP / "data"
 sys.path.insert(0, str(ROOT / "native" / "qa"))
 from window import Session, wait
 from flows import tool
+from qa_cleanup import make_scratch
 
 PACKAGE_NAME = os.environ.get("ZHI_DATA_UI_NAME", "agent-transfer")
 assert re.fullmatch(r"agent-transfer|alpha[0-9]{1,4}(?:-ui)?", PACKAGE_NAME)
@@ -396,7 +397,7 @@ class UI(Session):
 
 def queue(folder, site):
     dest=folder/"files"
-    dest.mkdir()
+    make_scratch(dest)
     occupied=dest/"样本 文件.bin"
     occupied.write_bytes(b"keep me")
     url=site.url+"/sample.bin"
@@ -501,7 +502,7 @@ def queue(folder, site):
 
 def sniff(folder,site):
     dest=folder/"resources"
-    dest.mkdir()
+    make_scratch(dest)
     with UI(folder,site.url+"/page") as app:
         app.ready(True)
         wait(lambda:len([r for r in site.events if r["path"]=="/book.txt"])>=2)
@@ -623,7 +624,7 @@ def external_handoff(folder,site):
 def protected_resources(folder,site):
     """Revoke an unsent download and an independently approved resource list."""
     dest=folder/"pending"
-    dest.mkdir()
+    make_scratch(dest)
     with UI(folder,site.url+"/protected") as app:
         app.ready(True)
         def phase(n):
@@ -848,7 +849,8 @@ def share_policy(folder,site):
 
 def legacy_visibility(folder,site):
     base=folder/"显示与固定"/"browser-data"
-    base.mkdir(parents=True)
+    make_scratch(base.parent)
+    base.mkdir()
     raw={"toolbar":{"snifferButton":False,"downloadsButton":False},
          "personal":{"layout":{"name":"保留旧按钮","order":["downloads","media"]}}}
     source=base/"preferences.json"
@@ -934,7 +936,8 @@ def legacy_rules(folder,site):
     from accessible import view
     import subprocess
     source=folder/"规则 旧资料"/"browser-data"
-    source.mkdir(parents=True)
+    make_scratch(source.parent)
+    source.mkdir()
     path=source/"personal-rules.json"
     def rule(i,kind,pattern,value):
         return {"id":f"retired{i}","kind":kind,"match":pattern,"value":value,"enabled":True}
@@ -1029,7 +1032,7 @@ def legacy_rules(folder,site):
 def legacy_files(folder,site):
     from accessible import view
     source=folder/"旧下载"
-    source.mkdir()
+    make_scratch(source)
     index=source/"downloads.json"
     index.write_text(json.dumps([{
         "id":"dl_123_abc","filename":"sample.bin","downloadedSize":7,"totalSize":7,
@@ -1448,7 +1451,7 @@ def policy(folder,site):
 def queue_options(folder,site):
     """No external tool or server is needed to verify the remembered choices."""
     dest=folder/"有空格的下载目录"
-    dest.mkdir()
+    make_scratch(dest)
     url=site.url+"/book.txt"
     prior=dest/"文档"/"课题索引.txt"
     prior.parent.mkdir()
@@ -1548,7 +1551,8 @@ def arc_scopes(folder,site):
 def old_controls(folder,site):
     source=folder/"键盘与下载偏好"
     base=source/"browser-data"
-    base.mkdir(parents=True)
+    make_scratch(base.parent)
+    base.mkdir()
     settings={"_schemaVersion":2,"personal":{"doubleClose":False,"wheel":True,"rightClose":True,
               "aliases":[{"word":"g","template":site.url+"/v4-alias?q=%s"}],
               "gestures":{"D":"newTab","L":"goBack"},"bandwidth":512,"retries":3,"organize":"site"},
@@ -1653,7 +1657,8 @@ def legacy_reopen(folder, site):
     """Review → apply → restart → use a real shortcut, tile, search and alias."""
     source=folder/"重启核验·4.0"
     base=source/"browser-data"
-    base.mkdir(parents=True)
+    make_scratch(base.parent)
+    base.mkdir()
     (source/"themes").mkdir()
     first="00000001-0001-4000-90af-bb080000000a"
     second="00000002-0002-4000-80af-bb080000000b"
@@ -1830,6 +1835,11 @@ def markdown(folder, site):
         assert list(base.glob(pattern))==[path] and path.read_bytes()==raw
         app.shot_safe("04-existing-protected")
         app.safe_trace(marker,str(path))
+        # Acceptance verifies this export after the disposable profile is gone.
+        evidence=folder/"Exports"
+        evidence.mkdir()
+        with (evidence/path.name).open("xb") as out:
+            out.write(raw)
         app.report("markdown-export",bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest(),
                    existing_unchanged=True,attachments=False)
 
@@ -1850,7 +1860,7 @@ def main():
                                         "study_draft","study_studio","study_portal","study_attachment","attachment_restore",
                                         "legacy_files","legacy_rules","legacy_visibility","share_policy"])
     args=parser.parse_args()
-    folder=Path(tempfile.mkdtemp(prefix="ui-"+args.mode+"-",dir=DATA))
+    folder=owned.evidence(DATA,"ui-"+args.mode+"-")
     assert (PACKAGE/"zhi5.exe").is_file() and (PACKAGE/"zhi_ui.dll").is_file()
     with Origin() as site:
         try:
