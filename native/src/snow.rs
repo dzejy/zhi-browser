@@ -71,6 +71,15 @@ impl Grain {
     fn column(&self, count: usize) -> usize {
         ((self.u * count as f32) as usize).min(count - 1)
     }
+    fn raise_surface(&self, edges: &mut [Ledge]) {
+        let bins = &mut edges[self.edge].bins;
+        let i = self.column(bins.len());
+        bins[i] = bins[i].max(self.height + self.r);
+    }
+    fn at_surface(&self, edges: &[Ledge]) -> bool {
+        let bins = &edges[self.edge].bins;
+        self.height + self.r == bins[self.column(bins.len())]
+    }
 }
 struct Flare {
     x: f32,
@@ -217,13 +226,16 @@ impl Snow {
             return;
         }
         self.flash(x, y);
+        let before = self.grains.len();
         self.grains.retain(|a| {
             let rail = self.rails[a.edge];
             let dx = rail.x + a.u * rail.w - x;
             let dy = rail.y - a.height - y;
             dx * dx + dy * dy >= 60. * 60.
         });
-        self.rebuild_surface();
+        if self.grains.len() != before {
+            self.rebuild_surface();
+        }
     }
     pub fn burst(&mut self, x: f32, y: f32, reduced: bool) {
         self.power = (self.grains.len() as f32 / 2500.).min(1.);
@@ -275,9 +287,7 @@ impl Snow {
             edge.bins.fill(0.);
         }
         for grain in &self.grains {
-            let bins = &mut self.edges[grain.edge].bins;
-            let i = grain.column(bins.len());
-            bins[i] = bins[i].max(grain.height + grain.r);
+            grain.raise_surface(&mut self.edges);
         }
     }
     pub fn update(&mut self, area: Rect, ledges: &[Rect], p: &Look, focus: bool) {
@@ -361,8 +371,9 @@ impl Snow {
                 .front()
                 .is_some_and(|a| self.melt - a.born >= 1.)
         {
-            self.grains.pop_front();
-            dirty = true;
+            if let Some(old) = self.grains.pop_front() {
+                dirty |= old.at_surface(&self.edges);
+            }
         }
         let floor = self.rails.len().saturating_sub(1);
         for f in &mut self.flakes {
@@ -395,18 +406,23 @@ impl Snow {
                                 height = height.max(a.height + roll(&mut self.seed) * 1.5 + 0.8);
                             }
                         }
-                        if self.grains.len() >= limit {
-                            self.grains.pop_front();
+                        if self.grains.len() >= limit
+                            && let Some(old) = self.grains.pop_front()
+                        {
+                            dirty |= old.at_surface(&self.edges);
                         }
-                        self.grains.push_back(Grain {
+                        let grain = Grain {
                             edge: idx,
                             u,
                             height,
                             r: f.r * (roll(&mut self.seed) * 0.8 + 1.2),
                             alpha: roll(&mut self.seed) * 0.5 + 0.5,
                             born: self.melt,
-                        });
-                        dirty = true;
+                        };
+                        // Only removing a column maximum can lower the surface.
+                        // New deposits affect one bin, even in a 10,000-grain bank.
+                        grain.raise_surface(&mut self.edges);
+                        self.grains.push_back(grain);
                     }
                     reset = true;
                     break;
@@ -477,6 +493,35 @@ impl Snow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn incremental_surface_matches_full_scan_across_deposits_and_melting() {
+        let mut s = Snow::default();
+        let area = rect(0., 0., 640., 180.);
+        let rails = [rect(100., 60., 300., 1.)];
+        let mut look = Look::default();
+        look.paused = true;
+        s.update(area, &rails, &look, false);
+        for frame in 0..1500 {
+            if frame == 600 {
+                assert!(s.grains.len() > 500);
+            }
+            if frame == 800 {
+                s.click(200., 60.);
+                s.flakes.clear();
+            }
+            s.advance(1. / 30., if frame < 600 { 2 } else { 1 }, false);
+            for (idx, edge) in s.edges.iter().enumerate() {
+                let mut expected = vec![0_f32; edge.bins.len()];
+                for a in s.grains.iter().filter(|a| a.edge == idx) {
+                    let i = a.column(expected.len());
+                    expected[i] = expected[i].max(a.height + a.r);
+                }
+                assert_eq!(edge.bins, expected, "frame {frame}, ledge {idx}");
+            }
+        }
+        assert!(s.grains.is_empty());
+    }
+
     #[test]
     fn pointer_snow_falls_and_clicks_clear_only_the_nearby_bank() {
         let mut s = Snow::default();

@@ -316,6 +316,7 @@ class Tab final : public CefClient, public CefLifeSpanHandler, public CefLoadHan
   }
   void OnLoadStart(Browser,Frame frame,TransitionType) override {
     if (!frame->IsMain() || !live()) return;
+    restore_tab_mute();
     revoke();
     clear_document();
     auto incoming=page_->incoming.load();
@@ -337,6 +338,7 @@ class Tab final : public CefClient, public CefLifeSpanHandler, public CefLoadHan
   }
   void OnLoadEnd(Browser,Frame frame,int status) override {
     if (!frame->IsMain() || !live() || navigating_) return;
+    restore_tab_mute();
     load_status_=status;
     publish("loaded",Object().integer("status",status).text("url",frame->GetURL()));
     if (!renderer_seen_) request_renderer(frame);
@@ -405,9 +407,14 @@ class Tab final : public CefClient, public CefLifeSpanHandler, public CefLoadHan
   bool OnSetFocus(Browser,FocusSource source) override {
     return !live() || !surface_->can_focus() || source==FOCUS_SOURCE_NAVIGATION;
   }
+  void publish_focus() {
+    // CEF and the shell drain different Windows message queues. Preserve
+    // input order even if this notification reaches the shell after a click.
+    publish("focus",Object().id("input_tick",static_cast<DWORD>(GetMessageTime())));
+  }
   void OnGotFocus(Browser) override {
     surface_->check_reader();
-    if (surface_->can_focus()) publish("focus");
+    if (surface_->can_focus()) publish_focus();
   }
   void OnTakeFocus(Browser,bool next) override {publish("take_focus",Object().flag("next",next));}
 
@@ -417,7 +424,7 @@ class Tab final : public CefClient, public CefLifeSpanHandler, public CefLoadHan
     if (surface_->blocked() || !live()) return true;
     if (e.type==CEF_MOUSE_EVENT_DOWN) {
       revoke();
-      publish("focus");
+      publish_focus();
       if (pick_request_) {
         pick_up_=true;
         pick_element(e.x,e.y);
@@ -838,6 +845,13 @@ class Tab final : public CefClient, public CefLifeSpanHandler, public CefLoadHan
   std::string unique_context_,world_name_, frame_id_;
   int isolated_=0, last_message_=0;
   bool watching_=false, starting_=false;
+  // A browser may clear its audio setting when it commits a new document.
+  // Keep explicit mute scoped to this tab, independent of the document.
+  bool user_muted_=false;
+  void restore_tab_mute() {
+    if (user_muted_ && browser_ && !browser_->GetHost()->IsAudioMuted())
+      browser_->GetHost()->SetAudioMuted(true);
+  }
   std::string last_activity_;
   IMPLEMENT_REFCOUNTING(Tab);
 };

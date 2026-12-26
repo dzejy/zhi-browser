@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Read};
 use zeroize::Zeroizing;
 use zhi_data::LocalSecrets;
+mod links;
 const MAX: usize = 4 * 1024 * 1024;
 const CHUNK: usize = 120 * 1024;
 #[derive(Serialize, Deserialize)]
@@ -173,13 +174,19 @@ fn decode(bytes: &[u8]) -> Fallible<Value> {
         .trim_start_matches('\u{feff}')
         .trim();
     let decoded;
-    let doc = if !text.contains(':') && !text.contains('{') {
-        let compact = text.split_whitespace().collect::<String>();
-        decoded = Zeroizing::new(STANDARD.decode(compact).map_err(|_| "无法识别订阅内容")?);
-        std::str::from_utf8(&decoded).map_err(|_| "Base64 订阅不是有效文本")?
+    let doc = if !text.contains([':', '{', '[', '<']) {
+        let compact = Zeroizing::new(text.split_whitespace().collect::<String>());
+        decoded = links::base64_text(&compact).ok_or("无法识别订阅，请检查链接是否有效")?;
+        decoded.trim_start_matches('\u{feff}').trim()
     } else {
         text
     };
+    if doc.starts_with('<') {
+        return Err("服务返回了网页，请检查订阅链接是否过期或需要登录".into());
+    }
+    if let Some(result) = links::list(doc) {
+        return result;
+    }
     if let Ok(value) = serde_json::from_str::<Value>(doc) {
         return Ok(value);
     }
@@ -200,7 +207,14 @@ fn parse(id: Id, address: String, bytes: &[u8]) -> Fallible<(Edition, Bundle)> {
     let value = decode(bytes)?;
     let entries = value["proxies"]
         .as_array()
-        .ok_or("需要包含 proxies 列表的静态配置")?;
+        .or_else(|| value.as_array())
+        .ok_or_else(|| {
+            if value.get("proxy-providers").is_some() {
+                "此配置仅引用外部订阅，请使用包含实际节点的订阅地址"
+            } else {
+                "未找到可导入的节点，请检查订阅链接或选择 Clash 格式"
+            }
+        })?;
     if entries.len() > 4096 {
         return Err("单项订阅最多 4096 个节点".into());
     }
@@ -250,7 +264,7 @@ fn parse(id: Id, address: String, bytes: &[u8]) -> Fallible<(Edition, Bundle)> {
         });
     }
     if nodes.is_empty() {
-        return Err("订阅没有可安全启用的静态节点，保留原版本".into());
+        return Err("订阅没有可安全启用的静态节点".into());
     }
     groups.push(Cluster {
         id: stable(id, &["all"]),
@@ -379,7 +393,21 @@ pub(super) fn http(proxy: &str, timeout: u64) -> Fallible<reqwest::blocking::Cli
     }
     builder.build().map_err(|_| "无法创建网络服务".into())
 }
-pub(super) fn fetch(proxy: &str, windows: Option<&system::Settings>, address: &str, max: usize) -> Fallible<Zeroizing<Vec<u8>>> {
+pub(super) fn fetch(
+    proxy: &str,
+    windows: Option<&system::Settings>,
+    address: &str,
+    max: usize,
+) -> Fallible<Zeroizing<Vec<u8>>> {
+    fetch_as(proxy, windows, address, max, "ZhiBrowser/5.0")
+}
+fn fetch_as(
+    proxy: &str,
+    windows: Option<&system::Settings>,
+    address: &str,
+    max: usize,
+    agent: &'static str,
+) -> Fallible<Zeroizing<Vec<u8>>> {
     let u = url::Url::parse(address).map_err(|_| "地址格式无效")?;
     if address.len() > 8192
         || u.host_str().is_none()
@@ -388,7 +416,12 @@ pub(super) fn fetch(proxy: &str, windows: Option<&system::Settings>, address: &s
     {
         return Err("请输入 HTTPS 地址，不可包含登录身份或片段".into());
     }
-    let proxy = if windows.is_some_and(|s| s.bypass(u.host_str().unwrap_or_default(), u.port_or_known_default().unwrap_or_default())) {
+    let proxy = if windows.is_some_and(|s| {
+        s.bypass(
+            u.host_str().unwrap_or_default(),
+            u.port_or_known_default().unwrap_or_default(),
+        )
+    }) {
         ""
     } else {
         proxy
@@ -396,7 +429,7 @@ pub(super) fn fetch(proxy: &str, windows: Option<&system::Settings>, address: &s
     let r = http(proxy, 15)?
         .get(u)
         .header("Accept", "application/json, application/yaml, text/plain")
-        .header("User-Agent", "ZhiBrowser/5.0")
+        .header("User-Agent", agent)
         .send()
         .map_err(|e| {
             if e.is_timeout() {
@@ -455,7 +488,9 @@ pub(super) fn import(
                 Input::FromFile(_) => unreachable!(),
             };
             cancel.check()?;
-            let bytes = fetch(proxy, windows, &url, MAX)?;
+            // As in 4.0, request the bundled core's format. Some providers
+            // otherwise serve a list of share links or a web landing page.
+            let bytes = fetch_as(proxy, windows, &url, MAX, "clash.meta")?;
             (url, bytes)
         }
     };
@@ -498,6 +533,90 @@ pub(super) fn local(address: &str) -> Fallible<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn link_feeds_preserve_transport_and_identity() {
+        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let plain = format!(
+            "# fixture\r\nss://{}@example.invalid:8443#%E4%B8%9C%E4%BA%AC\r\n\
+            vless://00000000-0000-4000-8000-000000000001@example.invalid:443?security=tls&type=ws&host=cdn.invalid&path=%2Fvideo%3Fa%3D1&sni=example.invalid#WS\r\n\
+            trojan://abc%3A%40%2Bxyz@[::1]:8443?sni=test.invalid&type=grpc&serviceName=media#GRPC",
+            URL_SAFE_NO_PAD.encode("aes-256-gcm:private+value")
+        );
+        let (a, raw) = parse(5, String::new(), plain.as_bytes()).unwrap();
+        assert_eq!(a.nodes.len(), 3);
+        assert_eq!(a.nodes[0].name, "东京");
+        assert_eq!(raw.proxies[&a.nodes[0].id]["password"], "private+value");
+        let ws = &raw.proxies[&a.nodes[1].id];
+        assert_eq!(ws["tls"], true);
+        assert_eq!(ws["servername"], "example.invalid");
+        assert_eq!(ws["ws-opts"]["headers"]["Host"], "cdn.invalid");
+        assert_eq!(ws["ws-opts"]["path"], "/video?a=1");
+        let grpc = &raw.proxies[&a.nodes[2].id];
+        assert_eq!(grpc["grpc-opts"]["grpc-service-name"], "media");
+        assert_eq!(grpc["server"], "::1");
+        assert_eq!(grpc["password"], "abc:@+xyz");
+        for encoded in [STANDARD.encode(&plain), URL_SAFE_NO_PAD.encode(&plain)] {
+            let wrapped = format!("\u{feff}{}\r\n{}", &encoded[..24], &encoded[24..]);
+            let (_, decoded) = parse(5, String::new(), wrapped.as_bytes()).unwrap();
+            assert_eq!(raw.proxies, decoded.proxies);
+        }
+    }
+
+    #[test]
+    fn reject_unsafe_or_non_node_responses() {
+        let bad = [
+            "trojan://password@localhost:443?allowInsecure=1#Unsafe",
+            "hy2://password@localhost:443?insecure=true#Unsafe",
+            "vless://private@localhost:443?security=reality#Unsupported",
+            "vless://private@localhost:443?security=tls&security=none#Conflict",
+            "trojan://password@localhost:443#password",
+            "vmess://invalid",
+            "ss://aes-256-gcm:secret@localhost:441/?plugin=external",
+            "https://example.invalid/subscribe?token=private",
+            "vless://private@localhost:443?Security=tls",
+            "vless://private@localhost:443?TLS=true",
+            "<!doctype html><body>private</body>",
+            "proxy-providers: {other: {url: https://example.invalid}}",
+        ];
+        for text in bad {
+            let error = parse(6, String::new(), text.as_bytes()).err().unwrap();
+            assert!(!error.contains("private") && !error.contains("password"));
+        }
+        let mixed = format!(
+            "{}\nsocks5://login:test@localhost:1080#A\nsocks5://localhost:1081#A",
+            bad[..8].join("\n")
+        );
+        let (edition, _) = parse(6, String::new(), mixed.as_bytes()).unwrap();
+        assert_eq!(edition.ignored, 8);
+        assert_eq!(edition.nodes.len(), 2);
+        assert_ne!(edition.nodes[0].name, edition.nodes[1].name);
+        assert!(
+            parse(
+                6,
+                String::new(),
+                "socks5://localhost:1080#A\n".repeat(4097).as_bytes()
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn legacy_ss_and_static_arrays() {
+        let legacy = format!(
+            "ss://{}#HK",
+            STANDARD.encode("aes-256-gcm:private%40@localhost:1234")
+        );
+        let (_, data) = parse(6, String::new(), legacy.as_bytes()).unwrap();
+        assert_eq!(data.proxies.values().next().unwrap()["password"], "private%40");
+        assert!(
+            parse(
+                6,
+                String::new(),
+                br#"[{"type":"http","name":"A","server":"localhost","port":8080}]"#
+            )
+            .is_ok()
+        );
+    }
     #[test]
     fn sanitize_static_members() {
         let body=br#"{"proxies":[{"name":"A","type":"http","server":"127.0.0.1","port":8090,"evil":1},

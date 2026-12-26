@@ -87,6 +87,42 @@ pub fn open(shared: Shared, id: Id, ws: Id, maximized: bool, cx: &mut g::App) {
 pub fn hwnd(w: &Window) -> isize {
     w.window_handle_native().unwrap_or(0)
 }
+#[cfg(not(feature = "qa"))]
+pub(super) fn can_copy_address(w: &Window) -> bool {
+    use windows_sys::Win32::{
+        System::{StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_IO},
+            Threading::GetCurrentThreadId},
+        UI::WindowsAndMessaging::GetForegroundWindow,
+    };
+    let host = hwnd(w);
+    let mut receives_input = 0i32;
+    // SAFETY: query this UI thread's desktop. Its handle is borrowed. Do
+    // not change the shared clipboard from a background or isolated window.
+    unsafe {
+        host != 0 && GetForegroundWindow() as isize == host
+            && GetUserObjectInformationW(
+                GetThreadDesktop(GetCurrentThreadId()), UOI_IO,
+                (&mut receives_input as *mut i32).cast(), size_of::<i32>() as u32,
+                std::ptr::null_mut(),
+            ) != 0 && receives_input != 0
+    }
+}
+pub(super) fn child_has_focus(w: &Window) -> bool {
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::GetFocus,
+        WindowsAndMessaging::{IsChild, IsWindowVisible},
+    };
+    let host = hwnd(w);
+    // SAFETY: query the current thread only. A null focus (including when
+    // switching apps) is not evidence that the page took keyboard focus.
+    unsafe {
+        let focused = GetFocus();
+        host != 0
+            && !focused.is_null()
+            && IsChild(host as _, focused) != 0
+            && IsWindowVisible(focused) != 0
+    }
+}
 trait Native {
     fn window_handle_native(&self) -> Option<isize>;
 }
@@ -148,6 +184,8 @@ pub struct Shell {
     pub notice: Option<(String, Instant)>,
     pub hovered: Instant,
     pub addr: Option<(Id, String)>,
+    #[cfg(feature = "qa")]
+    pub address_copies: (u32, usize),
     pub sync_version: u64,
     pub last_clock: u64,
     pub last_frame: Instant,
@@ -285,6 +323,8 @@ impl Shell {
             notice: None,
             hovered: now,
             addr: None,
+            #[cfg(feature = "qa")]
+            address_copies: (0, 0),
             sync_version: 0,
             last_clock: 0,
             last_frame: now,
@@ -1339,6 +1379,7 @@ impl Shell {
           "panel":self.pop().map(|l|serde_json::json!({"state":format!("{:?}",l.presentation),"mode":l.mode,"target":[l.target.workspace,l.target.environment,l.target.tab,l.target.document],"scroll":l.scroll,"selection":l.board.selection_len(),"cap":l.cap,"bounds":r(l.bounds)})),"hwnd":hwnd(w),"size":r(self.grid.screen),"scale":w.scale_factor(),"ws":self.ws,
           "active":t.id,"env":t.environment,"doc":t.act.doc,"loading":t.act.loading,"life":format!("{:?}",t.act.life),"osr":c.osr,
           "web":web.iter().map(|(id,v)|(*id,r(*v))).collect::<Vec<_>>(),"popup":overlay.map(r),"focus":format!("{focused:?}"),
+          "address_copies":self.address_copies,
           "sessions":c.b.sessions.len(),"scroll":if secret{0}else{t.scroll},"transferring":t.act.transferring,"busy":self.parking.is_some()||c.parking_count(self.id)>0,
           "undo":c.b.closed.len(),"route":c.b.env(t.environment).is_some_and(Environment::ready),"error_count":c.errors.len(),
           "page_states":c.b.tabs.iter().filter(|p|!c.b.private(p.id)).map(|t|serde_json::json!([t.id,t.workspace,t.environment,t.act.doc,format!("{:?}",t.act.life),t.act.dirty,t.act.playing,t.act.captures,t.act.activity_seen])).collect::<Vec<_>>(),

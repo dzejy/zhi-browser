@@ -340,7 +340,13 @@ impl Core {
                     result?;
                     Ok("测速完成，可手动按延迟排序".into())
                 }
-                Signal::Imported(_, Err(e)) => Err(format!("未替换原订阅。{e}")),
+                Signal::Imported(_, Err(e)) => {
+                    if matches!(&job.kind, OperationKind::Import { original: Some(_), .. }) {
+                        Err(format!("未替换原订阅。{e}"))
+                    } else {
+                        Err(format!("订阅导入失败。{e}"))
+                    }
+                }
                 _ => Err("网络操作回执异常，需核对".into()),
             }
         })();

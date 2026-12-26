@@ -465,3 +465,48 @@ fn interrupted_shortcut_write_can_be_resumed_and_user_replacements_are_retained(
     assert_eq!(fs::read(&dst)?, b"user replacement");
     Ok(())
 }
+
+#[test]
+fn unified_upgrade_retires_only_old_manifest_files() -> Result<()> {
+    let f = Fixture::new()?;
+    let c = Context::acquire(&f.root, E, "user", true)?;
+    c.install(&f.first, &f.uninstall, f.a.clone(), None)?;
+    let menu = f.first.with_file_name("智浏览器.lnk");
+    let desktop = f.first.with_file_name("desk").join("智浏览器.lnk");
+    fs::create_dir(desktop.parent().unwrap())?;
+    let source = f.first.with_file_name("source.lnk");
+    fs::write(&source, b"first")?;
+    c.shortcut(&source, &menu, &f.a.version)?;
+    fs::copy(&menu, &desktop)?;
+    let old = f.a.path(&f.root);
+    let note = old.join("user-notes.txt");
+    c.install(&f.next, &f.uninstall, f.b.clone(), Some(f.a.clone()))?;
+    fs::write(&note, b"private")?;
+    fs::write(&source, b"second")?;
+    c.refresh_desktop(&desktop, Some(&source))?;
+    c.shortcut(&source, &menu, &f.b.version)?;
+    assert_eq!(fs::read(&desktop)?, b"second");
+    assert!(c.retire_old(&f.a, &menu).is_err());
+    fs::write(&menu, b"unowned")?;
+    assert!(c.retire_old(&f.b, &menu).is_err());
+    assert!(old.join("zhi5.exe").exists());
+    fs::copy(&source, &menu)?;
+    let busy = File::options()
+        .read(true)
+        .share_mode(1)
+        .open(old.join("zhi_ui.dll"))?;
+    assert!(c.retire_old(&f.b, &menu).is_err());
+    assert!(old.join("zhi5.exe").exists());
+    assert_eq!(c.read()?.slots.len(), 2);
+    drop(busy);
+    c.retire_old(&f.b, &menu)?;
+    c.retire_old(&f.b, &menu)?;
+    assert_eq!(c.read()?.slots, vec![f.b.clone()]);
+    assert!(!old.join("zhi5.exe").exists());
+    assert_eq!(fs::read(&note)?, b"private");
+    f.b.check(&f.root, E)?;
+    fs::write(&desktop, b"custom shortcut")?;
+    c.refresh_desktop(&desktop, None)?;
+    assert_eq!(fs::read(&desktop)?, b"custom shortcut");
+    Ok(())
+}

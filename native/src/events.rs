@@ -16,6 +16,39 @@ use zhi_engine::{Command, PageAction};
 fn xy(point: g::Point<g::Pixels>) -> (f32, f32) {
     (point.x.into(), point.y.into())
 }
+
+// A click to start editing is not an explicit request to export a secret.
+// OAuth redirects can put credentials in either the query or the fragment.
+fn allow_address_autocopy(address: &str, private: bool) -> bool {
+    if private {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(address) else {
+        return false;
+    };
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return false;
+    }
+    let fragment = url
+        .fragment()
+        .unwrap_or_default()
+        .split('?')
+        .flat_map(|part| url::form_urlencoded::parse(part.as_bytes()));
+    !url.query_pairs()
+        .chain(fragment)
+        .any(|(key, _)| {
+            matches!(
+                key.to_ascii_lowercase().replace('-', "_").as_str(),
+                "password" | "secret" | "client_secret" | "api_key" | "apikey" | "access_key"
+                    | "authorization" | "auth" | "code" | "token" | "access_token" | "id_token"
+                    | "refresh_token" | "session" | "sig" | "signature" | "x_amz_signature"
+                    | "x_goog_signature"
+            )
+        })
+}
 impl Shell {
     pub fn down(&mut self, e: &g::MouseDownEvent, w: &mut Window, cx: &mut Cx) {
         self.mods = e.modifiers;
@@ -83,8 +116,9 @@ impl Shell {
                         self.say(e)
                     }
                     cx.notify()
-                } else {
-                    w.zoom_window()
+                } else if let Err(error) = crate::spaces::windows::toggle_maximize(w) {
+                    self.say(error);
+                    cx.notify()
                 }
             } else {
                 w.start_window_move()
@@ -131,9 +165,47 @@ impl Shell {
         });
         cx.notify()
     }
+    fn finish_address_click(&mut self, e: &g::MouseUpEvent, w: &Window, cx: &mut Cx) {
+        let Some(editor) = self.edits.get(&Field::Address) else { return };
+        if !editor.update(cx, |i, _| i.finish_address_click(e, w))
+            || !self.stack.is_empty()
+            || self.surfaces.overlay()
+            || !self.hit(self.mouse).is_some_and(|h| h.action == Intent::Focus(Field::Address))
+        {
+            return;
+        }
+        // Only copy a displayed, committed web URL. Never export a search
+        // draft, credentials, local path, internal page or another tab's URL.
+        let Some((id, url)) = &self.addr else { return };
+        let current = {
+            let core = self.shared.borrow();
+            self.context_tab(&core.b).is_some_and(|t| {
+                t.id == *id && t.url == *url && allow_address_autocopy(url, core.b.private(*id))
+            })
+        };
+        if !current || editor.read(cx).value() != url {
+            return;
+        }
+        #[cfg(feature = "qa")]
+        {
+            // Record only delivery count and length. Never access a shared
+            // desktop clipboard in diagnostic builds.
+            self.address_copies.0 += 1;
+            self.address_copies.1 = url.encode_utf16().count();
+            cx.notify();
+        }
+        #[cfg(not(feature = "qa"))]
+        if crate::shell::can_copy_address(w) {
+            cx.write_to_clipboard(g::ClipboardItem::new_string(url.clone()));
+        }
+    }
+
     pub fn up(&mut self, e: &g::MouseUpEvent, w: &mut Window, cx: &mut Cx) {
         self.mouse = xy(e.position);
         self.mods = e.modifiers;
+        if e.button == MouseButton::Left {
+            self.finish_address_click(e, w, cx);
+        }
         if e.button == MouseButton::Left
             && self.stack.is_empty()
             && !self.studio_open()
@@ -1091,17 +1163,23 @@ impl Shell {
                         if source.is_none() || !self.stack.is_empty() {
                             return Ok(());
                         }
-                        // CEF notifications are delivered asynchronously. An old
-                        // focus message must not evict a newly focused editor.
-                        let host = crate::shell::hwnd(w);
-                        if host != 0
-                            && self.focused(w, cx).is_some()
-                            && unsafe {
-                                windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus()
-                            } as isize
-                                == host
-                        {
-                            return Ok(());
+                        // CEF focus events are asynchronous. The host may have
+                        // regained focus or lost it to a different window by now.
+                        if let Some(field) = self.focused(w, cx) {
+                            let older = v.get("input_tick").is_some_and(|tick| {
+                                self.edits[&field].read(cx).supersedes_page_click(number(tick) as u32)
+                            });
+                            if older {
+                                // A delayed native child can acquire the OS
+                                // keyboard after the editor has its caret.
+                                if crate::shell::child_has_focus(w) {
+                                    self.take_keyboard(w);
+                                }
+                                return Ok(());
+                            }
+                            if !crate::shell::child_has_focus(w) {
+                                return Ok(());
+                            }
                         }
                         let mut c = shared.borrow_mut();
                         self.focus_origin(&mut c, id)?;
@@ -1498,5 +1576,29 @@ impl Shell {
         }
         cx.notify();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allow_address_autocopy;
+
+    #[test]
+    fn address_autocopy_respects_privacy_and_login_parameters() {
+        let page = "https://example.invalid/find?q=notes#part";
+        assert!(allow_address_autocopy(page, false));
+        assert!(!allow_address_autocopy(page, true));
+        for address in [
+            "zhi://newtab",
+            "file:///C:/local",
+            "https://user:pass@example.invalid/",
+            "https://example.invalid/?a=1&%74oken=fixture",
+            "https://example.invalid/?X-Amz-Signature=fixture",
+            "https://example.invalid/#access_token=fixture",
+            "https://example.invalid/#access_token=fixture&next=/home?view=recent",
+            "https://example.invalid/#/login?code=fixture",
+        ] {
+            assert!(!allow_address_autocopy(address, false));
+        }
     }
 }

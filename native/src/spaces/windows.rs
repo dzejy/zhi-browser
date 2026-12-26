@@ -19,6 +19,21 @@ fn owned(hwnd: isize) -> bool {
     // SAFETY: the OS checks the HWND; no foreign process is opened.
     unsafe { GetWindowThreadProcessId(hwnd as _, &mut pid) != 0 && pid == std::process::id() }
 }
+pub fn toggle_maximize(w: &Window) -> Fallible {
+    // GPUI 0.3's Windows zoom() always requests SW_MAXIMIZE. On the way
+    // back let Windows restore the previous placement, including DPI and
+    // monitor, without activating a background window or reentering GPUI.
+    if !w.is_maximized() {
+        w.zoom_window();
+        return Ok(());
+    }
+    let h = hwnd(w);
+    // SAFETY: only post the restore request to this GPUI window's own HWND.
+    if !owned(h) || unsafe { ShowWindowAsync(h as _, SW_SHOWNOACTIVATE) } == 0 {
+        return Err("无法还原窗口".into());
+    }
+    Ok(())
+}
 pub fn top(window: &Window, active: bool) -> Fallible {
     let h = hwnd(window);
     if !owned(h) {

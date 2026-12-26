@@ -262,6 +262,7 @@ inline void Tab::watch_activity() {
 
 inline void Tab::report_activity(const Dict& data) {
   if (!data || !live() || !doc() || !browser_ || navigating_) return;
+  restore_tab_mute();
   guarded_media_=data->GetBool("protected_media");
   refresh_protection();
   changed_form_=changed_form_ || data->GetBool("dirty");

@@ -1,14 +1,14 @@
 # 智浏览器 5.0 · Windows x64 构建
 
-5.0 由 [Build-5.0.ps1](Build-5.0.ps1) 和 [native](native) 构建。仓库根目录的 Electron 项目保留给 4.0 维护使用，两者的编译入口和资料目录各自独立。
+5.0 由 [Build-5.0.ps1](Build-5.0.ps1) 和 [native](native) 构建。统一发行仅使用原生构建入口和 Default 安装标识。历史 Electron 源码不参与发行。
 
-## Beta 7 版本依据
+## 5.0.1 版本依据
 
-- 标签 `v5.0.1-beta.7`。应用版本 5.0.1-beta.7，适用于 Windows x64 的公开预览，构建清单内通道为 `local-test`。生产自动更新关闭。
-- 发布安装包 SHA-256 为 `d454df83f6005e87c1442357ba924659020cb1497632581f4901c8831372c08e`。本地生成的中文文件名和 GitHub 附件名对应同一份字节内容。
-- 运行目录内 `build-manifest.json` 的 SHA-256 为 `2f65c92d7de205129f5c83e59c89c7966062963ff807334dd01d9d7f0fd5df45`。其中的 `source_sha256` 为 `3f75e460ad64b164afbcbc54d6657d347edfd7b2d3e47733d57e2fe6171ff390`。
+- 标签 `v5.0.1`。应用版本 5.0.1，适用于 Windows x64 的安装包，构建清单内通道为 `local-test`。生产自动更新关闭。
+- 发布安装包 SHA-256 为 `d07211d1f26dbc2cf7d0448be9e264bfd74fb685393d16d81d4c6399e27f42f5`。本地生成的中文文件名和 GitHub 附件名对应同一份字节内容。
+- 运行目录内 `build-manifest.json` 的 SHA-256 为 `e16d61e65eb94b67ad82e12b75c22b33f354141e08fd9ac3aee73cae040d13c2`。其中的 `source_sha256` 为 `d2926c7c83c32ed652ae601761fbb945859a3fdad595921fd011a050788eb56d`。
 - [清单生成器](native/pack/assemble.py)按顺序对 icon.ico、Build-5.0.ps1、雪山资源和 native 源码取散列。不同的换行符会改变结果。同一目录保留原始文件字节，构建时不要改写源码。锁文件随源码提供。
-- 发布附件提供安装文件与校验清单的 Ed25519 SSH 分离签名。公钥指纹见[更新说明](RELEASE-5.0.1-beta.7.md)。Windows Authenticode 未签名。项目提交、标签和发行文件的签名均为独立验证项。
+- 发布附件提供安装文件与校验清单的 Ed25519 SSH 分离签名。公钥指纹见[更新说明](RELEASE-5.0.1.md)。Windows Authenticode 未签名。项目提交、标签和发行文件的签名均为独立验证项。
 
 ## 构建环境
 
@@ -19,11 +19,11 @@ Windows x64、PowerShell 7.2 或以上、Python 3.14、Visual Studio 的 MSVC x6
 ```powershell
 ./Build-5.0.ps1 -Task Prepare
 ./Build-5.0.ps1 -Task Check -Jobs 2
-./Build-5.0.ps1 -Task Package -Batch native-preview-01 -Jobs 2
-./Build-5.0.ps1 -Task Verify -Batch native-preview-01
+./Build-5.0.ps1 -Task Package -Batch zhi-5.0.1-release -Jobs 2
+./Build-5.0.ps1 -Task Verify -Batch zhi-5.0.1-release
 ```
 
-首次构建需要网络获取 CEF 及其他依赖。Package 生成本地未签名产物，不会自动提交、上传、安装或设置默认浏览器。本次公开预览没有指定 Previous。安装保护程序会先验证当前用户已安装的版本和清单，再创建新版程序目录。时间戳、工具链和前版升级信息均可能影响输出。项目内部分验收工具依赖本机隔离测试样本或历史检查记录，公开源码不包含这些资料。八小时长测不属于以上流程。
+首次构建需要网络获取 CEF 及其他依赖。Package 生成本地未签名产物，不会自动提交、上传、安装或设置默认浏览器。本次安装包没有指定 Previous。安装保护程序会先验证当前用户已安装的版本和清单，再创建新版程序目录。登记成功后核验当前程序、卸载器和开始菜单链接，再按清单逐文件清理旧程序。遇到占用或文件变化会保留对应记录。隔离回退测试仍保留对照样本。时间戳、工具链和前版升级信息均可能影响输出。项目内部分验收工具依赖本机隔离测试样本或历史检查记录，公开源码不包含这些资料。八小时长测不属于以上流程。
 
 ## 构建与测试的磁盘占用
 

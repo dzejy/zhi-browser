@@ -10,6 +10,7 @@ Unicode true
 !define DISPLAY "智浏览器"
 !define DEFAULTDIR "$LOCALAPPDATA\Programs\${PRODUCT}"
 !define MENU "$SMPROGRAMS\智浏览器.lnk"
+!define DESKLINK "$DESKTOP\智浏览器.lnk"
 !define ARP "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 !define CLIENT "Software\Clients\StartMenuInternet\${PRODUCT}"
 !define REGISTERED "Software\RegisteredApplications"
@@ -205,7 +206,7 @@ Section "${DISPLAY} 与开始菜单入口" SEC_MAIN
         ${If} ${Errors}
             !insertmacro Fail 43 "程序完整，但登记或开始菜单入口未成功。请修复当前用户权限后重试。"
         ${EndIf}
-        !insertmacro Guard 'link "$INSTDIR" "${EDITION}" "$Mode" "${VERSION}" "$PLUGINSDIR\Menu.lnk" "${MENU}"'
+        !insertmacro Guard 'link "$INSTDIR" "${EDITION}" "$Mode" "${VERSION}" "$PLUGINSDIR\Menu.lnk" "${MENU}" "${DESKLINK}"'
     ${EndIf}
 SectionEnd
 
@@ -250,8 +251,19 @@ Section /o "列为 Windows 浏览器与文件打开方式候选" SEC_ASSOC
     ${EndIf}
 SectionEnd
 
+Section -RetirePrevious
+    ${If} $Mode == "user"
+        nsExec::ExecToStack '"$PLUGINSDIR\zhi-install-guard.exe" retire "$INSTDIR" "${EDITION}" "user" "${VERSION}" "${SHA}" "${MENU}"'
+        Pop $0
+        Pop $1
+        ${If} $0 != 0
+            DetailPrint "新版已经安装，暂时无法清理的旧文件将保留。$1"
+        ${EndIf}
+    ${EndIf}
+SectionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "单独安装到当前用户，保留旧版和已有资料。"
+    !insertmacro MUI_DESCRIPTION_TEXT ${SEC_MAIN} "为当前用户安装智浏览器。升级保留浏览资料，校验成功后清理旧程序。"
     !insertmacro MUI_DESCRIPTION_TEXT ${SEC_ASSOC} "登记 http、https、zhi 以及 HTML、MHTML、SVG 候选程序。实际默认项由你在系统中选择。升级会保留已登记项。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -327,7 +339,7 @@ Section "Uninstall"
     ${If} $Mode == "isolated"
         !insertmacro Guard 'remove "$INSTDIR" "${EDITION}" "$Mode" "${VERSION}" "-"'
     ${Else}
-        !insertmacro Guard 'remove "$INSTDIR" "${EDITION}" "$Mode" "${VERSION}" "${MENU}"'
+        !insertmacro Guard 'remove "$INSTDIR" "${EDITION}" "$Mode" "${VERSION}" "${MENU}" "${DESKLINK}"'
         ReadRegStr $0 HKCU "${CLIENT}" "InstallLocation"
         ReadRegStr $2 HKCU "${CLIENT}" "ZhiOwner"
         ${If} $0 == $INSTDIR

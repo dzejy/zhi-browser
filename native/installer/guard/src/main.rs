@@ -471,6 +471,78 @@ impl<'a> Context<'a> {
         self.write(&state, false)
     }
 
+    // Only maintain a desktop copy of our own start menu link. A renamed,
+    // customized or independently created shortcut belongs to the user.
+    fn refresh_desktop(&self, path: &Path, source: Option<&Path>) -> Result<()> {
+        self.check_link(path)?;
+        let state = self.read()?;
+        if let Some(prior) = &state.link
+            && present(path)?
+            && digest(path)? == *prior
+        {
+            if let Some(from) = source {
+                let hash = digest(from)?;
+                if hash != *prior {
+                    publish(
+                        path.parent().ok_or("desktop")?,
+                        from,
+                        path,
+                        &hash,
+                        Some(prior),
+                    )?;
+                }
+            } else {
+                remove_owned(path, prior)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Run only after the new program, its registration and shortcuts have
+    // been verified. Test installations retain the rollback exercise.
+    fn retire_old(&self, active: &Slot, menu: &Path) -> Result<()> {
+        self.check_link(menu)?;
+        let mut state = self.read()?;
+        ensure(
+            !state.removing
+                && state.pending.is_none()
+                && state.link_pending.is_none()
+                && state.uninstaller_pending.is_none()
+                && state.active.as_ref() == Some(&active.version)
+                && state.slots.last() == Some(active)
+                && state.link.as_ref() == Some(&digest(menu)?)
+                && state.uninstaller == digest(&self.root.join(UNINSTALL))?,
+            "incomplete installation",
+        )?;
+        if state.slots.len() == 1 {
+            return Ok(());
+        }
+        active.check(self.root, self.edition)?;
+        let mut deferred = false;
+        for index in (0..state.slots.len() - 1).rev() {
+            let slot = &state.slots[index];
+            let dir = slot.path(self.root);
+            // The manifest is deleted last. An interrupted cleanup can
+            // resume without guessing the identity of any remaining file.
+            let retire = || -> Result<()> {
+                if present(&dir.join(MANIFEST))? {
+                    let pkg = Package::read(&dir, self.edition, slot)?;
+                    pkg.verify_removal(&dir, true)?;
+                    pkg.remove(&dir)?;
+                }
+                ensure(!present(&dir.join("zhi5.exe"))?, "old executable remains")
+            };
+            if let Err(err) = retire() {
+                eprintln!("{} retained: {err}", slot.version);
+                deferred = true;
+                continue;
+            }
+            state.slots.remove(index);
+            self.write(&state, false)?;
+        }
+        ensure(!deferred, "部分旧文件正在使用或已变更，已保留。")
+    }
+
     fn remove(&self, shortcut: &Path) -> Result<()> {
         let mut state = self.read()?;
         ensure(
@@ -566,6 +638,22 @@ fn run(args: &[String]) -> Result<()> {
             prior_hash,
         ] => Context::acquire(Path::new(root), edition, mode, false)?
             .rollback(Slot::new(version, sha)?, Slot::new(prior, prior_hash)?),
+        ["retire", root, edition, "user", version, sha, menu] => {
+            Context::acquire(Path::new(root), edition, "user", false)?
+                .retire_old(&Slot::new(version, sha)?, Path::new(menu))
+        }
+        ["link", root, edition, "user", version, src, dest, desktop] => {
+            let c = Context::acquire(Path::new(root), edition, "user", false)?;
+            let state = c.read()?;
+            ensure(
+                !state.removing
+                    && state.pending.is_none()
+                    && state.active.as_deref() == Some(version),
+                "version changed before shortcut",
+            )?;
+            c.refresh_desktop(Path::new(desktop), Some(Path::new(src)))?;
+            c.shortcut(Path::new(src), Path::new(dest), version)
+        }
         ["link", root, edition, mode, version, src, dest] => {
             Context::acquire(Path::new(root), edition, mode, false)?.shortcut(
                 Path::new(src),
@@ -573,13 +661,16 @@ fn run(args: &[String]) -> Result<()> {
                 version,
             )
         }
-        ["remove", root, edition, mode, version, dest] => {
+        ["remove", root, edition, mode, version, dest, extra @ ..] if extra.len() <= 1 => {
             let context = Context::acquire(Path::new(root), edition, mode, false)?;
             let state = context.read()?;
             ensure(
                 state.slots.last().is_some_and(|s| s.version == *version),
                 "请从当前安装目录运行最新卸载程序。",
             )?;
+            if let [desktop] = extra {
+                context.refresh_desktop(Path::new(desktop), None)?;
+            }
             context.remove(Path::new(dest))
         }
         _ => Err("invalid command".into()),

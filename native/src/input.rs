@@ -45,6 +45,7 @@ pub struct TextInput {
     pub semantic: String,
     pub masked: bool,
     focus_handle: FocusHandle,
+    focus_tick: Option<u32>,
     content: SharedString,
     placeholder: SharedString,
     selected_range: Range<usize>,
@@ -64,7 +65,7 @@ pub struct TextInput {
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
     pub select_on_first_click: bool,
-    select_on_release: bool,
+    address_press: Option<(Point<Pixels>, usize, u64)>,
 }
 
 impl TextInput {
@@ -173,16 +174,44 @@ impl TextInput {
             && !event.modifiers.modified()
     }
 
+    pub(crate) fn supersedes_page_click(&self, tick: u32) -> bool {
+        // Win32 ticks wrap. When the two clicks share one tick, prefer the
+        // active editor over an ambiguous queued page notification.
+        self.focus_tick.is_some_and(|t| tick.wrapping_sub(t) as i32 <= 0)
+    }
+
+    fn focus_for_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // SAFETY: reads only the timestamp of this thread's last message.
+        self.focus_tick = Some(unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetMessageTime() as u32
+        });
+        if self.focus_handle.is_focused(window) {
+            return;
+        }
+        window.focus(&self.focus_handle, cx);
+        // GPUI installs the native text handler during paint. A WM_CHAR can
+        // arrive before the next frame and reach the previous editor. Finish
+        // the focus change once the mouse listeners have released the view.
+        let target = self.focus_handle.clone();
+        window.defer(cx, move |window, cx| {
+            if target.is_focused(window) && window.is_visible() {
+                window.draw(cx).clear(cx);
+            }
+        });
+    }
+
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Start a normal selection at the press point. Only a first click
-        // ending without a drag may replace it with the whole address.
-        self.select_on_release = event.click_count == 1 && self.first_click(event, window);
-        window.focus(&self.focus_handle, cx);
+        // Select on press so even a character committed before button-up
+        // replaces the address. Preserve the original hit for drag selection.
+        let first = event.click_count == 1 && self.first_click(event, window);
+        self.address_press = None;
+        self.is_selecting = false;
+        self.focus_for_input(window, cx);
         if event.click_count >= 2 {
             if self.multiline && event.click_count == 2 {
                 self.select_word(self.hit_text(event.position), window, cx)
@@ -194,24 +223,36 @@ impl TextInput {
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
-        if event.modifiers.shift {
+        if first {
+            self.address_press = Some((event.position, self.hit_text(event.position), self.version));
+            self.select_all(&SelectAll, window, cx);
+        } else if event.modifiers.shift {
             self.select_to(self.index_for_mouse_position(event.position), window, cx);
         } else {
             self.move_to(self.index_for_mouse_position(event.position), window, cx)
         }
     }
 
-    fn on_mouse_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.is_selecting = false;
-        if std::mem::take(&mut self.select_on_release)
+    }
+
+    fn click_distance(a: Point<Pixels>, b: Point<Pixels>) -> bool {
+        (a.x - b.x).abs() <= px(3.) && (a.y - b.y).abs() <= px(3.)
+    }
+
+    pub(crate) fn finish_address_click(&mut self, event: &MouseUpEvent, window: &Window) -> bool {
+        let Some((point, _, version)) = self.address_press.take() else {
+            return false;
+        };
+        self.is_selecting = false;
+        version == self.version
+            && Self::click_distance(point, event.position)
             && self.focus_handle.is_focused(window)
             && !event.modifiers.modified()
-            && self
-                .last_bounds
-                .is_some_and(|b| b.contains(&event.position))
-        {
-            self.select_all(&SelectAll, window, cx);
-        }
+            && !self.masked
+            && !self.composing()
+            && self.selected_range == (0..self.content.len())
     }
 
     fn on_mouse_move(
@@ -221,10 +262,19 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         if self.is_selecting {
-            self.select_to(self.index_for_mouse_position(event.position), window, cx);
-            if !self.selected_range.is_empty() {
-                self.select_on_release = false;
+            if let Some((point, anchor, version)) = self.address_press {
+                if version != self.version || !self.focus_handle.is_focused(window) {
+                    self.address_press = None;
+                    self.is_selecting = false;
+                    return;
+                }
+                if Self::click_distance(point, event.position) {
+                    return;
+                }
+                self.address_press = None;
+                self.move_to(anchor, window, cx);
             }
+            self.select_to(self.index_for_mouse_position(event.position), window, cx);
         }
     }
 
@@ -382,7 +432,7 @@ impl TextInput {
         self.last_layout = None;
         self.last_bounds = None;
         self.is_selecting = false;
-        self.select_on_release = false;
+        self.address_press = None;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -739,6 +789,7 @@ impl TextInput {
     pub fn new(hint: &str, cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
+            focus_tick: None,
             content: "".into(),
             placeholder: hint.to_owned().into(),
             selected_range: 0..0,
@@ -749,7 +800,7 @@ impl TextInput {
             last_bounds: None,
             is_selecting: false,
             select_on_first_click: false,
-            select_on_release: false,
+            address_press: None,
             semantic: "zhi.field.text".into(),
             masked: false,
             offset: px(0.),
@@ -806,7 +857,7 @@ impl TextInput {
         window.notify_text_input_changed(&self.focus_handle);
     }
     pub fn activate(&mut self, select: bool, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus_handle, cx);
+        self.focus_for_input(window, cx);
         if select {
             self.select_all(&SelectAll, window, cx)
         }
@@ -817,9 +868,15 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The shell's hit area includes the padding. Text clicks have
-        // already focused this editor and own their selection until release.
-        self.activate(self.first_click(event, window), window, cx)
+        // Padding belongs to the same control. A click over the text has
+        // already run on_mouse_down during bubbling and must not run twice.
+        if self.select_on_first_click && (!self.focus_handle.is_focused(window)
+            || self.last_bounds.is_none_or(|r| !r.contains(&event.position)))
+        {
+            self.on_mouse_down(event, window, cx)
+        } else {
+            self.activate(false, window, cx)
+        }
     }
     fn restore(
         &mut self,

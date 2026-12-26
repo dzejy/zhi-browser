@@ -68,7 +68,8 @@ inline void Tab::action(const std::string& act) {
     host->ShowDevTools(info,nullptr,CefBrowserSettings{},CefPoint{});
   }
   else if (act=="mute" || act=="unmute") {
-    host->SetAudioMuted(act=="mute");
+    user_muted_=(act=="mute");
+    host->SetAudioMuted(user_muted_);
     watch_activity();
   }
   else if (act=="select_all" && frame) frame->SelectAll();

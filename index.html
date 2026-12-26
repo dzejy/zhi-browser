@@ -1467,7 +1467,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
     <a href="#tech" data-target="tech">智能协作</a>
     <a href="#roadmap" data-target="roadmap">使用场景</a>
   </div>
-  <a class="nav-cta" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1-beta.7/Zhi-Browser-Setup-5.0.1-beta.7.exe" aria-label="下载 Zhi Browser 5.0.1-beta.7 Windows x64 版">下载预览版</a>
+  <a class="nav-cta" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1/Zhi-Browser-Setup-5.0.1.exe" aria-label="下载 Zhi Browser 5.0.1 Windows x64 版">立即下载</a>
 </nav>
 
 <!-- ============== 左侧动态导航 ============== -->
@@ -1633,14 +1633,14 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
 <section class="hero" id="hero">
   <div class="hero-content">
     <div class="release-copy">
-      <div class="hero-badge"><span class="dot"></span>Windows 桌面浏览器 · 公开预览</div>
+      <div class="hero-badge"><span class="dot"></span>Windows 桌面浏览器 · x64</div>
       <h1>Zhi Browser<br><span class="grad">智浏览器</span></h1>
       <p class="hero-sub">雪落在六张磨砂卡片上。用彩色工作区切换账号，把几页资料并排打开，和 AI 一起读，随手记下出处。</p>
       <div class="hero-actions">
-        <a class="btn-primary" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1-beta.7/Zhi-Browser-Setup-5.0.1-beta.7.exe">下载 Windows x64 版</a>
+        <a class="btn-primary" href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1/Zhi-Browser-Setup-5.0.1.exe">下载 Windows x64 版</a>
         <a class="btn-secondary" href="#highlights">浏览功能 ↓</a>
       </div>
-      <div class="release-info">5.0.1-beta.7 · 223.9 MiB · 未做 Windows 代码签名</div>
+      <div class="release-info">5.0.1 · 224.0 MiB · 未做 Windows 代码签名</div>
       <div class="release-links">
         <a href="#region-basics">探索工作区 ↓</a>
         <a href="#verification">查看 SHA-256 校验值</a>
@@ -2136,7 +2136,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
             <li><strong>Ctrl + T</strong>：新建标签页</li>
             <li><strong>Ctrl + W</strong>：关闭标签页</li>
             <li><strong>Ctrl + Shift + T</strong>：恢复关闭的标签</li>
-            <li><strong>Ctrl + L</strong>：聚焦地址栏</li>
+            <li><strong>Ctrl + L</strong>　聚焦地址栏。单击普通网页地址全选并复制，再次单击定位光标。</li>
             <li><strong>Ctrl + F</strong>：页内查找</li>
             <li><strong>Ctrl + D</strong>：添加书签</li>
             <li><strong>Ctrl + H</strong>：打开历史</li>
@@ -2531,7 +2531,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
       <div class="feature-content">
         <div class="feature-text">
           <h3>功能介绍</h3>
-          <div class="highlight">浏览器提供<strong>本机密码管理</strong>，保存和填入前核对网站与账号。需要使用 Bitwarden 时，从密码面板进入它的独立窗口。</div>
+          <div class="highlight">浏览器提供<strong>本机密码管理</strong>，保存和填入前核对网站与账号。也可以从工具栏打开 Bitwarden 侧栏。</div>
           <h3>主要功能</h3>
           <ul>
             <li><strong>保存与更新</strong>　在可信的 HTTPS 登录页登记或更新账号，先核对当前身份和网站。</li>
@@ -2541,12 +2541,12 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           </ul>
         </div>
         <div class="feature-preview">
-          <div class="preview-title">扩展窗口</div>
+          <div class="preview-title">扩展侧栏</div>
           <div class="preview-demo">
             <div class="preview-inner">
               <span class="icon-large">🔑</span>
               <h4>Bitwarden</h4>
-              <p>登录、解锁和填充由扩展处理，仅限它自己的窗口，普通标签仍用本机密码管理。</p>
+              <p>在侧栏登录和解锁。普通标签中的填充由扩展处理，取决于网站和授权。</p>
             </div>
           </div>
           <div class="preview-tags"><span>本地</span><span>加密</span><span>点选填充</span></div>
@@ -2568,8 +2568,8 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           <h3>管理连接</h3>
           <ul>
             <li>收藏常用节点，测试延迟并查看连接诊断。</li>
-            <li>默认跟随 Windows 网络设置，可按站点分流、指定直连并检查规则冲突。</li>
-            <li>加密保存订阅，手动或定时更新。临时切换线路时可选「仅切换 30 分钟」。</li>
+            <li>默认跟随 Windows 代理设置，可按站点分流、指定直连并检查规则冲突。</li>
+            <li>导入订阅链接或本地 YAML、JSON 配置，支持加密保存、手动或定时更新。</li>
           </ul>
         </div>
         <div class="feature-preview">
@@ -2607,7 +2607,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
           <div class="preview-demo">
             <div class="preview-inner">
               <h4>临时与无痕会话</h4>
-              <p>临时、无痕和指定代理的窗口不提供扩展网站交接。需要使用扩展时，可在独立窗口中访问网站。</p>
+              <p>临时、无痕和指定代理的窗口会限制扩展交接。请在普通标签页中核对扩展权限。</p>
             </div>
           </div>
         </div>
@@ -2650,15 +2650,15 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
         <div class="feature-info">
           <div class="feature-cat">生态扩展</div>
           <h2>扩展管理</h2>
-          <p class="feature-desc">普通标签可从本机清单或 CRX 包安装受支持的扩展，按需启用或停用。另有四种独立扩展窗口，各自保存资料。</p>
+          <p class="feature-desc">从本机清单或 CRX 包安装受支持的扩展。按需启用、停用或撤销权限，常用扩展可直接从工具栏打开。</p>
         </div>
       </div>
       <div class="feature-content">
         <div class="feature-text">
           <h3>选择扩展</h3>
           <p>从扩展面板或对应工具打开 <strong>Bitwarden、Meta Muse、uBlock Origin Lite、Tampermonkey</strong>。首次使用前核对权限，确认后从商店获取签名包。</p>
-          <h3>交接网站</h3>
-          <p>受支持的普通 HTTPS 网页可只交接网站首页。独立窗口可跟随系统或直连，不复制原标签的登录资料。扩展功能取决于账号、网站和服务授权。</p>
+          <h3>管理网页权限</h3>
+          <p>Bitwarden 和 Meta Muse 可以从工具栏打开侧栏。启用后重启浏览器，按需授权普通标签。具体能力取决于账号、网站和服务权限。</p>
         </div>
         <div class="feature-preview">
           <div class="preview-title">功能示意</div>
@@ -2666,7 +2666,7 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
             <div class="preview-inner">
               <span class="icon-large">🧩</span>
               <h4>Meta Muse</h4>
-              <p>在自己的窗口打开面板和网站。普通浏览窗口不交给 Muse 控制。</p>
+              <p>从侧栏打开 Muse。登录后核对网页权限，按需授权或撤销。</p>
             </div>
           </div>
           <div class="preview-tags"><span>扩展</span><span>权限</span><span>开发者</span></div>
@@ -2753,13 +2753,13 @@ a:hover { text-shadow: 0 0 10px rgba(255,58,90,0.5); }
     </div>
   </div>
   <div class="feature-text verification" id="verification">
-    <h3>5.0.1-beta.7 安装包校验</h3>
-    <p>Windows x64 · 223.9 MiB · 公开预览版</p>
-    <p><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1-beta.7/Zhi-Browser-Setup-5.0.1-beta.7.exe">Zhi-Browser-Setup-5.0.1-beta.7.exe</a></p>
+    <h3>5.0.1 安装包校验</h3>
+    <p>Windows x64 · 224.0 MiB · 智浏览器</p>
+    <p><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1/Zhi-Browser-Setup-5.0.1.exe">Zhi-Browser-Setup-5.0.1.exe</a></p>
     <p>安装程序未嵌入 Windows 代码签名，系统可能提示未知发布者。安装包与校验清单另附 Ed25519 签名。</p>
     <strong>SHA-256</strong>
-    <code>d454df83f6005e87c1442357ba924659020cb1497632581f4901c8831372c08e</code>
-    <p><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1-beta.7/SHA256SUMS.txt">校验清单</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1-beta.7/SHA256SUMS.txt.sig">清单签名</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1-beta.7/Zhi-Browser-Setup-5.0.1-beta.7.exe.sig">安装包签名</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1-beta.7/zhi-browser-signing.pub">公钥</a></p>
+    <code>d07211d1f26dbc2cf7d0448be9e264bfd74fb685393d16d81d4c6399e27f42f5</code>
+    <p><a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1/SHA256SUMS.txt">校验清单</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1/SHA256SUMS.txt.sig">清单签名</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1/Zhi-Browser-Setup-5.0.1.exe.sig">安装包签名</a> · <a href="https://github.com/dzejy/zhi-browser/releases/download/v5.0.1/zhi-browser-signing.pub">公钥</a></p>
   </div>
 </section>
 

@@ -900,7 +900,7 @@ impl Shell {
                 w.toggle_fullscreen();
             }
             Intent::Minimize => w.minimize_window(),
-            Intent::Maximize => w.zoom_window(),
+            Intent::Maximize => crate::spaces::windows::toggle_maximize(w)?,
             Intent::Exit if self.surfaces.little() => return self.close_lens(c, false, w, cx),
             Intent::Exit => {
                 if !self.close_ok

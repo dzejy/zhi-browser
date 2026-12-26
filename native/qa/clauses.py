@@ -81,18 +81,40 @@ def address_selection(app):
             return s['focus']=='Some(Address)' and live and expected(*live[1:4])
         return app.state(ready,timeout=5)['ime']['live'][1:4]
     before=blur()
+    initial=before['address_copies'][0]
+    def copied(delta, length):
+        actual=app.state()['address_copies']
+        assert actual==[initial+delta,length],(actual,delta,length)
     x,y,w,h=next(r for _,a,r,d in before['hits'] if a=='Focus(Address)' and d==0)
     mid=y+h/2
     app.click('Focus(Address)',0)
     first=sample(lambda length,a,b:length>0 and a==0 and b==length)
+    copied(1,first[0])
     # Change the point so this is a fresh click, not a double click.
     app.click_at(x+36,mid)
     second=sample(lambda length,a,b:0<a==b<length)
+    copied(1,first[0])
     blur()
     app.drag((x+18,mid),(x+min(86,w-16),mid))
     drag=sample(lambda length,a,b:0<b-a<length)
     assert first[0]==second[0]==drag[0]
-    app.report('address-selection',first=first,second=second,drag=drag)
+    copied(1,first[0])
+    blur()
+    app.click_at(x+w-3,mid)
+    assert sample(lambda length,a,b:a==0 and b==length)==first
+    copied(2,first[0])
+    blur()
+    app.drag((x+48,mid),(x+50,mid+1),steps=2)
+    assert sample(lambda length,a,b:a==0 and b==length)==first
+    copied(3,first[0])
+    app.type('草稿abc')
+    sample(lambda length,a,b:length==5 and a==b==5)
+    blur()
+    app.click_at(x+78,mid)
+    sample(lambda length,a,b:length==5 and a==0 and b==length)
+    copied(3,first[0])
+    app.report('address-selection',first=first,second=second,drag=drag,
+               copy_intents=3, draft_copies=0, clipboard='isolated sink')
 
 def run(app,style,rows,site):
     app.resize(1440,872)
